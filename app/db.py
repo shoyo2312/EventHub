@@ -66,8 +66,10 @@ async def cache_put(key: str, data: Any) -> Response:
     return Response(raw, media_type="application/json")
 
 
-async def rate_limit(key: str, limit: int, window_seconds: int) -> None:
-    """Allows `limit` calls per window, or raises 429 RATE_LIMITED with Retry-After."""
+async def rate_limit(key: str, limit: int, window_seconds: int) -> str | None:
+    """Allows `limit` calls per window, or raises 429 RATE_LIMITED with Retry-After.
+
+    Returns the counter this call was added to, for rate_limit_undo."""
     # ponytail: fixed window, so up to 2x limit across a window boundary; sliding window
     # (sorted set) if that burst matters.
     now = int(time.time())
@@ -77,7 +79,7 @@ async def rate_limit(key: str, limit: int, window_seconds: int) -> None:
             count, _ = await pipe.incr(bucket).expire(bucket, window_seconds).execute()
     except RedisError:
         log.warning("rate limit check failed", exc_info=True)
-        return
+        return None
     if count > limit:
         retry_after = window_seconds - now % window_seconds
         raise AppError(
@@ -86,3 +88,13 @@ async def rate_limit(key: str, limit: int, window_seconds: int) -> None:
             f"Too many requests. Try again in {retry_after} seconds.",
             headers={"Retry-After": str(retry_after)},
         )
+    return bucket
+
+
+async def rate_limit_undo(*buckets: str | None) -> None:
+    """Takes calls back out of their counters, for limits that only count failures."""
+    try:
+        for bucket in filter(None, buckets):
+            await redis_client.decr(bucket)
+    except RedisError:
+        log.warning("rate limit undo failed", exc_info=True)

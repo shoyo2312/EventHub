@@ -2,8 +2,9 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from ipaddress import IPv6Address, ip_address
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -19,7 +20,7 @@ from app.auth.security import (
     verify_password,
 )
 from app.config import settings
-from app.db import get_session
+from app.db import get_session, rate_limit, rate_limit_undo
 from app.errors import AppError
 from app.mailer import send_email
 from app.models import PasswordResetToken, User
@@ -28,6 +29,17 @@ router = APIRouter(tags=["auth"])
 
 RESET_TOKEN_TTL = timedelta(minutes=30)
 Password = Field(min_length=10, max_length=128)
+
+# US-32. The limits per IP are loose because mobile carriers and campuses put many customers
+# behind one address; successful logins are not counted for the same reason.
+LOGIN_WINDOW = 15 * 60
+LOGIN_FAILURES = 10  # per account and IP, so guessing does not lock the owner out elsewhere
+LOGIN_FAILURES_PER_IP = 100
+LOGIN_FAILURES_PER_ACCOUNT = 50  # from all IPs together
+RESET_WINDOW = REGISTER_WINDOW = 60 * 60
+RESETS_PER_EMAIL = 3
+RESETS_PER_IP = 30
+REGISTRATIONS_PER_IP = 30
 
 
 class RegisterIn(BaseModel):
@@ -64,12 +76,36 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _email_key(email: str) -> str:
+    """Names an account in Redis: same case folding as _find_by_email, bounded, not readable."""
+    return hashlib.sha256(email.lower().encode()).hexdigest()
+
+
+def _client_ip(request: Request) -> str:
+    """The caller's address. Behind a proxy it is only right if uvicorn trusts that proxy
+    (FORWARDED_ALLOW_IPS); reading X-Forwarded-For here would let callers forge it."""
+    if request.client is None:
+        return "unknown"
+    try:
+        ip = ip_address(request.client.host)
+    except ValueError:  # whatever a misconfigured proxy sent
+        return request.client.host
+    if isinstance(ip, IPv6Address):
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return ip.exploded[:19]  # the /64: one client can use every address in it
+    return str(ip)
+
+
 async def _find_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(func.lower(User.email) == email.lower()))
 
 
 @router.post("/auth/register", status_code=201, response_model=UserOut)
-async def register(body: RegisterIn, session: AsyncSession = Depends(get_session)) -> User:
+async def register(
+    body: RegisterIn, request: Request, session: AsyncSession = Depends(get_session)
+) -> User:
+    await rate_limit(f"register:ip:{_client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
     user = User(
         email=body.email,
         password_hash=await run_in_threadpool(hash_password, body.password),
@@ -86,14 +122,25 @@ async def register(body: RegisterIn, session: AsyncSession = Depends(get_session
 
 @router.post("/auth/token", response_model=TokenOut)
 async def login(
-    form: OAuth2PasswordRequestForm = Depends(), session: AsyncSession = Depends(get_session)
+    request: Request,
+    form: OAuth2PasswordRequestForm = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> TokenOut:
+    ip, email = _client_ip(request), _email_key(form.username)
+    # Counted before the password check, so parallel guesses cannot all pass; a success is
+    # taken back out below. Narrowest first: a blocked IP adds nothing to the account's counter.
+    counted = [
+        await rate_limit(f"login:pair:{ip}:{email}", LOGIN_FAILURES, LOGIN_WINDOW),
+        await rate_limit(f"login:ip:{ip}", LOGIN_FAILURES_PER_IP, LOGIN_WINDOW),
+        await rate_limit(f"login:email:{email}", LOGIN_FAILURES_PER_ACCOUNT, LOGIN_WINDOW),
+    ]
     user = await _find_by_email(session, form.username)
     ok = await run_in_threadpool(
         verify_password, user.password_hash if user else DUMMY_HASH, form.password
     )
     if user is None or not ok:
         raise AppError(401, "INVALID_CREDENTIALS", "Wrong email or password.")
+    await rate_limit_undo(*counted)
     return TokenOut(
         access_token=create_access_token(user.id), expires_in=settings.jwt_expires_seconds
     )
@@ -101,8 +148,14 @@ async def login(
 
 @router.post("/auth/password-reset/request", status_code=202)
 async def request_password_reset(
-    body: ResetRequestIn, tasks: BackgroundTasks, session: AsyncSession = Depends(get_session)
+    body: ResetRequestIn,
+    request: Request,
+    tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
 ) -> Response:
+    # Counted whether or not the email exists, so a 429 does not reveal accounts either.
+    await rate_limit(f"reset:ip:{_client_ip(request)}", RESETS_PER_IP, RESET_WINDOW)
+    await rate_limit(f"reset:email:{_email_key(body.email)}", RESETS_PER_EMAIL, RESET_WINDOW)
     # Same response whether or not the email exists, so accounts cannot be discovered.
     user = await _find_by_email(session, body.email)
     if user is not None:
