@@ -184,6 +184,9 @@ As a customer, I want to be let in when it is my turn so that I can hold seats.
 **US-32: Limit request rates**
 As the system, I want to limit how often each user can call sensitive endpoints so that bots cannot flood the booking flow.
 - Seat hold requests are limited per user (for example, 10 per minute).
+- Failed logins are limited per account and IP, per IP, and per account. Successful logins are not counted, so customers sharing one IP are not blocked when a sale opens.
+- Guessing an account's password from one IP does not lock its owner out on another IP.
+- Password reset requests are limited per email address and per IP, and registrations per IP. The limits do not reveal which emails have accounts.
 - Over the limit returns 429 `RATE_LIMITED` with a `Retry-After` header.
 
 ---

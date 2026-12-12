@@ -17,10 +17,10 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 5 | Tự gửi `role: admin` khi đăng ký | ✅ Bị bỏ qua, luôn là `customer` | — |
 | 6 | Đăng nhập đúng | ✅ Nhận JWT, hết hạn sau 1 giờ | — |
 | 7 | Sai mật khẩu hoặc email không tồn tại | ✅ Cùng trả 401 `INVALID_CREDENTIALS` với thời gian xử lý như nhau, nên không dò ra được email nào có tài khoản | — |
-| 8 | ⚠️ Dò mật khẩu hàng nghìn lần | Không giới hạn số lần thử | Giới hạn tần suất theo IP và email bằng Redis (Redis đã có sẵn) |
+| 8 | Dò mật khẩu hàng nghìn lần | ✅ Trong 15 phút chỉ được sai 10 lần cho mỗi cặp tài khoản và IP, 100 lần cho mỗi IP, 50 lần cho mỗi tài khoản từ mọi IP. Quá thì 429 `RATE_LIMITED`. Đăng nhập đúng không bị đếm. Redis lỗi thì bỏ qua giới hạn | Kẻ gian có từ 5 IP trở lên vẫn khoá được đăng nhập của một tài khoản tối đa 15 phút. Phiên đang đăng nhập không bị ảnh hưởng |
 | 9 | Quên mật khẩu với email có thật | ✅ 202, gửi link có hạn 30 phút. DB chỉ lưu hash của token | — |
 | 10 | Quên mật khẩu với email không tồn tại | ✅ Vẫn trả 202, nên không lộ email nào có tài khoản | — |
-| 11 | ⚠️ Gửi yêu cầu quên mật khẩu liên tục | Mỗi lần sinh token và gửi một email, có thể bị dùng để spam hộp thư người khác | Giới hạn, ví dụ 3 lần/giờ cho mỗi email |
+| 11 | Gửi yêu cầu quên mật khẩu liên tục | ✅ Tối đa 3 lần mỗi giờ cho mỗi email, 30 lần mỗi giờ cho mỗi IP. Email không tồn tại cũng bị đếm, nên 429 không làm lộ tài khoản | — |
 | 12 | Dùng link reset hai lần, hoặc hai tab dùng cùng lúc | ✅ Một lệnh UPDATE có điều kiện, chỉ một lần thành công. Lần sau nhận 422 `INVALID_RESET_TOKEN` | — |
 | 13 | Link quá 30 phút, hoặc token sai | ✅ 422 `INVALID_RESET_TOKEN` | — |
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
@@ -117,7 +117,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 80 | ⚠️ Đã checkout rồi muốn đổi ghế | Bị kẹt: không bỏ được lượt giữ, không giữ ghế mới được. Phải chờ tối đa 5 + 3×2 = **11 phút** | Thêm `POST /orders/{id}/cancel` để đưa đơn `PENDING` về `EXPIRED`. Nếu khách lỡ chuyển tiền thì luồng chuyển khoản muộn sẽ xử lý |
 | 81 | Xem lượt giữ đã quá hạn | ✅ Hiện `EXPIRED` ngay, không đợi worker dọn | — |
 | 82 | Xem hoặc bỏ lượt giữ của người khác | ✅ 404 | — |
-| 83 | ⚠️ Bot hoặc nhiều tài khoản giữ hết ghế rồi bỏ đó (giữ chỗ để đầu cơ) | Mỗi tài khoản giữ được 8 ghế trong 10 phút, tối đa 10 lần giữ mỗi phút. Show bật hàng chờ ảo chỉ cho vào theo tốc độ cố định. Nhiều tài khoản vẫn lách được | Giới hạn theo IP, dùng CAPTCHA khi mở bán |
+| 83 | ⚠️ Bot hoặc nhiều tài khoản giữ hết ghế rồi bỏ đó (giữ chỗ để đầu cơ) | Mỗi tài khoản giữ được 8 ghế trong 10 phút, tối đa 10 lần giữ mỗi phút. Show bật hàng chờ ảo chỉ cho vào theo tốc độ cố định. Mỗi IP đăng ký được tối đa 30 tài khoản mỗi giờ. Nhiều tài khoản qua nhiều IP vẫn lách được | Xác minh email khi đăng ký, dùng CAPTCHA khi mở bán |
 | 84 | ⚠️ Một người dùng nhiều tài khoản để vượt giới hạn 8 vé | Không chặn được | Xác minh số điện thoại, hoặc giới hạn theo thẻ hay tài khoản ngân hàng |
 
 ## 7. Tạo đơn (`POST /orders`)
@@ -255,4 +255,4 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 
 **Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), #121 (báo khách khi đơn có vấn đề), #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
 
-**Bảo mật và vận hành:** #8 và #11 (giới hạn tần suất), #17 (thu hồi token), #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).
+**Bảo mật và vận hành:** #17 (thu hồi token), #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).

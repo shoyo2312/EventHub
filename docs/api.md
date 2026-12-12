@@ -145,6 +145,7 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 
 - Password: at least 10 characters.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
+- `429 RATE_LIMITED` after 30 registrations per hour from one IP, whatever the outcome.
 
 ### `POST /auth/token` (US-06)
 
@@ -156,13 +157,25 @@ Logs in. Uses the OAuth2 password form (`application/x-www-form-urlencoded`, fie
 
 `401 INVALID_CREDENTIALS` for a wrong email or password, with the same message for both.
 
+`429 RATE_LIMITED` with `Retry-After` after too many failed logins in 15 minutes, even if the password is now right. Successful logins are not counted.
+
+| Failed logins counted per | Limit |
+| --- | --- |
+| Account and IP | 10 |
+| IP, all accounts | 100 |
+| Account, all IPs | 50 |
+
+An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy's address, otherwise all customers count as one IP.
+
 ### `POST /auth/password-reset/request` (US-07)
 
 ```json
 { "email": "lan@example.com" }
 ```
 
-Always `202`, whether the email exists or not. If it exists, a link with a one-time token valid for 30 minutes is emailed.
+`202` whether the email exists or not. If it exists, a link with a one-time token valid for 30 minutes is emailed.
+
+`429 RATE_LIMITED` after 3 requests per hour for one email, or 30 per hour from one IP. Requests for unknown emails count too, so the limit does not reveal accounts.
 
 ### `POST /auth/password-reset/confirm` (US-07)
 
