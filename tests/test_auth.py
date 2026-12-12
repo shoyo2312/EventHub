@@ -1,16 +1,18 @@
-"""US-06 register and log in, US-07 password reset."""
+"""US-06 register and log in, US-07 password reset, US-32 limits on both."""
 
+import asyncio
 import re
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import update
 
 from app.auth import router as auth_router
 from app.catalog import router as catalog_router
 from app.config import Settings
-from app.db import SessionLocal
+from app.db import SessionLocal, redis_client
 from app.main import app
 from app.models import PasswordResetToken
 from tests.conftest import PASSWORD
@@ -166,3 +168,121 @@ def test_production_requires_payment_settings():
     with pytest.raises(ValidationError, match="SEPAY_API_TOKEN"):
         Settings(**base, sepay_webhook_secret="s", bank_account_number="1")
     Settings(**base, sepay_webhook_secret="s", sepay_api_token="t", bank_account_number="1")
+
+
+def _from_ip(ip: str) -> AsyncClient:
+    transport = ASGITransport(app=app, client=(ip, 1234))
+    return AsyncClient(transport=transport, base_url="http://test/api/v1")
+
+
+def _assert_rate_limited(r, window: int) -> None:
+    assert r.status_code == 429
+    assert r.json()["error"]["code"] == "RATE_LIMITED"
+    assert 1 <= int(r.headers["Retry-After"]) <= window
+
+
+async def test_wrong_passwords_block_that_ip_but_not_the_account_owner(client, make_user):
+    user, _ = await make_user()
+    for _ in range(10):
+        assert (await _login(client, user.email, "wrong password!!")).status_code == 401
+    # Blocked even with the right password, and changing the case of the email does not help.
+    _assert_rate_limited(await _login(client, user.email.upper(), PASSWORD), 900)
+    async with _from_ip("203.0.113.9") as owner:
+        assert (await _login(owner, user.email, PASSWORD)).status_code == 200
+
+
+async def test_successful_logins_are_not_counted(client, make_user):
+    user, _ = await make_user()
+    for _ in range(12):
+        assert (await _login(client, user.email, PASSWORD)).status_code == 200
+
+
+async def test_parallel_guesses_cannot_slip_past_the_limit(client, make_user):
+    user, _ = await make_user()
+    rs = await asyncio.gather(*(_login(client, user.email, f"wrong {i}") for i in range(30)))
+    assert sorted(r.status_code for r in rs) == [401] * 10 + [429] * 20
+
+
+async def test_one_ip_cannot_try_many_accounts(client, make_user, monkeypatch):
+    monkeypatch.setattr(auth_router, "LOGIN_FAILURES_PER_IP", 3)
+    user, _ = await make_user()
+    for i in range(3):
+        assert (await _login(client, f"u{i}@example.com", PASSWORD)).status_code == 401
+    _assert_rate_limited(await _login(client, user.email, PASSWORD), 900)
+
+
+async def test_many_ips_cannot_guess_one_account(make_user, monkeypatch):
+    monkeypatch.setattr(auth_router, "LOGIN_FAILURES_PER_ACCOUNT", 3)
+    user, _ = await make_user()
+    for i in range(4):
+        async with _from_ip(f"203.0.113.{i}") as bot:
+            r = await _login(bot, user.email, "wrong password!!")
+        if i < 3:
+            assert r.status_code == 401
+    _assert_rate_limited(r, 900)
+
+
+@pytest.mark.parametrize("exists", [True, False])
+async def test_reset_emails_are_limited_per_address(client, make_user, monkeypatch, exists):
+    sent = []
+    monkeypatch.setattr(auth_router, "send_email", lambda *args: sent.append(args))
+    if exists:
+        await make_user(email="lan@example.com")
+    for email in ("lan@example.com", "LAN@example.com", "lan@example.com"):
+        r = await client.post("/auth/password-reset/request", json={"email": email})
+        assert r.status_code == 202
+    # The same answer whether or not the account exists, and from any IP.
+    async with _from_ip("203.0.113.9") as other:
+        r = await other.post("/auth/password-reset/request", json={"email": "lan@example.com"})
+    _assert_rate_limited(r, 3600)
+    assert len(sent) == (3 if exists else 0)
+
+
+async def test_one_ip_cannot_send_resets_to_many_addresses(client, monkeypatch):
+    monkeypatch.setattr(auth_router, "RESETS_PER_IP", 2)
+    for i in range(3):
+        r = await client.post("/auth/password-reset/request", json={"email": f"u{i}@example.com"})
+        if i < 2:
+            assert r.status_code == 202
+    _assert_rate_limited(r, 3600)
+
+
+async def test_one_ip_cannot_mass_register(client, monkeypatch):
+    monkeypatch.setattr(auth_router, "REGISTRATIONS_PER_IP", 2)
+    for i in range(3):
+        body = {"email": f"u{i}@example.com", "password": PASSWORD, "full_name": "Bot"}
+        r = await client.post("/auth/register", json=body)
+        if i < 2:
+            assert r.status_code == 201
+    _assert_rate_limited(r, 3600)
+
+
+@pytest.mark.parametrize("command", ["pipeline", "decr"])  # counting, undoing the count
+async def test_login_works_while_redis_is_down(client, make_user, monkeypatch, command):
+    def down(*args, **kwargs):
+        raise RedisConnectionError("redis is down")
+
+    monkeypatch.setattr(redis_client, command, down)
+    user, _ = await make_user()
+    assert (await _login(client, user.email, PASSWORD)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("host", "same_as"),
+    [
+        ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9"),  # one home or phone owns the whole /64
+        ("::ffff:203.0.113.9", "203.0.113.9"),
+    ],
+)
+async def test_addresses_of_one_client_share_a_limit(monkeypatch, host, same_as):
+    monkeypatch.setattr(auth_router, "LOGIN_FAILURES_PER_IP", 1)
+    async with _from_ip(host) as a, _from_ip(same_as) as b, _from_ip("::ffff:192.0.2.1") as c:
+        assert (await _login(a, "x@example.com", PASSWORD)).status_code == 401
+        assert (await _login(b, "y@example.com", PASSWORD)).status_code == 429
+        assert (await _login(c, "z@example.com", PASSWORD)).status_code == 401
+
+
+async def test_login_survives_a_proxy_that_sends_no_ip_address(make_user):
+    user, _ = await make_user()
+    async with _from_ip("203.0.113.9:5123") as client:
+        assert (await _login(client, user.email, PASSWORD)).status_code == 200
