@@ -190,19 +190,34 @@ async def _owned_show(session: AsyncSession, show_id: uuid.UUID, user: User) -> 
     return show
 
 
-async def _show_out(session: AsyncSession, show: Show) -> ShowOut:
-    venue = await session.get(Venue, show.venue_id)
-    categories = await session.scalars(
-        select(TicketCategory).where(TicketCategory.show_id == show.id).order_by(TicketCategory.id)
-    )
-    return ShowOut(
-        id=show.id,
-        starts_at=show.starts_at,
-        queue_enabled=show.queue_enabled,
-        sale_starts_at=show.sale_starts_at,
-        venue=VenueBrief.model_validate(venue),
-        categories=[CategoryOut.model_validate(c) for c in categories],
-    )
+async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
+    """Shows matching `where`, earliest first. Two queries, however many shows there are."""
+    rows = (
+        await session.execute(
+            select(Show, Venue)
+            .join(Venue, Venue.id == Show.venue_id)
+            .where(*where)
+            .order_by(Show.starts_at, Show.id)
+        )
+    ).all()
+    categories: dict[uuid.UUID, list[CategoryOut]] = {show.id: [] for show, _ in rows}
+    for c in await session.scalars(
+        select(TicketCategory)
+        .where(TicketCategory.show_id.in_(categories))
+        .order_by(TicketCategory.id)
+    ):
+        categories[c.show_id].append(CategoryOut.model_validate(c))
+    return [
+        ShowOut(
+            id=show.id,
+            starts_at=show.starts_at,
+            queue_enabled=show.queue_enabled,
+            sale_starts_at=show.sale_starts_at,
+            venue=VenueBrief.model_validate(venue),
+            categories=categories[show.id],
+        )
+        for show, venue in rows
+    ]
 
 
 def _future(starts_at: datetime) -> None:
@@ -321,12 +336,9 @@ async def get_event(
     )
     if event is None or (event.status != "PUBLISHED" and not can_see_draft):
         raise not_found("Event")
-    shows = await session.scalars(
-        select(Show).where(Show.event_id == event.id).order_by(Show.starts_at, Show.id)
-    )
     detail = EventDetail(
         **EventOut.model_validate(event).model_dump(),
-        shows=[await _show_out(session, s) for s in shows.all()],
+        shows=await _shows_out(session, Show.event_id == event.id),
     )
     return await cache_put(f"event:{event_id}", detail) if event.status == "PUBLISHED" else detail
 
@@ -563,7 +575,8 @@ async def create_show(
         )
     event.status = "DRAFT"  # adding a show to a REJECTED event is an edit (US-04)
     await session.commit()
-    return await _show_out(session, show)
+    [out] = await _shows_out(session, Show.id == show.id)
+    return out
 
 
 @router.patch("/shows/{show_id}", response_model=ShowOut)
@@ -584,7 +597,8 @@ async def update_show(
     _sale_before_show(show)
     await session.commit()
     await session.refresh(show)
-    return await _show_out(session, show)
+    [out] = await _shows_out(session, Show.id == show.id)
+    return out
 
 
 @router.delete("/shows/{show_id}", status_code=204)

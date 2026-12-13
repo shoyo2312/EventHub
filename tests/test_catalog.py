@@ -2,9 +2,9 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import event, insert, select, update
 
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models import Hold, HoldSeat, Order, ShowSeat, Ticket
 
 VENUE = {
@@ -88,6 +88,29 @@ async def test_organizer_to_customer_happy_path(client, make_user):
         s["status"] for sec in seat_map["sections"] for r in sec["rows"] for s in r["seats"]
     }
     assert statuses == {"AVAILABLE"}
+
+
+async def test_event_page_query_count_does_not_grow_with_shows(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    queries, counts = [], []
+
+    def record(conn, cursor, statement, *_):
+        queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        for days in ((30,), (40, 30, 50)):
+            event_id, shows = await make_event(client, org_h, venue["id"], days)
+            queries.clear()
+            r = await client.get(f"/events/{event_id}", headers=org_h)
+            counts.append(len(queries))
+            # Earliest first, each show with its own categories.
+            assert r.json()["shows"] == sorted(shows, key=lambda s: s["starts_at"])
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert counts[0] == counts[1]
 
 
 async def test_submit_needs_a_show_and_only_admins_review(client, make_user):
