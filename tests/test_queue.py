@@ -1,5 +1,6 @@
 """US-30 waiting room, US-31 admission, US-32 rate limits, and phase F caching."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -8,7 +9,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import update
 
 from app.config import settings
-from app.db import SessionLocal, redis_client
+from app.db import SessionLocal, rate_limit, redis_client
 from app.errors import AppError
 from app.models import Show
 from app.queue.router import _sign, check_admission
@@ -160,6 +161,12 @@ async def test_hold_requests_are_rate_limited_per_user(client, make_user):
     assert r.json()["error"]["code"] == "RATE_LIMITED"
     assert 1 <= int(r.headers["Retry-After"]) <= 60
     assert (await hold(client, b, missing, [missing])).status_code == 404  # per user
+
+
+async def test_rate_limit_holds_when_calls_outnumber_redis_connections():
+    calls = (rate_limit("burst", 10, 3600) for _ in range(300))
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    assert sum(not isinstance(r, AppError) for r in results) == 10
 
 
 async def test_public_pages_are_cached_briefly(client, make_user, published, monkeypatch):

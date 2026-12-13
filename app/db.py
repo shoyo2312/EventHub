@@ -17,7 +17,11 @@ from app.errors import AppError
 
 engine = create_async_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
-redis_client = redis.from_url(settings.redis_url)
+# Calls beyond max_connections wait for a free one. The default pool raises instead, and the
+# helpers below would take that for an outage and let the call past the rate limit.
+redis_client = redis.Redis.from_pool(
+    redis.BlockingConnectionPool.from_url(settings.redis_url, max_connections=100, timeout=5)
+)
 
 
 class Base(DeclarativeBase):
