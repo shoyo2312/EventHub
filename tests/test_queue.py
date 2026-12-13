@@ -199,6 +199,17 @@ async def test_public_pages_are_cached_briefly(client, make_user, published, mon
     assert (await client.get(f"/events/{draft_id}")).status_code == 404
 
 
+async def test_simultaneous_seat_map_requests_share_one_build(client, show, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    responses = await asyncio.gather(*(client.get(f"/shows/{show}/seats") for _ in range(20)))
+    assert {r.status_code for r in responses} == {200}
+    assert len({r.json()["as_of"] for r in responses}) == 1  # stamped once per build
+
+    missing = f"/shows/{uuid.uuid4()}/seats"
+    responses = await asyncio.gather(*(client.get(missing) for _ in range(5)))
+    assert {r.status_code for r in responses} == {404}
+
+
 async def test_sale_must_start_before_the_show(client, published):
     org_h = published["organizer"]
     show = published["show_id"]  # starts in 30 days

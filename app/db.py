@@ -1,6 +1,7 @@
+import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import redis.asyncio as redis
@@ -67,6 +68,26 @@ async def cache_put(key: str, data: Any) -> Response:
         except RedisError:
             log.warning("cache write failed", exc_info=True)
     return Response(raw, media_type="application/json")
+
+
+_building: dict[str, asyncio.Task[bytes]] = {}
+
+
+async def cached(key: str, build: Callable[[], Awaitable[Any]]) -> Response:
+    """The cached response, or build()'s result, shared by every request that misses meanwhile.
+
+    Not for endpoints that query PostgreSQL first (get_optional_user does): the waiting requests
+    could hold every pooled connection while build() needs one."""
+    if hit := await cache_get(key):
+        return hit
+    if (task := _building.get(key)) is None:
+
+        async def run() -> bytes:
+            return (await cache_put(key, await build())).body
+
+        task = _building[key] = asyncio.create_task(run())
+        task.add_done_callback(lambda _: _building.pop(key))
+    return Response(await asyncio.shield(task), media_type="application/json")
 
 
 async def rate_limit(key: str, limit: int, window_seconds: int) -> str | None:

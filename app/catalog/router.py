@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, require_role
 from app.config import LOCAL_TZ, settings
-from app.db import cache_get, cache_put, get_session
+from app.db import cache_get, cache_put, cached, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
     Event,
@@ -346,8 +346,10 @@ async def get_event(
 @router.get("/shows/{show_id}/seats")
 async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
     # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
-    if hit := await cache_get(f"seats:{show_id}"):
-        return hit
+    return await cached(f"seats:{show_id}", lambda: _seat_map(session, show_id))
+
+
+async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
     published = await session.scalar(
         select(Show.id)
         .join(Event, Event.id == Show.event_id)
@@ -376,21 +378,18 @@ async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_sessi
         sections.setdefault(section, {}).setdefault(row_label, []).append(
             {"seat_id": seat_id, "number": number, "category_id": category_id, "status": status}
         )
-    return await cache_put(
-        f"seats:{show_id}",
-        {
-            "show_id": show_id,
-            "categories": [CategoryOut.model_validate(c).model_dump() for c in categories],
-            "sections": [
-                {
-                    "section": s,
-                    "rows": [{"row_label": r, "seats": seats} for r, seats in by_row.items()],
-                }
-                for s, by_row in sections.items()
-            ],
-            "as_of": datetime.now(LOCAL_TZ).isoformat(),
-        },
-    )
+    return {
+        "show_id": show_id,
+        "categories": [CategoryOut.model_validate(c).model_dump() for c in categories],
+        "sections": [
+            {
+                "section": s,
+                "rows": [{"row_label": r, "seats": seats} for r, seats in by_row.items()],
+            }
+            for s, by_row in sections.items()
+        ],
+        "as_of": datetime.now(LOCAL_TZ).isoformat(),
+    }
 
 
 # ---------- organizer ----------
