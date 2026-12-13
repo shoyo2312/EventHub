@@ -303,6 +303,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show, and the `SHOW_HAS_SALES` check | US-03, US-08 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
 | `ON payment_events (order_id)` | Payment history of an order | US-22 |
+| `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |
 | `ON payment_events (received_at) WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL` | Admin list of flagged payments that have no order to flag | US-22 |
 | `ON outbox (next_attempt_at) WHERE processed_at IS NULL AND failed_at IS NULL` | Worker picks the next due events | US-24 |
 

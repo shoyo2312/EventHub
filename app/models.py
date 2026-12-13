@@ -304,6 +304,7 @@ class PaymentEvent(Base):
     __table_args__ = (
         CheckConstraint(f"outcome IS NULL OR {_in('outcome', PAYMENT_OUTCOMES)}", name="outcome"),
         UniqueConstraint("provider", "provider_transaction_id"),
+        Index("ix_payment_events_received", "received_at", "id"),
         Index(
             "ix_payment_events_flagged",
             "received_at",
