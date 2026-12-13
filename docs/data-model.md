@@ -292,6 +292,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON holds (expires_at) WHERE status = 'PAYING'` | Reconciliation finds overdue payments | US-23 |
 | `ON show_seats (show_id) WHERE status = 'AVAILABLE'` | Counting available seats per show | US-02 |
 | `ON show_seats (hold_id)` | Releasing or selling all seats of a hold | US-12, US-13, US-21 |
+| `ON hold_seats (show_id, seat_id)` | Foreign key check when a show is deleted. It runs once per seat, and without the index each check scans the whole table | US-03 |
 | `ON events (organizer_id)` | An organizer's own events | US-03, US-08 |
 | `ON events (created_at) WHERE status = 'PENDING_REVIEW'` | Admin review queue, oldest first. A plain index on `status` is too coarse to help | US-04 |
 | `ON shows (starts_at, id)` | Date filter and keyset pagination with cursor `(starts_at, id)` | US-01 |

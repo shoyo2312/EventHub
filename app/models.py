@@ -251,6 +251,8 @@ class HoldSeat(Base):
             ["show_seats.show_id", "show_seats.seat_id"],
             ondelete="RESTRICT",
         ),
+        # For the foreign key above: deleting a show checks this table once per seat.
+        Index("ix_hold_seats_show_seat", "show_id", "seat_id"),
     )
 
 
