@@ -1,4 +1,3 @@
-import json
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -6,7 +5,7 @@ from typing import Any
 
 import redis.asyncio as redis
 from fastapi import Response
-from fastapi.encoders import jsonable_encoder
+from pydantic_core import to_json
 from redis.exceptions import RedisError
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -61,7 +60,7 @@ async def cache_get(key: str) -> Response | None:
 
 async def cache_put(key: str, data: Any) -> Response:
     """Stores data for CACHE_TTL_SECONDS and returns it as the response."""
-    raw = json.dumps(jsonable_encoder(data))
+    raw = to_json(data)
     if settings.cache_ttl_seconds > 0:
         try:
             await redis_client.set(f"cache:{key}", raw, ex=settings.cache_ttl_seconds)
