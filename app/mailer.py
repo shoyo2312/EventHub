@@ -16,7 +16,8 @@ def send_email(
         log.info("Email to %s: %s (%d attachments)\n%s", to, subject, len(png_attachments), body)
         return
     msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = settings.mail_from, to, subject
+    msg["From"], msg["To"] = settings.mail_from, to
+    msg["Subject"] = " ".join(subject.split())
     msg.set_content(body)
     for filename, data in png_attachments:
         msg.add_attachment(data, maintype="image", subtype="png", filename=filename)
