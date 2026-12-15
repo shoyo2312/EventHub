@@ -9,7 +9,7 @@ import time
 
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
-from app.payments.router import reconcile_payments
+from app.payments.router import reconcile_payments, sweep_transfers
 from app.ticketing.router import process_outbox
 
 TICK_SECONDS = 2
@@ -33,6 +33,7 @@ JOBS = [
     (process_outbox, TICK_SECONDS),  # US-24: tickets a few seconds after payment
     (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
     (reconcile_payments, 60),  # US-23: every minute
+    (sweep_transfers, 600),  # US-22: late transfers whose webhook was lost
 ]
 
 

@@ -736,3 +736,29 @@ async def test_reused_idempotency_key_is_never_a_500(client, make_user, publishe
         for r in results:
             if r.status_code == 201:
                 await client.delete(f"/holds/{r.json()['id']}", headers=h)
+
+
+async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
+    client, make_user, show, monkeypatch
+):
+    """The order expired, then the money came and its webhook never did."""
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    no_transfers(monkeypatch)
+    await overdue(order["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "EXPIRED"
+
+    async def late(since):
+        content = f"{order['payment']['reference']} ck"
+        return [
+            {"id": "broken", "amount_in": "abc", "transaction_content": content},
+            {"id": "92801", "amount_in": f"{order['total']}.00", "transaction_content": content},
+        ]
+
+    monkeypatch.setattr(payments, "find_transfers", late)
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0  # already recorded
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
+    assert await db(select(PaymentEvent.outcome)) == "LATE_CONFIRMED"

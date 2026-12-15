@@ -536,3 +536,48 @@ async def reconcile_payments() -> int:
         except Exception:
             log.exception("order %s could not be reconciled", order_id)
     return len(due)
+
+
+SWEEP_HOURS = 2
+
+
+async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
+    """
+    Records the incoming transfers of the last few hours that no webhook delivered, whatever
+    state their order is in. Returns how many it recorded.
+
+    reconcile_payments only looks at orders still waiting for payment. A transfer that arrives
+    after its order expired, and whose webhook was lost, is caught only here (US-22).
+    """
+    try:
+        transfers = await find_transfers(datetime.now(UTC) - timedelta(hours=hours))
+    except (httpx.HTTPError, ValueError):
+        log.exception("SePay transactions API failed; transfers not swept this run")
+        return 0
+    async with SessionLocal() as session:
+        known = set(
+            await session.scalars(
+                select(PaymentEvent.provider_transaction_id).where(
+                    PaymentEvent.provider == "sepay",
+                    PaymentEvent.provider_transaction_id.in_([str(t.get("id")) for t in transfers]),
+                )
+            )
+        )
+    recorded = 0
+    for t in transfers:
+        try:
+            transaction_id = str(t["id"])
+            amount = int(Decimal(str(t["amount_in"])))
+            if transaction_id in known or amount <= 0:  # already stored, or money going out
+                continue
+            async with SessionLocal() as session:
+                content = t.get("transaction_content") or ""
+                outcome = await record_payment(session, transaction_id, amount, content, t)
+                await session.commit()
+        except Exception:
+            log.exception("SePay transaction %s could not be recorded", t.get("id"))
+            continue
+        if outcome is not None:
+            recorded += 1
+            log.warning("SePay transaction %s had no webhook: %s", transaction_id, outcome)
+    return recorded
