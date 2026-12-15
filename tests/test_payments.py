@@ -479,6 +479,40 @@ async def test_confirm_payment_reads_the_order_it_locks(client, make_user, show)
         await session.rollback()
 
 
+async def test_two_transfers_for_one_order_at_once_do_not_deadlock(
+    client, make_user, show, monkeypatch
+):
+    """Both transfers are stored before either locks the order. Storing one takes a foreign
+    key lock on the order, so a plain FOR UPDATE afterwards would make them wait for each other."""
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    reference, half = order["payment"]["reference"], order["total"] // 2
+    real, arrived, both_stored = payments.confirm_payment, [], asyncio.Event()
+
+    async def after_both_are_stored(session, order_id):
+        arrived.append(order_id)
+        if len(arrived) == 2:
+            both_stored.set()
+        try:  # fixed code: the second transfer waits at the lookup and does not get here yet
+            await asyncio.wait_for(both_stored.wait(), 1)
+        except TimeoutError:
+            pass
+        return await real(session, order_id)
+
+    monkeypatch.setattr(payments, "confirm_payment", after_both_are_stored)
+
+    async def transfer(transaction_id):
+        async with SessionLocal() as session:
+            outcome = await payments.record_payment(session, transaction_id, half, reference, {})
+            await session.commit()
+            return outcome
+
+    outcomes = await asyncio.gather(transfer("t1"), transfer("t2"), return_exceptions=True)
+    assert sorted(map(str, outcomes)) == ["CONFIRMED", "UNDERPAID"], outcomes
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
+
+
 async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, monkeypatch):
     """50 checkouts whose webhooks never arrive are all paid by reconciliation."""
     _, admin_h = await make_user("admin")
@@ -639,6 +673,45 @@ async def test_reconciliation_still_expires_a_short_order(client, make_user, sho
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert (r["status"], r["amount_received"]) == ("NEEDS_REVIEW", 1_000)
     assert (await statuses(client, show))[0] == "AVAILABLE"
+
+
+async def test_one_failing_order_does_not_stop_reconciliation(client, make_user, show, monkeypatch):
+    """Three overdue orders paid in full whose webhooks were lost. Whichever is reconciled
+    first fails on a real database error; the other two must still be paid."""
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    orders = []
+    for seat in seats[:3]:
+        _, h = await make_user()
+        orders.append(await checkout(client, h, show, [seat]))
+        await overdue(orders[-1]["hold_id"], extensions=3)
+
+    async def all_paid(since):
+        return [
+            {
+                "id": f"t{i}",
+                "amount_in": f"{o['total']}.00",
+                "transaction_content": o["payment"]["reference"],
+            }
+            for i, o in enumerate(orders)
+        ]
+
+    real, calls = payments.record_payment, []
+
+    async def first_one_breaks(session, transaction_id, amount, content, payload):
+        calls.append(transaction_id)
+        if len(calls) == 1:
+            content += " \x00"  # PostgreSQL cannot store NUL: DataError
+        return await real(session, transaction_id, amount, content, payload)
+
+    monkeypatch.setattr(payments, "find_transfers", all_paid)
+    monkeypatch.setattr(payments, "record_payment", first_one_breaks)
+    await payments.reconcile_payments()
+
+    ids = [uuid.UUID(o["id"]) for o in orders]
+    async with SessionLocal() as session:
+        status = sorted(await session.scalars(select(Order.status).where(Order.id.in_(ids))))
+    assert status == ["PAID", "PAID", "PENDING"]
+    assert sorted((await statuses(client, show))[:3]) == ["HELD", "SOLD", "SOLD"]
 
 
 async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):

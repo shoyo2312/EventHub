@@ -282,7 +282,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     order = await session.scalar(
         select(Order)
         .where(Order.id == order_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
     if order.status not in ("PENDING", "EXPIRED"):
@@ -376,7 +376,7 @@ async def record_payment(
     """Stores one SePay transfer and applies it. Returns None for a transfer already stored."""
     reference = _find_reference(content)
     order_id = reference and await session.scalar(
-        select(Order.id).where(Order.payment_reference == reference)
+        select(Order.id).where(Order.payment_reference == reference).with_for_update(key_share=True)
     )
     # Stored before processing, in the same transaction. A repeat of the same SePay
     # transaction hits the unique constraint and changes nothing (US-21).
@@ -493,43 +493,46 @@ async def reconcile_payments() -> int:
             by_reference.setdefault(reference, []).append(t)
 
     for order_id, reference, _, hold_id in due:
-        async with SessionLocal() as session:
-            # Each is recorded like a webhook: enough money pays, extras are flagged.
-            outcomes = [
-                await record_payment(
-                    session,
-                    str(t["id"]),
-                    int(Decimal(str(t["amount_in"]))),
-                    t["transaction_content"],
-                    t,
-                )
-                for t in by_reference.get(reference, [])
-            ]
-            # Nothing new, only part of the total, or the order was settled elsewhere: same
-            # deadline rules as an order with no transfer. Any other outcome settled it here.
-            if set(outcomes) <= {None, "UNDERPAID", "DUPLICATE_PAYMENT"}:
-                extended = await session.scalar(
-                    update(Hold)
-                    .where(
-                        Hold.id == hold_id,
-                        Hold.status == "PAYING",
-                        Hold.extensions < MAX_EXTENSIONS,
+        try:
+            async with SessionLocal() as session:
+                # Each is recorded like a webhook: enough money pays, extras are flagged.
+                outcomes = [
+                    await record_payment(
+                        session,
+                        str(t["id"]),
+                        int(Decimal(str(t["amount_in"]))),
+                        t["transaction_content"],
+                        t,
                     )
-                    .values(
-                        expires_at=Hold.expires_at + timedelta(minutes=EXTEND_MINUTES),
-                        extensions=Hold.extensions + 1,
+                    for t in by_reference.get(reference, [])
+                ]
+                # Nothing new, only part of the total, or the order was settled elsewhere: same
+                # deadline rules as an order with no transfer. Any other outcome settled it here.
+                if set(outcomes) <= {None, "UNDERPAID", "DUPLICATE_PAYMENT"}:
+                    extended = await session.scalar(
+                        update(Hold)
+                        .where(
+                            Hold.id == hold_id,
+                            Hold.status == "PAYING",
+                            Hold.extensions < MAX_EXTENSIONS,
+                        )
+                        .values(
+                            expires_at=Hold.expires_at + timedelta(minutes=EXTEND_MINUTES),
+                            extensions=Hold.extensions + 1,
+                        )
+                        .returning(Hold.id)
                     )
-                    .returning(Hold.id)
-                )
-                if extended is None:
-                    order = await session.scalar(
-                        select(Order)
-                        .where(Order.id == order_id, Order.status == "PENDING")
-                        .with_for_update()
-                    )
-                    if order is not None:
-                        # Expired short of the total: the money received is refunded by hand.
-                        short = await _received(session, order.id) > 0
-                        await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
-            await session.commit()
+                    if extended is None:
+                        order = await session.scalar(
+                            select(Order)
+                            .where(Order.id == order_id, Order.status == "PENDING")
+                            .with_for_update(key_share=True)
+                        )
+                        if order is not None:
+                            # Expired short of the total: the money received is refunded by hand.
+                            short = await _received(session, order.id) > 0
+                            await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
+                await session.commit()
+        except Exception:
+            log.exception("order %s could not be reconciled", order_id)
     return len(due)
