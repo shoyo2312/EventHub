@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -221,6 +222,16 @@ async def test_statement_timeout_is_a_503(client, make_user):
     finally:
         app.dependency_overrides.pop(get_session)
     _assert_busy(r)
+
+
+def test_env_example_lists_every_setting():
+    path = Path(__file__).parents[1] / ".env.example"
+    lines = path.read_text().splitlines()
+    names = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
+    assert {name.upper() for name in Settings.model_fields} <= names
+    # It parses as an env file: MAIL_FROM has spaces and angle brackets.
+    s = Settings(_env_file=path, jwt_secret="x" * 32)
+    assert s.mail_from == "EventHub <no-reply@eventhub.local>"
 
 
 def test_production_requires_real_settings():
