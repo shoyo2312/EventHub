@@ -118,7 +118,8 @@ async def order_tickets(session: AsyncSession, order_id: uuid.UUID) -> list[Tick
 # ---------- outbox worker ----------
 
 
-async def _issue_tickets(session: AsyncSession, payload: dict) -> None:
+async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
+    payload = event.payload
     order = await session.get(Order, uuid.UUID(payload["order_id"]))
     seats = (
         await session.execute(
@@ -156,13 +157,19 @@ async def _issue_tickets(session: AsyncSession, payload: dict) -> None:
     )
 
 
+def _key(event: Outbox) -> str:
+    """The same on every attempt: if the worker dies after sending, Resend drops the resend."""
+    return f"outbox-{event.id}"
+
+
 def _qr_png(code: str) -> bytes:
     buf = io.BytesIO()
     segno.make(code, error="m").save(buf, kind="png", scale=8, border=2)
     return buf.getvalue()
 
 
-async def _email_tickets(session: AsyncSession, payload: dict) -> None:
+async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
+    payload = event.payload
     order_id = uuid.UUID(payload["order_id"])
     email, name, title, starts_at, venue = (
         await session.execute(
@@ -189,7 +196,7 @@ async def _email_tickets(session: AsyncSession, payload: dict) -> None:
         "tickets_issued", name=name, title=title, starts_at=starts_at, venue=venue, tickets=tickets
     )
     images = [(t["file"], _qr_png(t["code"])) for t in tickets]
-    await asyncio.to_thread(send_email, email, mail, images)
+    await asyncio.to_thread(send_email, email, mail, images, idempotency_key=_key(event))
 
 
 # Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
@@ -217,17 +224,19 @@ async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[st
     return email, {"name": name, "title": title, "reference": reference}
 
 
-async def _email_money_to_return(session: AsyncSession, payload: dict) -> None:
+async def _email_money_to_return(session: AsyncSession, event: Outbox) -> None:
+    payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     reason = MONEY_REASONS[payload["reason"]]
     mail = render("money_to_return", **order, amount=payload["amount"], reason=reason)
-    await asyncio.to_thread(send_email, email, mail)
+    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
 
 
-async def _email_refunded(session: AsyncSession, payload: dict) -> None:
+async def _email_refunded(session: AsyncSession, event: Outbox) -> None:
+    payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     mail = render("order_refunded", **order, amount=payload["amount"])
-    await asyncio.to_thread(send_email, email, mail)
+    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
 
 
 HANDLERS = {
@@ -261,7 +270,7 @@ async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HAN
                 return handled
             event_id, event_type, attempts = event.id, event.event_type, event.attempts + 1
             try:
-                await HANDLERS[event_type](session, event.payload)
+                await HANDLERS[event_type](session, event)
                 event.processed_at = datetime.now(UTC)
                 await session.commit()
             except Exception as exc:

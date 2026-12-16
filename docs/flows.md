@@ -188,7 +188,7 @@ Steps 11 and 12 also run in one transaction. If the API crashes between them, no
 Issuing tickets and sending the email are two separate outbox events:
 
 - Steps 15 and 16 are one transaction. If the worker dies before it commits, `OrderPaid` is picked up again, and `UNIQUE (show_id, seat_id)` on `tickets` stops any duplicate.
-- Steps 17–19 handle the email. If the worker dies after sending but before step 19, the email is sent again. A duplicate email is acceptable, a missing one is not.
+- Steps 17–19 handle the email. If the worker dies after sending but before step 19, the email is sent again, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. A password reset email is the exception: each attempt holds a new token, so its key is `outbox-<event id>-<attempt>`.
 
 If both happened in one step, a crash right after marking the event processed but before sending would lose the email for good.
 

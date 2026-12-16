@@ -84,7 +84,7 @@ def capture_reset_links(monkeypatch) -> list[str]:
     """Reset tokens from the emails the worker sends, after checking where each link goes."""
     tokens = []
 
-    def send(to, mail, *rest):
+    def send(to, mail, *rest, **kwargs):
         prefix = re.escape(f"{settings.frontend_url}/reset-password?token=")
         for body in (mail.text, mail.html):
             assert re.search(prefix + r"[\w-]+", body), body
@@ -138,11 +138,11 @@ async def test_reset_email_survives_a_mail_server_failure(client, make_user, mon
     capture = auth_router.send_email
     calls = []
 
-    def flaky(*args):
+    def flaky(*args, **kwargs):
         calls.append(args)
         if len(calls) == 1:
             raise OSError("SMTP down")
-        capture(*args)
+        capture(*args, **kwargs)
 
     monkeypatch.setattr(auth_router, "send_email", flaky)
     user, _ = await make_user()

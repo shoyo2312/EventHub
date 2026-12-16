@@ -120,7 +120,7 @@ def no_transfers(monkeypatch) -> None:
 
 def capture_emails(monkeypatch) -> list:
     sent = []
-    monkeypatch.setattr(ticketing, "send_email", lambda *args: sent.append(args))
+    monkeypatch.setattr(ticketing, "send_email", lambda *args, **kwargs: sent.append(args))
     return sent
 
 
@@ -575,7 +575,8 @@ async def test_ticket_issue_survives_a_worker_crash(client, make_user, show, mon
 
     # The worker inserted the tickets, then died before marking OrderPaid processed.
     async with SessionLocal() as session:
-        await ticketing._issue_tickets(session, {"order_id": order["id"]})
+        paid = await session.scalar(select(Outbox).where(Outbox.event_type == "OrderPaid"))
+        await ticketing._issue_tickets(session, paid)
         await session.commit()
     await ticketing.process_outbox()
     assert await db(select(func.count()).select_from(Ticket)) == 3
@@ -586,7 +587,7 @@ async def test_ticket_issue_survives_a_worker_crash(client, make_user, show, mon
 async def test_ticket_email_is_retried(client, make_user, show, monkeypatch):
     sent = []
 
-    def flaky(*args):
+    def flaky(*args, **kwargs):
         if not sent:
             sent.append("failed")
             raise OSError("SMTP down")

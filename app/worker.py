@@ -14,7 +14,10 @@ from app.ticketing.router import HANDLERS, process_outbox
 
 TICK_SECONDS = 2
 EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler sends an email
-EMAIL_SENDERS = 10  # emails sent at once; each holds a DB connection while it is sent
+# Emails sent at once; each holds a DB connection while it is sent. Resend accepts 10 emails a
+# second for the whole account and each takes a few hundred ms, so 4 stay under it; an email
+# over the limit fails and the outbox retries it.
+EMAIL_SENDERS = 4
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
 
 log = logging.getLogger("eventhub.worker")

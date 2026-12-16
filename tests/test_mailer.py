@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 
 from app import mailer
+from app.auth import router as auth_router
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Event, Outbox, Show
@@ -127,3 +128,47 @@ async def test_ticket_email_survives_a_line_break_in_the_event_title(
     assert context.verify_mode == ssl.CERT_REQUIRED
     unprocessed = select(func.count()).select_from(Outbox).where(Outbox.processed_at.is_(None))
     assert await db(unprocessed) == 0
+
+
+def test_idempotency_key_goes_in_resends_header(monkeypatch):
+    sent = fake_smtp(monkeypatch)
+    mail = mailer.Email("Vé của bạn", "<p>vé</p>", "vé")
+    mailer.send_email("a@b.test", mail, idempotency_key="outbox-1")
+    assert sent[0]["Resend-Idempotency-Key"] == "outbox-1"
+
+
+async def _due_now() -> None:
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(next_attempt_at=func.now()))
+        await session.commit()
+
+
+async def test_a_retried_email_keeps_its_key_unless_its_content_changes(
+    client, make_user, show, monkeypatch
+):
+    """#141: a worker that dies after sending sends again with the same key, and Resend drops
+    the copy. A reset email carries a new token on every attempt, and Resend refuses a key
+    reused for other content, so its key changes with the attempt."""
+    keys = []
+
+    def fails_every_other_time(to, mail, images=(), idempotency_key=None):
+        keys.append(idempotency_key)
+        if len(keys) % 2:
+            raise OSError("SMTP down")
+
+    monkeypatch.setattr(ticketing, "send_email", fails_every_other_time)
+    monkeypatch.setattr(auth_router, "send_email", fails_every_other_time)
+    user, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    await pay(client, await checkout(client, h, show, seats[:1]))
+    await ticketing.process_outbox(event_types=["OrderPaid"])
+    await client.post("/auth/password-reset/request", json={"email": user.email})
+
+    for event_type in ("TicketsIssued", "PasswordResetRequested"):
+        await ticketing.process_outbox(event_types=[event_type])  # fails
+        await _due_now()
+        await ticketing.process_outbox(event_types=[event_type])  # sent
+
+    tickets = await db(select(Outbox.id).where(Outbox.event_type == "TicketsIssued"))
+    reset = await db(select(Outbox.id).where(Outbox.event_type == "PasswordResetRequested"))
+    assert keys == [f"outbox-{tickets}"] * 2 + [f"outbox-{reset}-0", f"outbox-{reset}-1"]

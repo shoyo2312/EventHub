@@ -167,10 +167,10 @@ async def request_password_reset(
     return Response(status_code=202)
 
 
-async def email_password_reset(session: AsyncSession, payload: dict) -> None:
+async def email_password_reset(session: AsyncSession, event: Outbox) -> None:
     """Outbox handler for PasswordResetRequested. The token is made here, never stored in the
     outbox: each attempt mails a new link and keeps its hash only if the email went out."""
-    user = await session.get(User, uuid.UUID(payload["user_id"]))
+    user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     token = secrets.token_urlsafe(32)
     session.add(
         PasswordResetToken(
@@ -181,7 +181,9 @@ async def email_password_reset(session: AsyncSession, payload: dict) -> None:
     )
     link = f"{settings.frontend_url}/reset-password?token={token}"
     mail = render("password_reset", name=user.full_name, link=link)
-    await asyncio.to_thread(send_email, user.email, mail)
+    # Each attempt has other content (a new token), so it needs its own key (#141).
+    key = f"outbox-{event.id}-{event.attempts}"
+    await asyncio.to_thread(send_email, user.email, mail, idempotency_key=key)
 
 
 @router.post("/auth/password-reset/confirm", status_code=204)

@@ -52,17 +52,25 @@ def render(name: str, /, **context) -> Email:
     return Email(subject=text.subject, html=html, text=str(text))
 
 
-def send_email(to: str, mail: Email, images: Sequence[tuple[str, bytes]] = ()) -> None:
+def send_email(
+    to: str,
+    mail: Email,
+    images: Sequence[tuple[str, bytes]] = (),
+    idempotency_key: str | None = None,
+) -> None:
     """Blocking SMTP send. Run it in a worker thread (asyncio.to_thread).
 
     Each (filename, png) in images is shown in the HTML as `cid:<filename>`, and attached too,
-    because some mail apps block inline images."""
+    because some mail apps block inline images. Resend drops a second email with the same
+    idempotency key within 24 hours, and refuses one with the same key but other content."""
     if not settings.smtp_host:
         log.info("Email to %s: %s (%d images)\n%s", to, mail.subject, len(images), mail.text)
         return
     msg = EmailMessage()
     msg["From"], msg["To"] = settings.mail_from, to
     msg["Subject"] = " ".join(mail.subject.split())
+    if idempotency_key:
+        msg["Resend-Idempotency-Key"] = idempotency_key
     msg.set_content(mail.text)
     msg.add_alternative(mail.html, subtype="html")
     html = msg.get_payload()[1]

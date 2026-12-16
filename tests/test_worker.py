@@ -93,7 +93,7 @@ async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, 
     _, buyer = await make_user()
     paid = await checkout(client, buyer, show, seats[2:3])
     await pay(client, paid)
-    monkeypatch.setattr(ticketing, "send_email", lambda *args: time.sleep(1))
+    monkeypatch.setattr(ticketing, "send_email", lambda *args, **kwargs: time.sleep(1))
 
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(worker.main(), 0.8)
