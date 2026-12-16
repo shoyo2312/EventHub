@@ -1,11 +1,17 @@
 """US-01 browse, US-02 seat map, US-03 create, US-04 review, US-05 poster, US-08 revenue."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import event, insert, select, update
 
+from app import storage
+from app.catalog import router as catalog
+from app.config import settings
 from app.db import SessionLocal, engine
 from app.models import Hold, HoldSeat, Order, ShowSeat, Ticket
+from tests.test_storage import PNG, FakeS3
 
 VENUE = {
     "name": "My Dinh Stadium",
@@ -262,7 +268,12 @@ async def test_poster_upload_checks_content_and_size(client, make_user):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
     r = await client.post(url, files={"file": ("p.png", png, "image/png")}, headers=org_h)
     assert r.status_code == 200
-    assert r.json()["poster_url"].endswith(".png")
+    poster = r.json()["poster_url"]
+    assert poster.startswith(f"{settings.media_base_url}/posters/{event_id}-")
+    assert poster.endswith(".png")
+    got = await _fetch(poster)
+    assert got.status_code == 200 and got.content == png
+    assert got.headers["content-type"] == "image/png"
 
     # A text file renamed to .jpg is still rejected.
     r = await client.post(url, files={"file": ("p.jpg", b"hello", "image/jpeg")}, headers=org_h)
@@ -271,6 +282,73 @@ async def test_poster_upload_checks_content_and_size(client, make_user):
     big = b"\xff\xd8\xff" + b"\x00" * (5 * 1024 * 1024)
     r = await client.post(url, files={"file": ("big.jpg", big, "image/jpeg")}, headers=org_h)
     assert r.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+
+async def _fetch(url: str) -> httpx.Response:
+    """GETs a poster URL the way a browser would: straight from the bucket, no auth."""
+    async with httpx.AsyncClient() as http:
+        return await http.get(url)
+
+
+async def _upload(client, event_id, org_h, data=PNG, name="p.png") -> httpx.Response:
+    files = {"file": (name, data, "application/octet-stream")}
+    return await client.post(f"/events/{event_id}/poster", files=files, headers=org_h)
+
+
+async def test_new_poster_replaces_and_deletes_the_old_one(client, make_user):
+    _, org_h = await make_user("organizer")
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    old = (await _upload(client, event_id, org_h)).json()["poster_url"]
+    jpg = b"\xff\xd8\xff" + b"\x00" * 100
+    new = (await _upload(client, event_id, org_h, jpg, "p.jpg")).json()["poster_url"]
+
+    assert (await _fetch(old)).status_code == 404
+    got = await _fetch(new)
+    assert got.status_code == 200 and got.headers["content-type"] == "image/jpeg"
+    event = (await client.get(f"/events/{event_id}", headers=org_h)).json()
+    assert event["poster_url"] == new
+
+
+async def test_poster_storage_down_keeps_the_old_poster(client, make_user, monkeypatch):
+    _, org_h = await make_user("organizer")
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    old = (await _upload(client, event_id, org_h)).json()["poster_url"]
+
+    monkeypatch.setattr(storage, "_s3", FakeS3(down=True))
+    r = await _upload(client, event_id, org_h)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    event = (await client.get(f"/events/{event_id}", headers=org_h)).json()
+    assert event["poster_url"] == old and event["status"] == "DRAFT"
+
+
+async def test_poster_uploaded_while_the_event_is_submitted_is_refused(
+    client, make_user, monkeypatch
+):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, _ = await make_event(client, org_h, venue["id"])
+    reached, go, stored = asyncio.Event(), asyncio.Event(), []
+    real = catalog.save_public
+
+    async def paused(key, data, content_type):  # a slow upload: submit lands in the middle
+        reached.set()
+        await go.wait()
+        stored.append(await real(key, data, content_type))
+        return stored[-1]
+
+    monkeypatch.setattr(catalog, "save_public", paused)
+    upload = asyncio.create_task(_upload(client, event_id, org_h))
+    await asyncio.wait_for(reached.wait(), 5)
+    # No row lock or connection is held while the file is stored, so submit is not blocked.
+    assert (await client.post(f"/events/{event_id}/submit", headers=org_h)).status_code == 200
+    go.set()
+
+    r = await upload
+    assert r.status_code == 409 and r.json()["error"]["code"] == "INVALID_STATE"
+    event = (await client.get(f"/events/{event_id}", headers=org_h)).json()
+    assert event["poster_url"] is None and event["status"] == "PENDING_REVIEW"
+    assert (await _fetch(stored[0])).status_code == 404  # the file it stored is deleted
 
 
 async def _sell_one_seat(show_id: str, customer_id) -> None:

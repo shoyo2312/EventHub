@@ -1,7 +1,7 @@
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -21,9 +21,15 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(min_length=32)
     jwt_expires_seconds: int = 3600
 
-    # Used to build password reset links and poster URLs.
+    # Used to build password reset links.
     public_base_url: str = "http://localhost:8000"
-    upload_dir: str = "uploads"
+    # Posters: S3 API. MinIO from docker-compose.yml in dev, Cloudflare R2 in production.
+    s3_endpoint_url: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_bucket: str = ""
+    # Public root of the bucket, no trailing slash: poster URLs are built from it.
+    media_base_url: str = ""
 
     # Empty smtp_host: emails are logged instead of sent.
     smtp_host: str = ""
@@ -47,11 +53,26 @@ class Settings(BaseSettings):
     bank_account_number: str = ""
     bank_account_name: str = "EVENTHUB"
 
+    @field_validator("media_base_url")
+    @classmethod
+    def _no_trailing_slash(cls, url: str) -> str:
+        return url.rstrip("/")  # poster URLs are f"{media_base_url}/{key}"
+
     @model_validator(mode="after")
     def _production_needs_real_settings(self):
         # Without these, webhooks are rejected, reconciliation expires paid orders unchecked,
         # and ticket emails are only logged, yet marked sent.
-        required = ("sepay_webhook_secret", "sepay_api_token", "bank_account_number", "smtp_host")
+        required = (
+            "sepay_webhook_secret",
+            "sepay_api_token",
+            "bank_account_number",
+            "smtp_host",
+            "s3_endpoint_url",
+            "s3_access_key_id",
+            "s3_secret_access_key",
+            "s3_bucket",
+            "media_base_url",
+        )
         missing = [name.upper() for name in required if not getattr(self, name)]
         if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost
             missing.append("PUBLIC_BASE_URL (https://...)")

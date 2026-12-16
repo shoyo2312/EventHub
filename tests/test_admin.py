@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from sqlalchemy import func, select, text
 
 from app import worker
-from app.catalog import router as catalog
 from app.db import SessionLocal, engine
 from app.models import Event, Outbox, Seat, Show, User
 from app.payments import router as payments
@@ -24,8 +23,6 @@ from tests.test_payments import (
     start_show,
     webhook,
 )
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 
 
 @asynccontextmanager
@@ -185,32 +182,6 @@ async def test_submit_while_the_only_show_is_deleted_is_refused(client, make_use
     assert (await submit).status_code == 409
     status = select(Event.status).where(Event.id == uuid.UUID(event_id))
     assert await db(status) == "DRAFT"
-
-
-async def test_poster_uploaded_while_the_event_is_submitted_is_refused(
-    client, make_user, monkeypatch
-):
-    org_h, event_id, _, _ = await _draft_with_one_show(client, make_user)
-    reached, go = asyncio.Event(), asyncio.Event()
-    real = catalog.run_in_threadpool
-
-    async def paused(fn, *args):  # a slow upload: submit lands in the middle of it
-        reached.set()
-        await go.wait()
-        return await real(fn, *args)
-
-    monkeypatch.setattr(catalog, "run_in_threadpool", paused)
-    files = {"file": ("p.png", PNG, "image/png")}
-    upload = asyncio.create_task(
-        client.post(f"/events/{event_id}/poster", files=files, headers=org_h)
-    )
-    await asyncio.wait_for(reached.wait(), 5)
-    assert (await client.post(f"/events/{event_id}/submit", headers=org_h)).status_code == 200
-    go.set()
-
-    assert (await upload).status_code == 409
-    poster = select(Event.poster_url).where(Event.id == uuid.UUID(event_id))
-    assert await db(poster) is None
 
 
 # ---------- search ----------

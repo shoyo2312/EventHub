@@ -3,7 +3,6 @@
 import asyncio
 import itertools
 import os
-import tempfile
 from pathlib import Path
 
 # Must be set before anything imports app.config.
@@ -14,8 +13,14 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
 # Most tests read seat maps right after changing them; test_queue.py turns caching on.
 os.environ["CACHE_TTL_SECONDS"] = "0"
-os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="eventhub-uploads-")
 os.environ["SMTP_HOST"] = ""
+# The test bucket in MinIO from docker-compose.yml; minio-init creates it, readable by anyone.
+_s3 = os.environ.get("TEST_S3_ENDPOINT_URL", "http://localhost:9000")
+os.environ["S3_ENDPOINT_URL"] = _s3
+os.environ["S3_ACCESS_KEY_ID"] = "eventhub"
+os.environ["S3_SECRET_ACCESS_KEY"] = "eventhub-dev-secret"
+os.environ["S3_BUCKET"] = "eventhub-media-test"
+os.environ["MEDIA_BASE_URL"] = f"{_s3}/eventhub-media-test"
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-that-is-long-enough")
 os.environ["SEPAY_WEBHOOK_SECRET"] = "test-webhook-secret"
 os.environ["SEPAY_API_TOKEN"] = ""  # tests never call SePay; they replace find_transfers

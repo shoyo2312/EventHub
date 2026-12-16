@@ -293,7 +293,7 @@ Updates `title` or `description`. Allowed only in `DRAFT` or `REJECTED`. Editing
 
 ### `POST /events/{event_id}/poster` (US-05)
 
-`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded.
+`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded. `503 SERVICE_UNAVAILABLE` when poster storage cannot be reached; the event is not changed.
 
 ### `POST /events/{event_id}/submit` (US-04)
 

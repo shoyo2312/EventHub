@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -223,6 +224,16 @@ async def test_statement_timeout_is_a_503(client, make_user):
     _assert_busy(r)
 
 
+def test_env_example_lists_every_setting():
+    path = Path(__file__).parents[1] / ".env.example"
+    lines = path.read_text().splitlines()
+    names = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
+    assert {name.upper() for name in Settings.model_fields} <= names
+    # It parses as an env file: MAIL_FROM has spaces and angle brackets.
+    s = Settings(_env_file=path, jwt_secret="x" * 32)
+    assert s.mail_from == "EventHub <no-reply@eventhub.local>"
+
+
 def test_production_requires_real_settings():
     base = {"jwt_secret": "x" * 32, "app_env": "production", "_env_file": None}
     real = {
@@ -231,6 +242,11 @@ def test_production_requires_real_settings():
         "bank_account_number": "1",
         "smtp_host": "smtp.example.com",
         "public_base_url": "https://eventhub.example",
+        "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
+        "s3_access_key_id": "k",
+        "s3_secret_access_key": "s",
+        "s3_bucket": "eventhub-media",
+        "media_base_url": "https://media.eventhub.example",
     }
     Settings(**base, **real)
     for name in real:

@@ -276,7 +276,7 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 | Chạy ở | Máy của bạn, `docker-compose.yml` | VPS nhỏ, `compose.prod.yml` | VPS lớn, `compose.prod.yml` |
 | API | `localhost:8000` | `api-staging.<domain>` | `api.<domain>` |
 | API cho admin | như trên | `admin-staging.<domain>` | `admin.<domain>` |
-| Ảnh | Ổ đĩa, thư mục `uploads/` | R2, `media-staging.<domain>` | R2, `media.<domain>` |
+| Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `media-staging.<domain>` | R2, `media.<domain>` |
 | Email | Mailpit | Resend, gửi từ `mail-staging.<domain>` | Resend, gửi từ `mail.<domain>` |
 | SePay | Chế độ Test | Chế độ Test | Chế độ Live |
 | Ai vào được | Bạn | Bạn (qua Cloudflare Access) | Mọi người |
@@ -831,7 +831,7 @@ Thứ tự trong giai đoạn này: 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 
 - R2: tạo bucket `eventhub-media` (và `eventhub-media-staging`), gợi ý vị trí `apac`.
 - Nối tên miền riêng `media.<domain>` trong phần cài đặt bucket. **Tắt** địa chỉ `r2.dev`: nó bị giới hạn tốc độ và không có cache.
 - Một API token quyền **Object Read & Write**, chỉ cho bucket này. Nó cho ra Access Key ID và Secret Access Key.
-- Thư viện: `uv add boto3`.
+- Dev và test không cần gì ở mục này: MinIO đã có trong `docker-compose.yml`, `boto3` đã cài, code đã viết. Thiết kế: [spec](superpowers/specs/2026-12-16-poster-object-storage-design.md).
 
 **Cách làm.**
 1. File mới `app/storage.py`, hai hàm:
@@ -849,9 +849,9 @@ async def delete_public(url: str) -> None:
 ```python
 boto3.client(
     "s3",
-    endpoint_url=f"https://{settings.r2_account_id}.r2.cloudflarestorage.com",
-    aws_access_key_id=settings.r2_access_key_id,
-    aws_secret_access_key=settings.r2_secret_access_key,
+    endpoint_url=settings.s3_endpoint_url,  # MinIO in dev, https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+    aws_access_key_id=settings.s3_access_key_id,
+    aws_secret_access_key=settings.s3_secret_access_key,
     region_name="auto",
     config=Config(connect_timeout=5, read_timeout=15, retries={"max_attempts": 3}),
 )
@@ -859,7 +859,7 @@ boto3.client(
 
    Khi `put_object`, gửi kèm `ContentType` và `CacheControl="public, max-age=31536000, immutable"`. Cache một năm là an toàn, vì tên file có UUID và không bao giờ dùng lại.
 
-2. `R2_BUCKET` để trống thì `storage.py` ghi vào `uploads/` như cũ, và `app/main.py` chỉ gắn `StaticFiles` trong trường hợp này. Máy dev không cần tài khoản Cloudflare.
+2. Dev và test chạy MinIO trong `docker-compose.yml` (`minio-init` tạo bucket `eventhub-media` và `eventhub-media-test`, cho đọc công khai). Không còn ghi đĩa, không còn `StaticFiles`: dev đi đúng đường code của production, chỉ khác cấu hình.
 3. Viết lại `upload_poster` theo thứ tự này, để không giữ khoá dòng hay kết nối DB trong lúc chờ mạng:
    1. Kiểm tra chủ sở hữu và trạng thái, không khoá. `await session.commit()` để trả kết nối.
    2. Đọc file, kiểm tra dung lượng và loại ảnh.
@@ -867,7 +867,7 @@ boto3.client(
    4. Ghi `poster_url` bằng UPDATE có điều kiện trạng thái, như code hiện tại từ [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt). Không có dòng nào khớp thì xoá file vừa đẩy và trả 409. Có thì commit.
    5. Xoá poster cũ.
 4. R2 lỗi thì trả 503 `SERVICE_UNAVAILABLE`, dữ liệu không đổi.
-5. Thêm `R2_*` và `MEDIA_BASE_URL` vào danh sách bắt buộc ở production. `PUBLIC_BASE_URL` không còn dùng cho poster.
+5. Thêm `S3_*` và `MEDIA_BASE_URL` vào danh sách bắt buộc ở production. `PUBLIC_BASE_URL` không còn dùng cho poster.
 
 Chưa có dữ liệu thật nên không cần chuyển poster cũ.
 
@@ -1719,7 +1719,7 @@ Sau đó trỏ volume `postgres` trong compose sang volume mới (`postgres: { n
 | `JWT_SECRET` | Sửa `.env.app`, deploy lại | **Mọi người bị đăng xuất**, mọi lượt chờ và quyền vào mua mất hiệu lực. Không bao giờ đổi trong lúc bán |
 | `SEPAY_WEBHOOK_SECRET` | Đổi trên SePay rồi sửa `.env.app` ngay | Webhook trong khoảng giữa bị 401. SePay gửi lại trong khoảng 33 phút, và đối soát bù phần còn lại |
 | `SEPAY_API_TOKEN` | Tạo key mới, sửa `.env.app`, xoá key cũ | Không, nếu làm đúng thứ tự |
-| `SMTP_PASSWORD`, `R2_*`, `TURNSTILE_SECRET_KEY` | Như trên | Không |
+| `SMTP_PASSWORD`, `S3_*`, `TURNSTILE_SECRET_KEY` | Như trên | Không |
 | Mật khẩu Postgres | `ALTER ROLE ... PASSWORD` cho từng user, sửa `.env` và `.env.app`, khởi động lại | Gián đoạn vài giây |
 | `DEPLOY_SSH_KEY` | Thêm khoá mới, sửa trên GitHub, xoá khoá cũ | Không |
 | `PGBACKREST_REPO1_CIPHER_PASS` | **Không đổi.** Muốn đổi thì tạo kho sao lưu mới | Đổi trực tiếp là mất các bản cũ |
@@ -2444,8 +2444,8 @@ Trên máy chủ có bốn file, quyền `600`. Tách ra để container nào ch
 | `MAIL_FROM` | ✅ | 3.2 | `EventHub <ve@mail.<domain>>` |
 | `RESEND_WEBHOOK_SECRET` | ✅ | 3.2 | 🔑 `whsec_...` |
 | `TURNSTILE_SECRET_KEY` | ✅ | 3.4 | 🔑 Từ chối khoá thử `1x`, `2x`, `3x` |
-| `R2_ACCOUNT_ID`, `R2_BUCKET` | ✅ | 3.1 | |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | ✅ | 3.1 | 🔑 Chỉ bucket ảnh |
+| `S3_ENDPOINT_URL`, `S3_BUCKET` | ✅ | 3.1 | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `eventhub-media` |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | ✅ | 3.1 | 🔑 Chỉ bucket ảnh |
 | `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>` |
 | `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` | ✅ | | 🔑 |
 | `SEPAY_API_URL` | | 1.2 | Mặc định `https://userapi.sepay.vn/v2` |
@@ -2495,7 +2495,7 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 FROM python:3.13-slim-trixie
-RUN useradd --system --uid 10001 app && install -d -o app /srv/uploads
+RUN useradd --system --uid 10001 app
 WORKDIR /srv
 COPY --from=build /srv/.venv .venv
 COPY alembic.ini ./
@@ -2565,6 +2565,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      # Not a service: GitHub Actions services cannot pass MinIO its `server` command.
+      - run: docker compose run --rm minio-init
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
