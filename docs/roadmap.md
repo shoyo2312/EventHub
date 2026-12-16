@@ -144,7 +144,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪 · code và test xong, còn chạy `curl` bằng token Test
 - [x] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [x] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
-- [ ] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
+- [x] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
 - [ ] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
 - [ ] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
 - [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
@@ -526,9 +526,9 @@ async def main() -> None:
 Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email đều đi qua đây, kể cả tiêu đề đã lưu từ trước.
 
 **Kiểm tra.**
-- [ ] `test_ticket_email_survives_a_line_break_in_the_event_title`: thay `smtplib.SMTP` bằng lớp giả ghi lại `context` và `msg`, rồi chạy luồng mua vé thật. Mong đợi `Subject` là `"Your tickets: Dem nhac Ha Noi"`, `context.verify_mode == ssl.CERT_REQUIRED`, và outbox không còn sự kiện chưa xử lý.
+- [x] `test_ticket_email_survives_a_line_break_in_the_event_title`: thay `smtplib.SMTP` bằng lớp giả ghi lại `context` và `msg`, rồi chạy luồng mua vé thật. Mong đợi `Subject` là `"Your tickets: Dem nhac Ha Noi"`, `context.verify_mode == ssl.CERT_REQUIRED`, và outbox không còn sự kiện chưa xử lý.
 
-**Đạt khi** test đạt và coverage của `app/mailer.py` trên 80% (hiện tại 27%).
+**Đạt khi** test đạt và coverage của `app/mailer.py` trên 80% (hiện tại 91%).
 
 ### 1.6 Production không khởi động khi thiếu cấu hình
 

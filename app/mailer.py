@@ -1,5 +1,6 @@
 import logging
 import smtplib
+import ssl
 from collections.abc import Sequence
 from email.message import EmailMessage
 
@@ -23,6 +24,7 @@ def send_email(
         msg.add_attachment(data, maintype="image", subtype="png", filename=filename)
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
         if settings.smtp_user:
-            smtp.starttls()
+            # Without a context, smtplib encrypts but never checks who it is talking to.
+            smtp.starttls(context=ssl.create_default_context())
             smtp.login(settings.smtp_user, settings.smtp_password)
         smtp.send_message(msg)
