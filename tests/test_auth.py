@@ -247,6 +247,7 @@ def test_production_requires_real_settings():
         "sepay_api_token": "t",
         "bank_account_number": "1",
         "smtp_host": "smtp.example.com",
+        "mail_from": "EventHub <ve@mail.eventhub.example>",
         "public_base_url": "https://eventhub.example",
         "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
         "s3_access_key_id": "k",
@@ -260,6 +261,9 @@ def test_production_requires_real_settings():
             Settings(**base, **{**real, name: ""})
     with pytest.raises(ValidationError, match="PUBLIC_BASE_URL"):
         Settings(**base, **{**real, "public_base_url": "http://eventhub.example"})
+    without_sender = {k: v for k, v in real.items() if k != "mail_from"}
+    with pytest.raises(ValidationError, match="MAIL_FROM"):
+        Settings(**base, **without_sender)
 
 
 def _from_ip(ip: str) -> AsyncClient:

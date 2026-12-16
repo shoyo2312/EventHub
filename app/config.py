@@ -63,12 +63,13 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _production_needs_real_settings(self):
         # Without these, webhooks are rejected, reconciliation expires paid orders unchecked,
-        # and ticket emails are only logged, yet marked sent.
+        # and ticket emails are only logged, yet marked sent, or refused for an unverified sender.
         required = (
             "sepay_webhook_secret",
             "sepay_api_token",
             "bank_account_number",
             "smtp_host",
+            "mail_from",
             "s3_endpoint_url",
             "s3_access_key_id",
             "s3_secret_access_key",
@@ -76,8 +77,10 @@ class Settings(BaseSettings):
             "media_base_url",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
-        if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost
+        if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost`
             missing.append("PUBLIC_BASE_URL (https://...)")
+        if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender
+            missing.append("MAIL_FROM (a sender on your verified domain)")
         if self.app_env == "production" and missing:
             raise ValueError(f"APP_ENV=production requires {', '.join(missing)}")
         return self
