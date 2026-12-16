@@ -127,7 +127,7 @@ Health checks live outside `/api/v1` so load balancers and Docker can call them 
 
 | Endpoint | Checks | Response |
 | --- | --- | --- |
-| `GET /health/live` | The process is running. Touches no dependency | `200 { "status": "ok" }` |
+| `GET /health/live` | The process is running. Touches no dependency | `200 { "status": "ok", "release": "<commit>" }`. `release` is the commit the image was built from, `dev` outside an image |
 | `GET /health/ready` | PostgreSQL answers within 1 second | `200` with each check and `"status": "ok"`, or `"degraded"` when Redis does not answer: tickets still sell, only the waiting room stops. `503` with `"status": "error"` when PostgreSQL does not answer |
 
 ```json

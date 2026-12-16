@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     db_pool_size: int = Field(default=15, gt=0)
 
     app_env: Literal["development", "production"] = "development"
+    # The commit the image was built from (Dockerfile ARG RELEASE), shown by /health/live.
+    release: str = "dev"
 
     # No default: a secret published in the repo would let anyone sign admin tokens.
     jwt_secret: str = Field(min_length=32)

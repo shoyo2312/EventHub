@@ -154,7 +154,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
 
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
-- [ ] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
+- [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
 - [ ] [2.2](#22-ci) CI 🔴
 - [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴
 - [ ] [2.4](#24-readme) README 🔴

@@ -149,7 +149,11 @@ async def test_only_admin_changes_roles(client, make_user):
 
 
 async def test_health(client):
-    assert (await client.get("http://test/health/live")).json() == {"status": "ok"}
+    # "release" says which commit a server runs; the image sets it from ARG RELEASE.
+    assert (await client.get("http://test/health/live")).json() == {
+        "status": "ok",
+        "release": "dev",
+    }
     r = await client.get("http://test/health/ready")
     assert r.status_code == 200
     assert r.json()["checks"] == {"database": "ok", "redis": "ok"}
@@ -228,7 +232,9 @@ def test_env_example_lists_every_setting():
     path = Path(__file__).parents[1] / ".env.example"
     lines = path.read_text().splitlines()
     names = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
-    assert {name.upper() for name in Settings.model_fields} <= names
+    # RELEASE comes from the image (ARG RELEASE). Copied into an env file, it would hide the commit.
+    assert {name.upper() for name in Settings.model_fields} - {"RELEASE"} <= names
+    assert "RELEASE" not in names
     # It parses as an env file: MAIL_FROM has spaces and angle brackets.
     s = Settings(_env_file=path, jwt_secret="x" * 32)
     assert s.mail_from == "EventHub <no-reply@eventhub.local>"

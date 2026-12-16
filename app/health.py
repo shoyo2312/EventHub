@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.config import settings
 from app.db import engine, redis_client
 
 router = APIRouter(tags=["health"])
@@ -11,7 +12,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health/live")
 async def live() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "release": settings.release}
 
 
 async def _database() -> None:
