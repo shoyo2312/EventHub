@@ -36,7 +36,7 @@ async def issue_tickets() -> int:
 
 async def send_emails() -> int:
     """Runs in several loops at once: SKIP LOCKED gives each its own events."""
-    return await process_outbox(event_types=["TicketsIssued"])
+    return await process_outbox(event_types=["TicketsIssued", "MoneyToReturn", "OrderRefunded"])
 
 
 # (job, seconds between runs)

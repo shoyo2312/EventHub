@@ -186,7 +186,53 @@ async def _email_tickets(session: AsyncSession, payload: dict) -> None:
     await asyncio.to_thread(send_email, email, f"Your tickets: {title}", body, attachments)
 
 
-HANDLERS = {"OrderPaid": _issue_tickets, "TicketsIssued": _email_tickets}
+# Why money of a customer goes back, as the MoneyToReturn email says it (roadmap 3.8).
+MONEY_REASONS = {
+    "EXPIRED_SHORT": "the order expired before the full amount arrived",
+    "AMOUNT_MISMATCH": "it arrived after the order had expired, short of the total",
+    "NEEDS_REFUND": "it arrived after the order had expired, when the seats could not be sold",
+    "DUPLICATE_PAYMENT": "the order had already been paid or closed",
+    "OVERPAID": "it was more than the order total. Your tickets are not affected",
+}
+
+
+async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, str, str]:
+    """The customer's email, the event title and the payment reference of an order."""
+    return (
+        await session.execute(
+            select(User.email, Event.title, Order.payment_reference)
+            .select_from(Order)
+            .join(User, User.id == Order.user_id)
+            .join(Show, Show.id == Order.show_id)
+            .join(Event, Event.id == Show.event_id)
+            .where(Order.id == order_id)
+        )
+    ).one()
+
+
+async def _email_money_to_return(session: AsyncSession, payload: dict) -> None:
+    email, title, reference = await _order_contact(session, uuid.UUID(payload["order_id"]))
+    body = (
+        f"We will send back {payload['amount']:,} VND you transferred for order {reference} "
+        f"({title}): {MONEY_REASONS[payload['reason']]}.\n"
+        "Reply to this email with your bank, account number and account holder name, "
+        "and we will transfer it."
+    )
+    await asyncio.to_thread(send_email, email, f"Money to return: order {reference}", body)
+
+
+async def _email_refunded(session: AsyncSession, payload: dict) -> None:
+    email, title, reference = await _order_contact(session, uuid.UUID(payload["order_id"]))
+    body = f"We have sent back {payload['amount']:,} VND for order {reference} ({title})."
+    await asyncio.to_thread(send_email, email, f"Refunded: order {reference}", body)
+
+
+HANDLERS = {
+    "OrderPaid": _issue_tickets,
+    "TicketsIssued": _email_tickets,
+    "MoneyToReturn": _email_money_to_return,
+    "OrderRefunded": _email_refunded,
+}
 
 
 async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HANDLERS) -> int:

@@ -3,21 +3,50 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import BigInteger, func, insert, select, tuple_, update
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import BigInteger, delete, exists, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
 from app.auth.security import require_role
 from app.catalog.router import EventOut, VenueOut, venues_out
 from app.db import get_session
-from app.errors import invalid_state, not_found
-from app.models import Event, Order, PaymentEvent, Seat, User, Venue
-from app.payments.router import confirm_payment
+from app.errors import forbidden, invalid_state, not_found, validation_error
+from app.models import (
+    ORDER_STATUSES,
+    AdminAction,
+    Event,
+    Order,
+    Outbox,
+    PaymentEvent,
+    Seat,
+    Show,
+    User,
+    Venue,
+)
+from app.payments.router import confirm_payment, money_to_return
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
+# One object, so an endpoint that also asks for the admin reuses the router's check.
+admin_only = require_role("admin")
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_only)])
+
+
+class Audit:
+    """`audit: Audit = Depends()`, then `audit("refund_order", order_id, note=...)` before the
+    commit, so an action and its record are saved together or not at all (roadmap 1.8)."""
+
+    def __init__(
+        self, admin: User = Depends(admin_only), session: AsyncSession = Depends(get_session)
+    ):
+        self.admin, self.session = admin, session
+
+    def __call__(self, action: str, target_id: uuid.UUID, **details) -> None:
+        self.session.add(
+            AdminAction(admin_id=self.admin.id, action=action, target_id=target_id, details=details)
+        )
+
 
 EventStatus = Literal["DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED"]
 
@@ -43,6 +72,9 @@ class SectionIn(BaseModel):
         return self
 
 
+MAX_VENUE_SEATS = 100_000  # ~1.2 s to create; the largest stadiums in Vietnam hold ~40k
+
+
 class VenueIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     city: str = Field(min_length=1, max_length=100)
@@ -54,6 +86,8 @@ class VenueIn(BaseModel):
         names = [s.section for s in self.sections]
         if len(set(names)) != len(names):
             raise ValueError("section names must be unique")
+        if sum(r.seats for s in self.sections for r in s.rows) > MAX_VENUE_SEATS:
+            raise ValueError(f"a venue holds at most {MAX_VENUE_SEATS} seats")
         return self
 
 
@@ -95,26 +129,38 @@ async def _review(session: AsyncSession, event_id: uuid.UUID, **values) -> Event
         if await session.get(Event, event_id) is None:
             raise not_found("Event")
         raise invalid_state("Only PENDING_REVIEW events can be approved or rejected.")
+    return event  # the caller audits and commits
+
+
+@router.post("/events/{event_id}/approve", response_model=EventOut)
+async def approve(
+    event_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
+) -> Event:
+    event = await _review(
+        session, event_id, status="PUBLISHED", published_at=func.now(), reject_reason=None
+    )
+    audit("approve_event", event_id)
     await session.commit()
     return event
 
 
-@router.post("/events/{event_id}/approve", response_model=EventOut)
-async def approve(event_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Event:
-    return await _review(
-        session, event_id, status="PUBLISHED", published_at=func.now(), reject_reason=None
-    )
-
-
 @router.post("/events/{event_id}/reject", response_model=EventOut)
 async def reject(
-    event_id: uuid.UUID, body: RejectIn, session: AsyncSession = Depends(get_session)
+    event_id: uuid.UUID,
+    body: RejectIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> Event:
-    return await _review(session, event_id, status="REJECTED", reject_reason=body.reason)
+    event = await _review(session, event_id, status="REJECTED", reject_reason=body.reason)
+    audit("reject_event", event_id, reason=body.reason)
+    await session.commit()
+    return event
 
 
 @router.post("/venues", status_code=201, response_model=VenueOut)
-async def create_venue(body: VenueIn, session: AsyncSession = Depends(get_session)) -> VenueOut:
+async def create_venue(
+    body: VenueIn, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
+) -> VenueOut:
     venue = Venue(name=body.name, city=body.city, address=body.address)
     session.add(venue)
     await session.flush()
@@ -129,21 +175,68 @@ async def create_venue(body: VenueIn, session: AsyncSession = Depends(get_sessio
             for n in range(1, r.seats + 1)
         ],
     )
+    audit("create_venue", venue.id, name=body.name)
     await session.commit()
     return (await venues_out(session, [venue.id]))[0]
 
 
+@router.delete("/venues/{venue_id}", status_code=204)
+async def delete_venue(
+    venue_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
+) -> Response:
+    """A venue entered wrong is deleted, then created again (#59). Only while no show uses it,
+    since a show's seats point at the venue's."""
+    # Locked: adding a show takes a key-share lock on this row, so it is either seen below or
+    # waits, then fails on the foreign key.
+    venue = await session.get(Venue, venue_id, with_for_update=True)
+    if venue is None:
+        raise not_found("Venue")
+    if await session.scalar(select(exists().where(Show.venue_id == venue_id))):
+        raise invalid_state("This venue is used by a show. Delete its shows first.")
+    await session.execute(delete(Seat).where(Seat.venue_id == venue_id))
+    await session.delete(venue)
+    audit("delete_venue", venue_id, name=venue.name)
+    await session.commit()
+    return Response(status_code=204)
+
+
 @router.patch("/users/{user_id}", response_model=UserOut)
 async def set_role(
-    user_id: uuid.UUID, body: RoleIn, session: AsyncSession = Depends(get_session)
+    user_id: uuid.UUID,
+    body: RoleIn,
+    admin: User = Depends(admin_only),
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> User:
+    if body.role != "admin":
+        # Only another admin can remove an admin role, and that admin is still one once the
+        # change commits: there is always an admin left.
+        if user_id == admin.id:
+            raise invalid_state("You cannot remove your own admin role.")
+        # Every admin row, locked in one order. Of two admins demoting each other, the
+        # second waits, then no longer finds itself among the admins.
+        admins = await session.scalars(
+            select(User.id).where(User.role == "admin").order_by(User.id).with_for_update()
+        )
+        if admin.id not in set(admins):
+            raise forbidden()
     user = await session.scalar(
         update(User).where(User.id == user_id).values(role=body.role).returning(User)
     )
     if user is None:
         raise not_found("User")
+    audit("set_role", user_id, role=body.role)
     await session.commit()
     return user
+
+
+@router.get("/users", response_model=list[UserOut])
+async def find_users(
+    email: str = Query(min_length=1, max_length=320), session: AsyncSession = Depends(get_session)
+) -> list[User]:
+    """By email, case ignored: the id and role that PATCH /admin/users/{id} needs."""
+    stmt = select(User).where(func.lower(User.email) == email.strip().lower())
+    return list(await session.scalars(stmt))
 
 
 # ---------- flagged orders and payments (US-22) ----------
@@ -203,7 +296,8 @@ class AdminPaymentOut(BaseModel):
     provider_transaction_id: str
     order_id: uuid.UUID | None
     amount: int
-    refund_amount: int  # what goes back: the whole transfer, or only the surplus if OVERPAID
+    # What goes back: the whole transfer, or only the surplus if OVERPAID. None if not flagged.
+    refund_amount: int | None
     transfer_content: str
     outcome: str | None
     received_at: LocalDatetime
@@ -225,6 +319,8 @@ async def _payments_out(session: AsyncSession, events: list[PaymentEvent]) -> li
                 "refund_amount": received[e.order_id] - totals[e.order_id]
                 if e.outcome == "OVERPAID"
                 else e.amount
+                if e.outcome in FLAGGED_PAYMENTS
+                else None
             }
         )
         for e in events
@@ -232,18 +328,31 @@ async def _payments_out(session: AsyncSession, events: list[PaymentEvent]) -> li
 
 
 @router.get("/orders", response_model=Page[AdminOrderOut])
-async def flagged_orders(
-    status: Literal["NEEDS_REVIEW", "NEEDS_REFUND"] | None = None,
+async def search_orders(
+    status: Literal[*ORDER_STATUSES] | None = None,
+    reference: str | None = Query(default=None, min_length=1, max_length=20),
+    email: str | None = Query(default=None, min_length=1, max_length=320),
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[AdminOrderOut]:
-    stmt = (
-        select(Order)
-        .where(Order.status.in_((status,) if status else FLAGGED_ORDERS))
-        .order_by(Order.created_at, Order.id)  # oldest first
-        .limit(limit + 1)
-    )
+    """The flagged queue, or with a reference or an email that customer's orders, any status."""
+    searched = reference is not None or email is not None
+    if not searched and status not in (None, *FLAGGED_ORDERS):
+        # It would read every order: only the flagged ones are indexed by status.
+        raise validation_error("Give a reference or an email to list orders of this status.")
+    stmt = select(Order).order_by(Order.created_at, Order.id).limit(limit + 1)  # oldest first
+    if reference is not None:
+        stmt = stmt.where(Order.payment_reference == reference.strip().upper())
+    if email is not None:
+        # uq_users_email_lower finds the user, ix_orders_user_recent their orders in order.
+        stmt = stmt.join(User, User.id == Order.user_id).where(
+            func.lower(User.email) == email.strip().lower()
+        )
+    if status is not None:
+        stmt = stmt.where(Order.status == status)
+    elif not searched:
+        stmt = stmt.where(Order.status.in_(FLAGGED_ORDERS))
     if cursor is not None:
         stmt = stmt.where(tuple_(Order.created_at, Order.id) > tuple_(*decode_cursor(cursor)))
     orders = (await session.scalars(stmt)).all()
@@ -255,7 +364,12 @@ async def flagged_orders(
 
 
 async def _close_order(
-    session: AsyncSession, order_id: uuid.UUID, note: str, allowed: tuple[str, ...], to: str
+    session: AsyncSession,
+    audit: Audit,
+    order_id: uuid.UUID,
+    note: str,
+    allowed: tuple[str, ...],
+    to: str,
 ) -> AdminOrderOut:
     order = await session.scalar(
         update(Order)
@@ -268,22 +382,32 @@ async def _close_order(
             raise not_found("Order")
         raise invalid_state(f"Only {' or '.join(allowed)} orders can be marked {to}.")
     [out] = await _orders_out(session, [order])
+    audit(f"{to.lower().removesuffix('ed')}_order", order_id, note=note)
+    if to == "REFUNDED":  # the customer hears that the money was sent (roadmap 3.8)
+        payload = {"order_id": str(order_id), "amount": out.amount_received}
+        session.add(Outbox(event_type="OrderRefunded", aggregate_id=order_id, payload=payload))
     await session.commit()
     return out
 
 
 @router.post("/orders/{order_id}/refund", response_model=AdminOrderOut)
 async def refund_order(
-    order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+    order_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> AdminOrderOut:
-    return await _close_order(session, order_id, body.note, FLAGGED_ORDERS, "REFUNDED")
+    return await _close_order(session, audit, order_id, body.note, FLAGGED_ORDERS, "REFUNDED")
 
 
 @router.post("/orders/{order_id}/resolve", response_model=AdminOrderOut)
 async def resolve_order(
-    order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+    order_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> AdminOrderOut:
-    return await _close_order(session, order_id, body.note, ("NEEDS_REVIEW",), "RESOLVED")
+    return await _close_order(session, audit, order_id, body.note, ("NEEDS_REVIEW",), "RESOLVED")
 
 
 @router.get("/payments", response_model=Page[AdminPaymentOut])
@@ -316,7 +440,10 @@ async def payments(
 
 @router.post("/payments/{payment_id}/resolve", response_model=AdminPaymentOut)
 async def resolve_payment(
-    payment_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+    payment_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> AdminPaymentOut:
     event = await session.scalar(
         update(PaymentEvent)
@@ -325,7 +452,11 @@ async def resolve_payment(
             PaymentEvent.outcome.in_(FLAGGED_PAYMENTS),
             PaymentEvent.resolved_at.is_(None),
         )
-        .values(resolved_at=func.now(), resolution_note=body.note)
+        # Appended, so the note an apply left (which order, and why) is kept.
+        .values(
+            resolved_at=func.now(),
+            resolution_note=func.concat_ws("\n", PaymentEvent.resolution_note, body.note),
+        )
         .returning(PaymentEvent)
     )
     if event is None:
@@ -333,13 +464,17 @@ async def resolve_payment(
             raise not_found("Payment")
         raise invalid_state("Only unresolved flagged payments can be resolved.")
     [out] = await _payments_out(session, [event])
+    audit("resolve_payment", payment_id, note=body.note)
     await session.commit()
     return out
 
 
 @router.post("/payments/{payment_id}/apply", response_model=AdminPaymentOut)
 async def apply_payment(
-    payment_id: uuid.UUID, body: ApplyIn, session: AsyncSession = Depends(get_session)
+    payment_id: uuid.UUID,
+    body: ApplyIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
 ) -> AdminPaymentOut:
     """An UNMATCHED transfer whose order the admin identified (a mistyped reference) is
     applied to that order exactly as if its reference had matched."""
@@ -363,6 +498,49 @@ async def apply_payment(
     # The outcome decides what happens next, as for a webhook: CONFIRMED or LATE_CONFIRMED
     # leaves the queue, OVERPAID or DUPLICATE_PAYMENT stays flagged for a refund.
     event.outcome = await confirm_payment(session, body.order_id)
+    if event.outcome == "DUPLICATE_PAYMENT":  # confirm_payment does not know this transfer
+        money_to_return(session, body.order_id, event.amount, event.outcome)
     [out] = await _payments_out(session, [event])
+    audit("apply_payment", payment_id, order_id=str(body.order_id), note=body.note)
     await session.commit()
     return out
+
+
+# ---------- audit log (roadmap 1.8) ----------
+
+
+class AdminActionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    admin_id: uuid.UUID
+    action: str
+    target_id: uuid.UUID
+    details: dict
+    created_at: LocalDatetime
+
+
+@router.get("/actions", response_model=Page[AdminActionOut])
+async def admin_actions(
+    target_id: uuid.UUID,
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Page[AdminActionOut]:
+    """What admins did to one order, payment, user, event or venue, newest first."""
+    stmt = (
+        select(AdminAction)
+        .where(AdminAction.target_id == target_id)
+        .order_by(AdminAction.created_at.desc(), AdminAction.id.desc())
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        stmt = stmt.where(
+            tuple_(AdminAction.created_at, AdminAction.id) < tuple_(*decode_cursor(cursor))
+        )
+    rows = (await session.scalars(stmt)).all()
+    last = rows[limit - 1] if len(rows) > limit else None
+    return Page(
+        items=[AdminActionOut.model_validate(a) for a in rows[:limit]],
+        next_cursor=last and encode_cursor(last.created_at, last.id),
+    )

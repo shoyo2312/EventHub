@@ -284,12 +284,33 @@ async def _release(session: AsyncSession, order: Order, order_status: str) -> No
         )
 
 
-def _mark_paid(session: AsyncSession, order: Order) -> None:
+def money_to_return(session: AsyncSession, order_id: uuid.UUID, amount: int, reason: str) -> None:
+    """Tells the customer that money of theirs goes back by hand (roadmap 3.8). Added in the
+    transaction that flags it, so the email goes out exactly when the flag is saved."""
+    session.add(
+        Outbox(
+            event_type="MoneyToReturn",
+            aggregate_id=order_id,
+            payload={"order_id": str(order_id), "amount": amount, "reason": reason},
+        )
+    )
+
+
+def _mark_paid(session: AsyncSession, order: Order, received: int) -> None:
     order.status = "PAID"
     order.paid_at = datetime.now(UTC)
     session.add(
         Outbox(event_type="OrderPaid", aggregate_id=order.id, payload={"order_id": str(order.id)})
     )
+    if received > order.total:  # OVERPAID: only the surplus goes back
+        money_to_return(session, order.id, received - order.total, "OVERPAID")
+
+
+def _needs_refund(session: AsyncSession, order: Order, received: int) -> str:
+    """Paid in full but too late to sell: everything received goes back."""
+    order.status = "NEEDS_REFUND"
+    money_to_return(session, order.id, received, "NEEDS_REFUND")
+    return "NEEDS_REFUND"
 
 
 async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
@@ -319,6 +340,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
             # expires short.
             return "UNDERPAID"
         order.status = "NEEDS_REVIEW"  # late and short: nothing to sell, refunded by hand
+        money_to_return(session, order.id, received, "AMOUNT_MISMATCH")
         return "AMOUNT_MISMATCH"
     # Paid in full. A surplus is flagged on this transfer, and only the surplus is refunded.
     surplus = "OVERPAID" if received > order.total else None
@@ -335,7 +357,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
             .where(ShowSeat.hold_id == order.hold_id, ShowSeat.status == "HELD")
             .values(status="SOLD")
         )
-        _mark_paid(session, order)
+        _mark_paid(session, order, received)
         return surplus or "CONFIRMED"
 
     # Late transfer: the hold expired and its seats were released. Sell the seats it asked
@@ -343,8 +365,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     # the limit. (A PENDING order paid before its deadline is sold even if the show has
     # just started: its seats were held for it.)
     if await _show_started(session, order.show_id):
-        order.status = "NEEDS_REFUND"
-        return "NEEDS_REFUND"
+        return _needs_refund(session, order, received)
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
     taken = await session.scalar(
@@ -355,8 +376,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         )
     )
     if taken + hold.qty > TICKET_LIMIT:
-        order.status = "NEEDS_REFUND"
-        return "NEEDS_REFUND"
+        return _needs_refund(session, order, received)
     seats = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
     free = (
         select(ShowSeat.seat_id)
@@ -380,8 +400,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     ).all()
     if len(sold) < hold.qty:
         await savepoint.rollback()
-        order.status = "NEEDS_REFUND"
-        return "NEEDS_REFUND"
+        return _needs_refund(session, order, received)
     await savepoint.commit()
     await session.execute(
         update(Hold)
@@ -389,7 +408,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         .values(status="CONFIRMED")
         .execution_options(synchronize_session=False)
     )
-    _mark_paid(session, order)
+    _mark_paid(session, order, received)
     return surplus or "LATE_CONFIRMED"
 
 
@@ -417,6 +436,8 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
     if event_id is None:
         return None
     outcome = "UNMATCHED" if order_id is None else await confirm_payment(session, order_id)
+    if outcome == "DUPLICATE_PAYMENT":  # confirm_payment does not know this transfer's amount
+        money_to_return(session, order_id, transfer.amount, outcome)
     await session.execute(
         update(PaymentEvent).where(PaymentEvent.id == event_id).values(outcome=outcome)
     )
@@ -594,8 +615,10 @@ async def _extend_or_release(session: AsyncSession, order_id: uuid.UUID, hold_id
     )
     if order is not None:
         # Expired short of the total: the money received is refunded by hand.
-        short = await _received(session, order.id) > 0
-        await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
+        received = await _received(session, order.id)
+        await _release(session, order, "NEEDS_REVIEW" if received else "EXPIRED")
+        if received:
+            money_to_return(session, order.id, received, "EXPIRED_SHORT")
 
 
 async def reconcile_payments() -> int:

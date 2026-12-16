@@ -131,11 +131,8 @@ class Event(Base):
     __table_args__ = (
         CheckConstraint(_in("status", EVENT_STATUSES), name="status"),
         CheckConstraint("status <> 'REJECTED' OR reject_reason IS NOT NULL", name="reject_reason"),
-        Index(
-            "ix_events_review_queue",
-            "created_at",
-            postgresql_where=text("status = 'PENDING_REVIEW'"),
-        ),
+        # The admin's list for every status, the review queue included (US-04).
+        Index("ix_events_status_created", "status", "created_at", "id"),
     )
 
 
@@ -277,9 +274,11 @@ class Order(Base):
         CheckConstraint("total > 0", name="total"),
         UniqueConstraint("user_id", "idempotency_key"),
         Index("ix_orders_user_recent", "user_id", "created_at", "id"),
+        # The admin's flagged queue (US-22), in the order it is read: a page reads only its rows.
         Index(
-            "ix_orders_flagged",
-            "status",
+            "ix_orders_flagged_queue",
+            "created_at",
+            "id",
             postgresql_where=text("status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')"),
         ),
         Index("ix_orders_paid_by_show", "show_id", postgresql_where=text("status = 'PAID'")),
@@ -373,3 +372,18 @@ class Outbox(Base):
             postgresql_where=text("processed_at IS NULL AND failed_at IS NULL"),
         ),
     )
+
+
+class AdminAction(Base):
+    """Who did what under /admin, saved in the same transaction as the action (roadmap 1.8)."""
+
+    __tablename__ = "admin_actions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    admin_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
+    action: Mapped[str] = mapped_column(Text)
+    target_id: Mapped[uuid.UUID]  # an order, payment, user, event or venue
+    details: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created()
+
+    __table_args__ = (Index("ix_admin_actions_target", "target_id", "created_at", "id"),)
