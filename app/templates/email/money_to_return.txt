@@ -1,0 +1,6 @@
+{% set subject = "Tiền cần hoàn lại: đơn " ~ reference %}
+Chào {{ name }},
+
+Chúng tôi sẽ chuyển lại {{ amount | vnd }} bạn đã chuyển cho đơn {{ reference }} ({{ title }}), vì {{ reason }}.
+
+Hãy trả lời email này, ghi rõ ngân hàng, số tài khoản và tên chủ tài khoản. Chúng tôi sẽ chuyển tiền rồi báo lại cho bạn.

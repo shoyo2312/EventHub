@@ -192,6 +192,8 @@ Issuing tickets and sending the email are two separate outbox events:
 
 If both happened in one step, a crash right after marking the event processed but before sending would lose the email for good.
 
+Every email is in Vietnamese, as HTML with a plain-text copy, from the templates in `app/templates/email/` (autoescaped, because event titles come from organizers). The ticket email shows each seat's QR code in the body and also attaches it as a PNG, because some mail apps block images in the body.
+
 ---
 
 ## 6. Two customers hold the same seat at the same time

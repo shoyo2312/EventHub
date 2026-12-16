@@ -1,0 +1,5 @@
+{% set subject = "Đã hoàn tiền: đơn " ~ reference %}
+Chào {{ name }},
+
+Chúng tôi đã chuyển lại {{ amount | vnd }} cho đơn {{ reference }} ({{ title }}).
+Nếu chưa nhận được tiền, hãy trả lời email này.

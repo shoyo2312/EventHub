@@ -912,7 +912,7 @@ curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cac
 **Phần 2: mẫu email.**
 
 4. Mẫu nằm ở `app/templates/email/<tên>.html` và `<tên>.txt`, dùng Jinja2 (đã có sẵn cùng `fastapi[standard]`). **Bật autoescape**, vì tiêu đề sự kiện do organizer nhập sẽ nằm trong HTML.
-5. Hàm `render(name: str, **context) -> Email`, với `Email` gồm `subject`, `html`, `text`. Giờ và tiền theo kiểu Việt Nam: `20:00 Thứ Bảy, 20/12/2026`, `2.500.000đ`.
+5. Hàm `render(name: str, **context) -> Email`, với `Email` gồm `subject`, `html`, `text`. Giờ và tiền theo kiểu Việt Nam: `20:00 Thứ Bảy, 19/12/2026`, `2.500.000đ`.
 6. QR vé gắn thẳng vào nội dung bằng `cid:` và vẫn đính kèm file PNG, vì một số ứng dụng mail chặn ảnh.
 7. `FRONTEND_URL` là gốc của mọi link trong email. Bỏ hẳn `PUBLIC_BASE_URL`.
 

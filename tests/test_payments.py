@@ -167,9 +167,9 @@ async def test_checkout_then_webhook_replayed_20_times_pays_once(
     tickets = (await client.get(f"/orders/{order['id']}", headers=h)).json()["tickets"]
     assert [t["price"] for t in tickets] == [2_500_000, 2_500_000]
     assert len({t["code"] for t in tickets}) == 2
-    [(to, _, body, attachments)] = sent
-    assert to == user.email and tickets[0]["code"] in body
-    assert [data[:8] for _, data in attachments] == [b"\x89PNG\r\n\x1a\n"] * 2
+    [(to, mail, images)] = sent
+    assert to == user.email and tickets[0]["code"] in mail.text
+    assert [data[:8] for _, data in images] == [b"\x89PNG\r\n\x1a\n"] * 2
 
     mine = (await client.get("/me/tickets", headers=h)).json()
     assert {t["code"] for t in mine["items"]} == {t["code"] for t in tickets}

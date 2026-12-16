@@ -16,10 +16,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import require_role
-from app.config import LOCAL_TZ
 from app.db import SessionLocal, get_session
 from app.errors import forbidden, not_found
-from app.mailer import send_email
+from app.mailer import render, send_email
 from app.models import (
     Event,
     HoldSeat,
@@ -154,10 +153,6 @@ async def _issue_tickets(session: AsyncSession, payload: dict) -> None:
     )
 
 
-def _label(t: TicketOut) -> str:
-    return f"{t.seat.section}-{t.seat.row_label}-{t.seat.number}"
-
-
 def _qr_png(code: str) -> bytes:
     buf = io.BytesIO()
     segno.make(code, error="m").save(buf, kind="png", scale=8, border=2)
@@ -166,41 +161,49 @@ def _qr_png(code: str) -> bytes:
 
 async def _email_tickets(session: AsyncSession, payload: dict) -> None:
     order_id = uuid.UUID(payload["order_id"])
-    email, title, starts_at = (
+    email, name, title, starts_at, venue = (
         await session.execute(
-            select(User.email, Event.title, Show.starts_at)
+            select(User.email, User.full_name, Event.title, Show.starts_at, Venue.name)
             .select_from(Order)
             .join(User, User.id == Order.user_id)
             .join(Show, Show.id == Order.show_id)
             .join(Event, Event.id == Show.event_id)
+            .join(Venue, Venue.id == Show.venue_id)
             .where(Order.id == order_id)
         )
     ).one()
-    tickets = await order_tickets(session, order_id)
-    body = (
-        f"Your tickets for {title}, {starts_at.astimezone(LOCAL_TZ):%d/%m/%Y %H:%M}.\n"
-        "Show the attached QR code of each seat at the gate.\n\n"
-        + "\n".join(f"{_label(t)} ({t.category}): {t.code}" for t in tickets)
+    tickets = [
+        {
+            "file": f"ve-{i}.png",  # also the cid; seat labels typed by organizers may not fit one
+            "seat": f"{t.seat.section}-{t.seat.row_label}-{t.seat.number}",
+            "category": t.category,
+            "price": t.price,
+            "code": t.code,
+        }
+        for i, t in enumerate(await order_tickets(session, order_id), start=1)
+    ]
+    mail = render(
+        "tickets_issued", name=name, title=title, starts_at=starts_at, venue=venue, tickets=tickets
     )
-    attachments = [(f"ticket-{_label(t)}.png", _qr_png(t.code)) for t in tickets]
-    await asyncio.to_thread(send_email, email, f"Your tickets: {title}", body, attachments)
+    images = [(t["file"], _qr_png(t["code"])) for t in tickets]
+    await asyncio.to_thread(send_email, email, mail, images)
 
 
-# Why money of a customer goes back, as the MoneyToReturn email says it (roadmap 3.8).
+# Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
 MONEY_REASONS = {
-    "EXPIRED_SHORT": "the order expired before the full amount arrived",
-    "AMOUNT_MISMATCH": "it arrived after the order had expired, short of the total",
-    "NEEDS_REFUND": "it arrived after the order had expired, when the seats could not be sold",
-    "DUPLICATE_PAYMENT": "the order had already been paid or closed",
-    "OVERPAID": "it was more than the order total. Your tickets are not affected",
+    "EXPIRED_SHORT": "đơn đã hết hạn trước khi nhận đủ tiền",
+    "AMOUNT_MISMATCH": "tiền đến sau khi đơn hết hạn và không đủ tổng tiền của đơn",
+    "NEEDS_REFUND": "tiền đến sau khi đơn hết hạn, lúc ghế đã không còn giữ được cho bạn",
+    "DUPLICATE_PAYMENT": "đơn này đã được thanh toán hoặc đã đóng trước đó",
+    "OVERPAID": "số tiền nhiều hơn tổng tiền của đơn. Vé của bạn vẫn giữ nguyên",
 }
 
 
-async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, str, str]:
-    """The customer's email, the event title and the payment reference of an order."""
-    return (
+async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, dict]:
+    """The customer's email, and their name, the event title and the payment reference."""
+    email, name, title, reference = (
         await session.execute(
-            select(User.email, Event.title, Order.payment_reference)
+            select(User.email, User.full_name, Event.title, Order.payment_reference)
             .select_from(Order)
             .join(User, User.id == Order.user_id)
             .join(Show, Show.id == Order.show_id)
@@ -208,23 +211,20 @@ async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[st
             .where(Order.id == order_id)
         )
     ).one()
+    return email, {"name": name, "title": title, "reference": reference}
 
 
 async def _email_money_to_return(session: AsyncSession, payload: dict) -> None:
-    email, title, reference = await _order_contact(session, uuid.UUID(payload["order_id"]))
-    body = (
-        f"We will send back {payload['amount']:,} VND you transferred for order {reference} "
-        f"({title}): {MONEY_REASONS[payload['reason']]}.\n"
-        "Reply to this email with your bank, account number and account holder name, "
-        "and we will transfer it."
-    )
-    await asyncio.to_thread(send_email, email, f"Money to return: order {reference}", body)
+    email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
+    reason = MONEY_REASONS[payload["reason"]]
+    mail = render("money_to_return", **order, amount=payload["amount"], reason=reason)
+    await asyncio.to_thread(send_email, email, mail)
 
 
 async def _email_refunded(session: AsyncSession, payload: dict) -> None:
-    email, title, reference = await _order_contact(session, uuid.UUID(payload["order_id"]))
-    body = f"We have sent back {payload['amount']:,} VND for order {reference} ({title})."
-    await asyncio.to_thread(send_email, email, f"Refunded: order {reference}", body)
+    email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
+    mail = render("order_refunded", **order, amount=payload["amount"])
+    await asyncio.to_thread(send_email, email, mail)
 
 
 HANDLERS = {

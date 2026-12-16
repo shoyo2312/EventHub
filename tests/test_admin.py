@@ -313,9 +313,10 @@ async def test_customer_is_emailed_the_money_to_return_then_its_refund(
     assert r.status_code == 200, r.text
 
     assert await worker.send_emails() == 2
-    for to, subject, body in sent:  # what comes back, then that it was sent
-        assert (to, reference in subject, "1,000 VND" in body) == (user.email, True, True)
-    assert "refunded" in sent[1][1].lower()
+    for to, mail, *_ in sent:  # what comes back, then that it was sent
+        assert (to, reference in mail.subject) == (user.email, True)
+        assert "1.000đ" in mail.text and "1.000đ" in mail.html
+    assert sent[1][1].subject.startswith("Đã hoàn tiền")
     r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
     [action] = r.json()["items"]
     assert (action["action"], action["details"]) == ("refund_order", {"note": note})
