@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     mail_from: str = "EventHub <no-reply@eventhub.local>"
+    # Signs Resend's webhooks (whsec_...), which report addresses that cannot receive email.
+    # Empty rejects every one.
+    resend_webhook_secret: str = ""
 
     # Waiting room (US-31): customers let in per second, per show. Tune to what holds can absorb.
     queue_admit_per_second: int = Field(default=20, gt=0)
@@ -69,6 +72,7 @@ class Settings(BaseSettings):
             "sepay_api_token",
             "bank_account_number",
             "smtp_host",
+            "resend_webhook_secret",
             "mail_from",
             "s3_endpoint_url",
             "s3_access_key_id",

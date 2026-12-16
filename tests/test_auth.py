@@ -311,6 +311,7 @@ def test_production_requires_real_settings():
         "s3_secret_access_key": "s",
         "s3_bucket": "eventhub-media",
         "media_base_url": "https://media.eventhub.example",
+        "resend_webhook_secret": "whsec_x",
     }
     Settings(**base, **real)
     for name in real:

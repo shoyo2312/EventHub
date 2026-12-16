@@ -61,6 +61,7 @@ erDiagram
 | `password_hash` | `text` | NOT NULL | Argon2 or bcrypt hash, never the plain password |
 | `full_name` | `text` | NOT NULL | |
 | `role` | `text` | NOT NULL, CHECK in (`customer`, `organizer`, `admin`) | US-06 |
+| `email_undeliverable_at` | `timestamptz` | NULL | Set by the Resend webhook on a hard bounce, a spam complaint or a suppressed address (#142). `GET /me` shows it as `email_undeliverable` |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | `updated_at` changes when the password is reset |
 
 Organizers are users with the `organizer` role. There is no separate `organizers` table.

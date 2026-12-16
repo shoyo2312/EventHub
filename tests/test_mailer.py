@@ -1,7 +1,13 @@
 """Email sending: the real SMTP branch against a fake server."""
 
+import base64
+import hashlib
+import hmac
+import json
 import ssl
+import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from sqlalchemy import func, select, update
 
@@ -172,3 +178,80 @@ async def test_a_retried_email_keeps_its_key_unless_its_content_changes(
     tickets = await db(select(Outbox.id).where(Outbox.event_type == "TicketsIssued"))
     reset = await db(select(Outbox.id).where(Outbox.event_type == "PasswordResetRequested"))
     assert keys == [f"outbox-{tickets}"] * 2 + [f"outbox-{reset}-0", f"outbox-{reset}-1"]
+
+
+def test_svix_signature_matches_svixs_documented_example(monkeypatch):
+    """The example from docs.svix.com, "Verifying payloads manually"."""
+    secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+    body = b'{"test": 2432232314}'
+    good = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    headers = {"svix-id": "msg_p5jXN8AQM9LWM0D4loKWxJek", "svix-timestamp": "1614265330"}
+    monkeypatch.setattr(auth_router, "time", SimpleNamespace(time=lambda: 1614265330 + 60))
+
+    assert auth_router._verify_svix(secret, headers | {"svix-signature": good}, body)
+    # While a secret is being rotated, Svix sends one signature per secret.
+    assert auth_router._verify_svix(secret, headers | {"svix-signature": f"v1,bad= {good}"}, body)
+    assert not auth_router._verify_svix(secret, headers | {"svix-signature": good}, body + b" ")
+    assert not auth_router._verify_svix(secret, headers | {"svix-signature": "v1,bad="}, body)
+    monkeypatch.setattr(auth_router, "time", SimpleNamespace(time=lambda: 1614265330 + 600))
+    assert not auth_router._verify_svix(secret, headers | {"svix-signature": good}, body)
+
+
+RESEND_SECRET = "whsec_" + base64.b64encode(b"resend-webhook-secret-for-tests").decode()
+
+
+async def _resend(client, event_type: str, to: str, at: float | None = None, **data):
+    """Posts a Resend webhook signed the way Svix signs it."""
+    body = json.dumps({"type": event_type, "data": {"to": [to], **data}}).encode()
+    ts = str(int(time.time() if at is None else at))
+    key = base64.b64decode(RESEND_SECRET.removeprefix("whsec_"))
+    mac = hmac.new(key, f"msg_1.{ts}.".encode() + body, hashlib.sha256).digest()
+    headers = {
+        "svix-id": "msg_1",
+        "svix-timestamp": ts,
+        "svix-signature": "v1," + base64.b64encode(mac).decode(),
+        "content-type": "application/json",
+    }
+    return await client.post("/webhooks/resend", content=body, headers=headers)
+
+
+async def _undeliverable(client, headers) -> bool:
+    return (await client.get("/me", headers=headers)).json()["email_undeliverable"]
+
+
+async def test_addresses_that_cannot_receive_email_are_flagged(client, make_user, monkeypatch):
+    """#142: a hard bounce, a spam complaint or a suppressed address shows on GET /me."""
+    monkeypatch.setattr(settings, "resend_webhook_secret", RESEND_SECRET)
+    (bounced, bh), (complained, ch), (suppressed, sh), (fine, fh) = [
+        await make_user() for _ in range(4)
+    ]
+    permanent = {"bounce": {"type": "Permanent", "subType": "General", "message": "no mailbox"}}
+    temporary = {"bounce": {"type": "Temporary", "subType": "MailboxFull", "message": "full"}}
+    suppressed_data = {"suppressed": {"type": "OnAccountSuppressionList", "message": "listed"}}
+
+    for r in [
+        await _resend(client, "email.bounced", bounced.email.upper(), **permanent),
+        await _resend(client, "email.complained", complained.email),
+        await _resend(client, "email.suppressed", suppressed.email, **suppressed_data),
+        await _resend(client, "email.bounced", fine.email, **temporary),
+        await _resend(client, "email.delivered", fine.email),
+    ]:
+        assert r.status_code == 204, r.text
+
+    assert [await _undeliverable(client, h) for h in (bh, ch, sh, fh)] == [True, True, True, False]
+
+
+async def test_resend_webhook_needs_a_fresh_valid_signature(client, make_user, monkeypatch):
+    user, h = await make_user()
+    permanent = {"bounce": {"type": "Permanent"}}
+    # No secret configured: every webhook is refused.
+    r = await _resend(client, "email.bounced", user.email, **permanent)
+    assert (r.status_code, r.json()["error"]["code"]) == (401, "INVALID_SIGNATURE")
+
+    monkeypatch.setattr(settings, "resend_webhook_secret", RESEND_SECRET)
+    r = await _resend(client, "email.bounced", user.email, at=time.time() - 600, **permanent)
+    assert r.status_code == 401
+    monkeypatch.setattr(settings, "resend_webhook_secret", "whsec_" + "A" * 32)
+    r = await _resend(client, "email.bounced", user.email, **permanent)
+    assert r.status_code == 401
+    assert await _undeliverable(client, h) is False

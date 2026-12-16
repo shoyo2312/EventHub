@@ -104,6 +104,7 @@ Every error uses the same body:
 | GET | `/me/orders` | Customer | US-25 |
 | GET | `/me/tickets` | Customer | US-25 |
 | POST | `/payments/sepay/webhook` | SePay (signed) | US-21, US-22 |
+| POST | `/webhooks/resend` | Resend (signed) | — |
 | GET | `/admin/events` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/approve` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/reject` | Admin | US-04 |
@@ -190,7 +191,7 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 
 ### `GET /me`
 
-The current user: `id`, `email`, `full_name`, `role`.
+The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`. `email_undeliverable` is `true` once Resend reported a hard bounce, a spam complaint or a suppressed address for this email: the frontend should ask for another address and point to the tickets in the app, since emails will not arrive.
 
 ### `PATCH /admin/users/{user_id}` (Admin)
 
@@ -511,7 +512,7 @@ Newest first, with pagination. `/me/tickets` returns only tickets of `PAID` orde
 
 ---
 
-## 9. SePay webhook
+## 9. Webhooks
 
 ### `POST /payments/sepay/webhook` (US-21, US-22)
 
@@ -528,6 +529,14 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`.
 
 **Response.** `200` with `{ "success": true }` whenever the event was stored, including duplicates, unmatched references and flagged payments. Returning an error for those would only make SePay retry something already handled. A `5xx` is returned only when processing itself fails, so SePay retries later.
+
+### `POST /webhooks/resend`
+
+Called by Resend about emails already sent. Not called by clients.
+
+**Verification.** Resend signs the Svix way: HMAC-SHA256, keyed with the base64 part of `RESEND_WEBHOOK_SECRET` (after `whsec_`), over `{svix-id}.{svix-timestamp}.{raw body}`. `svix-signature` may hold several space-separated `v1,<base64>` signatures while a secret is being rotated; one match is enough. A timestamp more than 5 minutes away, a wrong signature, or an empty `RESEND_WEBHOOK_SECRET` returns `401 INVALID_SIGNATURE` and changes nothing.
+
+**Processing.** `email.bounced` with `data.bounce.type` `Permanent`, `email.complained` and `email.suppressed` set `users.email_undeliverable_at` for every address in `data.to` (case-insensitive) that is not flagged yet. Other events, and `Temporary` bounces, change nothing. `204` either way, so Resend does not retry.
 
 ---
 

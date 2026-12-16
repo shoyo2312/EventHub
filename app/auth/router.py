@@ -1,11 +1,16 @@
 import asyncio
+import base64
 import hashlib
+import hmac
+import json
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.datastructures import Headers
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select, update
@@ -56,6 +61,9 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     role: str
+    # Emails to this address bounce: the frontend asks for another one, and points to the
+    # tickets in the app.
+    email_undeliverable: bool
 
 
 class TokenOut(BaseModel):
@@ -212,6 +220,51 @@ async def confirm_password_reset(
         .values(used_at=func.now())
     )
     await session.commit()
+    return Response(status_code=204)
+
+
+# ---------- Resend webhook (#142) ----------
+
+SIGNATURE_MAX_AGE = 5 * 60  # seconds, as for SePay's webhook
+
+
+def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
+    """Resend signs webhooks the Svix way: HMAC-SHA256 of "{id}.{timestamp}.{raw body}"."""
+    msg_id, ts = headers.get("svix-id", ""), headers.get("svix-timestamp", "")
+    if not (ts.isdecimal() and abs(time.time() - int(ts)) <= SIGNATURE_MAX_AGE):
+        return False
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    mac = hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()
+    want = base64.b64encode(mac)
+    sent = headers.get("svix-signature", "").split()  # several while a secret is being rotated
+    return any(hmac.compare_digest(want, s.removeprefix("v1,").encode()) for s in sent)
+
+
+def _undeliverable(event: dict) -> bool:
+    if event.get("type") in ("email.complained", "email.suppressed"):
+        return True
+    # A Temporary bounce (mailbox full, server down) may work next time.
+    bounce = (event.get("data") or {}).get("bounce") or {}
+    return event.get("type") == "email.bounced" and bounce.get("type") == "Permanent"
+
+
+@router.post("/webhooks/resend", status_code=204)
+async def resend_webhook(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> Response:
+    body = await request.body()  # raw bytes: re-serialized JSON would not match the signature
+    secret = settings.resend_webhook_secret
+    if not (secret and _verify_svix(secret, request.headers, body)):
+        raise AppError(401, "INVALID_SIGNATURE", "Webhook signature is invalid or expired.")
+    event = json.loads(body)
+    if _undeliverable(event):
+        addresses = [a.lower() for a in (event.get("data") or {}).get("to", [])]
+        await session.execute(
+            update(User)
+            .where(func.lower(User.email).in_(addresses), User.email_undeliverable_at.is_(None))
+            .values(email_undeliverable_at=func.now())
+        )
+        await session.commit()
     return Response(status_code=204)
 
 

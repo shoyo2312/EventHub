@@ -206,7 +206,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 139 | SMTP lỗi | ✅ Thử lại sau 2, 4, … 2.048 giây, rồi mỗi giờ một lần: tổng 15 lần trong khoảng 4 giờ, đủ qua một sự cố dài của nhà cung cấp. Sau đó đánh dấu `failed_at` | — |
 | 140 | ⚠️ Email thất bại vĩnh viễn (`failed_at`) | Không có ai được báo và không có nút gửi lại. Khách vẫn xem được vé trong `/me/tickets` | Thêm cảnh báo và API admin để gửi lại email |
 | 141 | Worker sập sau khi gửi email nhưng trước khi lưu | ✅ (đã sửa) Email gửi lại mang cùng header `Resend-Idempotency-Key: outbox-<id sự kiện>`, nên Resend bỏ bản trùng trong 24 giờ. Email đặt lại mật khẩu dùng `outbox-<id>-<lần thử>` vì mỗi lần có token mới | Chưa kiểm chứng với Resend thật (bước 3.2, staging). Mailpit ở dev bỏ qua header này |
-| 142 | ⚠️ Email bị trả về (sai địa chỉ, hộp thư đầy) | Không phát hiện được | Dùng nhà cung cấp email có webhook báo trả về |
+| 142 | Email bị trả về (sai địa chỉ, hộp thư đầy) | ✅ (đã sửa) Webhook `POST /webhooks/resend` (chữ ký Svix) ghi `users.email_undeliverable_at` khi gặp bounce `Permanent`, `email.complained` hoặc `email.suppressed`. `GET /me` trả `email_undeliverable: true` để frontend nhắc khách đổi email và xem vé trong ứng dụng. Hộp thư đầy (bounce `Temporary`) thì bỏ qua, vì lần sau có thể gửi được | Chưa kiểm chứng với Resend thật: gửi tới `bounced@resend.dev` ở staging. Chưa có endpoint đổi email để xoá cờ này |
 | 143 | ⚠️ **Worker không chạy** | Đơn `PAID` không có vé và không có email. Đơn `PAYING` không hết hạn. Ghế của khách khác không được nhả | Giám sát tiến trình worker (systemd hoặc Docker restart) và cảnh báo khi outbox tồn đọng |
 
 ## 13. Xem đơn và vé của khách

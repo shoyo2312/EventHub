@@ -69,10 +69,16 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text)
     full_name: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(Text)
+    # Set when Resend reports a hard bounce, a spam complaint or a suppressed address (#142).
+    email_undeliverable_at: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
     __table_args__ = (CheckConstraint(_in("role", ROLES), name="role"),)
+
+    @property
+    def email_undeliverable(self) -> bool:
+        return self.email_undeliverable_at is not None
 
 
 Index("uq_users_email_lower", func.lower(User.email), unique=True)
