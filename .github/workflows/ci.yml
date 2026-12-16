@@ -1,0 +1,63 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: eventhub
+          POSTGRES_PASSWORD: eventhub
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U eventhub" --health-interval 2s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+    env:
+      JWT_SECRET: ci-only-secret-that-is-at-least-32-chars
+      DATABASE_URL: postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Not a service: GitHub Actions services cannot pass MinIO its `server` command.
+      - run: docker compose run --rm minio-init
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
+      - name: Models and migrations agree, and every migration can be undone
+        run: |
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: Known vulnerabilities in dependencies
+        run: uv audit --no-dev --preview-features audit-command
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t eventhub:ci .
+      - name: The image starts without a database and answers
+        run: |
+          docker run -d --name app -p 8000:8000 -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci
+          for _ in $(seq 20); do curl -fsS localhost:8000/health/live && exit 0; sleep 1; done
+          docker logs app; exit 1
