@@ -176,7 +176,7 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 { "email": "lan@example.com" }
 ```
 
-`202` whether the email exists or not. If it exists, a link with a one-time token valid for 30 minutes is emailed.
+`202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password?token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
 
 `429 RATE_LIMITED` after 3 requests per hour for one email, or 30 per hour from one IP. Requests for unknown emails count too, so the limit does not reveal accounts.
 

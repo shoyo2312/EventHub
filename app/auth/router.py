@@ -1,10 +1,11 @@
+import asyncio
 import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select, update
@@ -22,8 +23,8 @@ from app.auth.security import (
 from app.config import settings
 from app.db import get_session, rate_limit, rate_limit_undo
 from app.errors import AppError
-from app.mailer import send_email
-from app.models import PasswordResetToken, User
+from app.mailer import render, send_email
+from app.models import Outbox, PasswordResetToken, User
 
 router = APIRouter(tags=["auth"])
 
@@ -149,10 +150,7 @@ async def login(
 
 @router.post("/auth/password-reset/request", status_code=202)
 async def request_password_reset(
-    body: ResetRequestIn,
-    request: Request,
-    tasks: BackgroundTasks,
-    session: AsyncSession = Depends(get_session),
+    body: ResetRequestIn, request: Request, session: AsyncSession = Depends(get_session)
 ) -> Response:
     # Counted whether or not the email exists, so a 429 does not reveal accounts either.
     await rate_limit(f"reset:ip:{_client_ip(request)}", RESETS_PER_IP, RESET_WINDOW)
@@ -160,24 +158,30 @@ async def request_password_reset(
     # Same response whether or not the email exists, so accounts cannot be discovered.
     user = await _find_by_email(session, body.email)
     if user is not None:
-        token = secrets.token_urlsafe(32)
+        # Through the outbox, so a mail server error is retried instead of lost (#15).
+        payload = {"user_id": str(user.id)}
         session.add(
-            PasswordResetToken(
-                user_id=user.id,
-                token_hash=_token_hash(token),
-                expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
-            )
+            Outbox(event_type="PasswordResetRequested", aggregate_id=user.id, payload=payload)
         )
         await session.commit()
-        link = f"{settings.public_base_url}/reset-password?token={token}"
-        tasks.add_task(
-            send_email,
-            user.email,
-            "Reset your EventHub password",
-            f"Open this link within 30 minutes to set a new password:\n{link}\n\n"
-            "If you did not ask for this, ignore this email.",
-        )
     return Response(status_code=202)
+
+
+async def email_password_reset(session: AsyncSession, payload: dict) -> None:
+    """Outbox handler for PasswordResetRequested. The token is made here, never stored in the
+    outbox: each attempt mails a new link and keeps its hash only if the email went out."""
+    user = await session.get(User, uuid.UUID(payload["user_id"]))
+    token = secrets.token_urlsafe(32)
+    session.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=_token_hash(token),
+            expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
+        )
+    )
+    link = f"{settings.frontend_url}/reset-password?token={token}"
+    mail = render("password_reset", name=user.full_name, link=link)
+    await asyncio.to_thread(send_email, user.email, mail)
 
 
 @router.post("/auth/password-reset/confirm", status_code=204)

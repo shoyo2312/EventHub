@@ -71,7 +71,7 @@ Organizers are users with the `organizer` role. There is no separate `organizers
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | |
 | `user_id` | `uuid` | NOT NULL, FK → `users` | |
-| `token_hash` | `text` | NOT NULL, UNIQUE | SHA-256 of the token. The plain token only exists in the email |
+| `token_hash` | `text` | NOT NULL, UNIQUE | SHA-256 of the token. The plain token only exists in the email, and is made when the email is sent, not stored in the outbox |
 | `expires_at` | `timestamptz` | NOT NULL | Created at plus 30 minutes (US-07) |
 | `used_at` | `timestamptz` | NULL | Set when used. A used token is rejected |
 | `created_at` | `timestamptz` | NOT NULL | |
@@ -268,7 +268,7 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`) or `OrderRefunded` (tell them it was sent: `{order_id, amount}`) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) or `PasswordResetRequested` (email a reset link: `{user_id}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |

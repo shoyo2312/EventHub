@@ -10,9 +10,10 @@ from pathlib import Path
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
 from app.payments.router import reconcile_payments, sweep_transfers
-from app.ticketing.router import process_outbox
+from app.ticketing.router import HANDLERS, process_outbox
 
 TICK_SECONDS = 2
+EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler sends an email
 EMAIL_SENDERS = 10  # emails sent at once; each holds a DB connection while it is sent
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
 
@@ -36,7 +37,7 @@ async def issue_tickets() -> int:
 
 async def send_emails() -> int:
     """Runs in several loops at once: SKIP LOCKED gives each its own events."""
-    return await process_outbox(event_types=["TicketsIssued", "MoneyToReturn", "OrderRefunded"])
+    return await process_outbox(event_types=EMAIL_EVENTS)
 
 
 # (job, seconds between runs)

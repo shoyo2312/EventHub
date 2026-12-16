@@ -24,8 +24,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 12 | Dùng link reset hai lần, hoặc hai tab dùng cùng lúc | ✅ Một lệnh UPDATE có điều kiện, chỉ một lần thành công. Lần sau nhận 422 `INVALID_RESET_TOKEN` | — |
 | 13 | Link quá 30 phút, hoặc token sai | ✅ 422 `INVALID_RESET_TOKEN` | — |
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
-| 15 | ⚠️ Gửi email reset thất bại (SMTP lỗi) | Người dùng đã nhận 202 nhưng không có email. Lỗi chỉ nằm trong log server | Người dùng bấm gửi lại. Nếu cần chắc chắn thì chuyển việc gửi email qua outbox như email vé |
-| 16 | ⚠️ Link reset trỏ tới `{PUBLIC_BASE_URL}/reset-password` | Frontend chưa có trang này | Thêm biến `FRONTEND_URL` khi làm frontend |
+| 15 | Gửi email reset thất bại (SMTP lỗi) | ✅ (đã sửa) Yêu cầu chỉ ghi sự kiện `PasswordResetRequested` `{user_id}` vào outbox. Worker tạo token, gửi email, và thử lại theo outbox nếu SMTP lỗi; mỗi lần thử một token mới, nên outbox không bao giờ chứa token | — |
+| 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password?token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
 | 17 | ⚠️ Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | JWT cũ vẫn dùng được tới khi hết hạn, tối đa 1 giờ | Thêm cột `password_changed_at` và từ chối token có `iat` cũ hơn |
 
 ## 2. Token và phân quyền (`app/auth/security.py`)
@@ -203,7 +203,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 |---|---|---|---|
 | 137 | Đơn vừa `PAID` | ✅ Vé được phát trong khoảng 2 giây, email có QR theo sau | — |
 | 138 | Worker sập giữa chừng khi phát vé | ✅ Chạy lại không tạo trùng vé | — |
-| 139 | SMTP lỗi | ✅ Thử lại sau 2, 4, … 512 giây (khoảng 17 phút, tổng 10 lần), sau đó đánh dấu `failed_at` | — |
+| 139 | SMTP lỗi | ✅ Thử lại sau 2, 4, … 2.048 giây, rồi mỗi giờ một lần: tổng 15 lần trong khoảng 4 giờ, đủ qua một sự cố dài của nhà cung cấp. Sau đó đánh dấu `failed_at` | — |
 | 140 | ⚠️ Email thất bại vĩnh viễn (`failed_at`) | Không có ai được báo và không có nút gửi lại. Khách vẫn xem được vé trong `/me/tickets` | Thêm cảnh báo và API admin để gửi lại email |
 | 141 | ⚠️ Worker sập sau khi gửi email nhưng trước khi lưu | Khách nhận email hai lần | Chấp nhận, vì nhận trùng còn hơn mất email |
 | 142 | ⚠️ Email bị trả về (sai địa chỉ, hộp thư đầy) | Không phát hiện được | Dùng nhà cung cấp email có webhook báo trả về |

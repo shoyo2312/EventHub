@@ -12,15 +12,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import text, update
+from sqlalchemy import func, select, text, update
 
-from app import health
+from app import health, worker
 from app.auth import router as auth_router
 from app.catalog import router as catalog_router
-from app.config import Settings
+from app.config import Settings, settings
 from app.db import SessionLocal, engine, get_session, redis_client
 from app.main import app
-from app.models import PasswordResetToken
+from app.models import Outbox, PasswordResetToken
 from tests.conftest import PASSWORD
 
 
@@ -80,14 +80,36 @@ async def test_me_requires_valid_token(client):
     assert r.status_code == 401
 
 
+def capture_reset_links(monkeypatch) -> list[str]:
+    """Reset tokens from the emails the worker sends, after checking where each link goes."""
+    tokens = []
+
+    def send(to, mail, *rest):
+        prefix = re.escape(f"{settings.frontend_url}/reset-password?token=")
+        for body in (mail.text, mail.html):
+            assert re.search(prefix + r"[\w-]+", body), body
+        tokens.append(re.search(prefix + r"([\w-]+)", mail.text).group(1))
+
+    monkeypatch.setattr(auth_router, "send_email", send)
+    return tokens
+
+
+async def _outbox_resets() -> list[dict]:
+    async with SessionLocal() as session:
+        rows = await session.scalars(
+            select(Outbox.payload).where(Outbox.event_type == "PasswordResetRequested")
+        )
+        return list(rows)
+
+
 async def test_password_reset_works_once(client, make_user, monkeypatch):
-    sent = []
-    monkeypatch.setattr(auth_router, "send_email", lambda to, subject, body: sent.append(body))
+    sent = capture_reset_links(monkeypatch)
     user, _ = await make_user()
 
     r = await client.post("/auth/password-reset/request", json={"email": user.email})
     assert r.status_code == 202
-    token = re.search(r"token=(\S+)", sent[0]).group(1)
+    assert await worker.send_emails() == 1
+    [token] = sent
 
     new_password = "a brand new password"
     r = await client.post(
@@ -104,20 +126,55 @@ async def test_password_reset_works_once(client, make_user, monkeypatch):
     assert r.json()["error"]["code"] == "INVALID_RESET_TOKEN"
 
 
-async def test_password_reset_does_not_reveal_unknown_email(client, monkeypatch):
-    sent = []
-    monkeypatch.setattr(auth_router, "send_email", lambda *args: sent.append(args))
+async def test_password_reset_does_not_reveal_unknown_email(client):
     r = await client.post("/auth/password-reset/request", json={"email": "ghost@example.com"})
     assert r.status_code == 202
+    assert await _outbox_resets() == []
+
+
+async def test_reset_email_survives_a_mail_server_failure(client, make_user, monkeypatch):
+    """#15: the email goes through the outbox, so an SMTP error is retried, not lost."""
+    sent = capture_reset_links(monkeypatch)
+    capture = auth_router.send_email
+    calls = []
+
+    def flaky(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("SMTP down")
+        capture(*args)
+
+    monkeypatch.setattr(auth_router, "send_email", flaky)
+    user, _ = await make_user()
+    await client.post("/auth/password-reset/request", json={"email": user.email})
+
+    assert await worker.send_emails() == 1
     assert sent == []
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(next_attempt_at=func.now()))
+        await session.commit()
+    assert await worker.send_emails() == 1
+    [token] = sent
+    r = await client.post(
+        "/auth/password-reset/confirm",
+        json={"token": token, "new_password": "a brand new password"},
+    )
+    assert r.status_code == 204
+    # The outbox holds only who asked; each attempt made its own token, and only the sent one
+    # was kept.
+    assert await _outbox_resets() == [{"user_id": str(user.id)}]
+    async with SessionLocal() as session:
+        outbox = (await session.execute(text("SELECT o::text FROM outbox o"))).scalars().all()
+        assert outbox and not any(token in row for row in outbox)
+        assert await session.scalar(select(func.count()).select_from(PasswordResetToken)) == 1
 
 
 async def test_expired_reset_token_is_rejected(client, make_user, monkeypatch):
-    sent = []
-    monkeypatch.setattr(auth_router, "send_email", lambda to, subject, body: sent.append(body))
+    sent = capture_reset_links(monkeypatch)
     user, _ = await make_user()
     await client.post("/auth/password-reset/request", json={"email": user.email})
-    token = re.search(r"token=(\S+)", sent[0]).group(1)
+    await worker.send_emails()
+    [token] = sent
     async with SessionLocal() as session:
         await session.execute(
             update(PasswordResetToken).values(expires_at=PasswordResetToken.created_at)
@@ -248,7 +305,7 @@ def test_production_requires_real_settings():
         "bank_account_number": "1",
         "smtp_host": "smtp.example.com",
         "mail_from": "EventHub <ve@mail.eventhub.example>",
-        "public_base_url": "https://eventhub.example",
+        "frontend_url": "https://eventhub.example",
         "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
         "s3_access_key_id": "k",
         "s3_secret_access_key": "s",
@@ -259,8 +316,8 @@ def test_production_requires_real_settings():
     for name in real:
         with pytest.raises(ValidationError, match=name.upper()):
             Settings(**base, **{**real, name: ""})
-    with pytest.raises(ValidationError, match="PUBLIC_BASE_URL"):
-        Settings(**base, **{**real, "public_base_url": "http://eventhub.example"})
+    with pytest.raises(ValidationError, match="FRONTEND_URL"):
+        Settings(**base, **{**real, "frontend_url": "http://eventhub.example"})
     without_sender = {k: v for k, v in real.items() if k != "mail_from"}
     with pytest.raises(ValidationError, match="MAIL_FROM"):
         Settings(**base, **without_sender)
@@ -319,9 +376,7 @@ async def test_many_ips_cannot_guess_one_account(make_user, monkeypatch):
 
 
 @pytest.mark.parametrize("exists", [True, False])
-async def test_reset_emails_are_limited_per_address(client, make_user, monkeypatch, exists):
-    sent = []
-    monkeypatch.setattr(auth_router, "send_email", lambda *args: sent.append(args))
+async def test_reset_emails_are_limited_per_address(client, make_user, exists):
     if exists:
         await make_user(email="lan@example.com")
     for email in ("lan@example.com", "LAN@example.com", "lan@example.com"):
@@ -331,7 +386,7 @@ async def test_reset_emails_are_limited_per_address(client, make_user, monkeypat
     async with _from_ip("203.0.113.9") as other:
         r = await other.post("/auth/password-reset/request", json={"email": "lan@example.com"})
     _assert_rate_limited(r, 3600)
-    assert len(sent) == (3 if exists else 0)
+    assert len(await _outbox_resets()) == (3 if exists else 0)
 
 
 async def test_one_ip_cannot_send_resets_to_many_addresses(client, monkeypatch):

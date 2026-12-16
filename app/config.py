@@ -23,8 +23,8 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(min_length=32)
     jwt_expires_seconds: int = 3600
 
-    # Used to build password reset links.
-    public_base_url: str = "http://localhost:8000"
+    # The customer website (a separate repo). Every link in an email starts here.
+    frontend_url: str = "http://localhost:3000"
     # Posters: S3 API. MinIO from docker-compose.yml in dev, Cloudflare R2 in production.
     s3_endpoint_url: str = ""
     s3_access_key_id: str = ""
@@ -55,10 +55,10 @@ class Settings(BaseSettings):
     bank_account_number: str = ""
     bank_account_name: str = "EVENTHUB"
 
-    @field_validator("media_base_url")
+    @field_validator("media_base_url", "frontend_url")
     @classmethod
     def _no_trailing_slash(cls, url: str) -> str:
-        return url.rstrip("/")  # poster URLs are f"{media_base_url}/{key}"
+        return url.rstrip("/")  # URLs are built as f"{base}/{path}"
 
     @model_validator(mode="after")
     def _production_needs_real_settings(self):
@@ -77,8 +77,8 @@ class Settings(BaseSettings):
             "media_base_url",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
-        if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost`
-            missing.append("PUBLIC_BASE_URL (https://...)")
+        if not self.frontend_url.startswith("https://"):  # email links must not go to localhost
+            missing.append("FRONTEND_URL (https://...)")
         if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender
             missing.append("MAIL_FROM (a sender on your verified domain)")
         if self.app_env == "production" and missing:

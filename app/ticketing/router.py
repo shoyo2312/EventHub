@@ -15,6 +15,7 @@ from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.router import email_password_reset
 from app.auth.security import require_role
 from app.db import SessionLocal, get_session
 from app.errors import forbidden, not_found
@@ -34,7 +35,9 @@ from app.models import (
 )
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 
-MAX_ATTEMPTS = 10  # then the event stays in the outbox with failed_at set (dead letter)
+# Then the event stays in the outbox with failed_at set (dead letter). With the backoff below,
+# 15 attempts span about 4 hours: long enough to ride out a mail provider's outage.
+MAX_ATTEMPTS = 15
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ticketing"])
@@ -232,6 +235,7 @@ HANDLERS = {
     "TicketsIssued": _email_tickets,
     "MoneyToReturn": _email_money_to_return,
     "OrderRefunded": _email_refunded,
+    "PasswordResetRequested": email_password_reset,
 }
 
 
