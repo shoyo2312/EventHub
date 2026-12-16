@@ -1,6 +1,8 @@
 """US-06 register and log in, US-07 password reset, US-32 limits on both."""
 
 import asyncio
+import base64
+import json
 import re
 import threading
 import time
@@ -9,12 +11,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import update
+from sqlalchemy import text, update
 
 from app.auth import router as auth_router
 from app.catalog import router as catalog_router
 from app.config import Settings
-from app.db import SessionLocal, redis_client
+from app.db import SessionLocal, engine, get_session, redis_client
 from app.main import app
 from app.models import PasswordResetToken
 from tests.conftest import PASSWORD
@@ -163,6 +165,49 @@ async def test_unexpected_error_uses_the_error_body(make_user, monkeypatch):
     assert r.status_code == 500
     assert r.json()["error"]["code"] == "INTERNAL_ERROR"
     assert "exploded" not in r.text
+
+
+async def test_bad_input_is_a_422_not_a_500(client):
+    r = await client.get("/shows", params={"city": "\x00"})  # PostgreSQL cannot store a NUL
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+    raw = json.dumps({"s": "2026-12-20T19:00:00+07:00", "i": 1}).encode()
+    r = await client.get("/shows", params={"cursor": base64.urlsafe_b64encode(raw).decode()})
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+
+
+def _assert_busy(r) -> None:
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert r.headers["Retry-After"] == "2"
+
+
+async def test_overload_is_a_503_with_retry_after(client, make_user):
+    _, h = await make_user()
+    held = [await engine.connect() for _ in range(engine.pool.size() - engine.pool.checkedout())]
+    try:
+        r = await client.get("/me", headers=h)
+    finally:
+        for conn in held:
+            await conn.close()
+    _assert_busy(r)
+
+
+async def test_statement_timeout_is_a_503(client, make_user):
+    _, h = await make_user()
+
+    async def impatient_session():
+        async with SessionLocal() as session:
+            await session.execute(text("SET LOCAL statement_timeout = '100ms'"))
+            yield session
+
+    app.dependency_overrides[get_session] = impatient_session
+    try:
+        async with engine.connect() as blocker:
+            await blocker.execute(text("LOCK TABLE users IN ACCESS EXCLUSIVE MODE"))
+            r = await client.get("/me", headers=h)
+    finally:
+        app.dependency_overrides.pop(get_session)
+    _assert_busy(r)
 
 
 def test_production_requires_real_settings():

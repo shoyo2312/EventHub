@@ -15,7 +15,13 @@ from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 from app.errors import AppError
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+engine = create_async_engine(
+    settings.database_url,
+    pool_pre_ping=True,
+    pool_size=settings.db_pool_size,
+    max_overflow=0,
+    pool_timeout=3,  # fail fast with a 503 rather than pile up requests for 30 seconds
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 # Calls beyond max_connections wait for a free one. The default pool raises instead, and the
 # helpers below would take that for an outage and let the call past the rate limit.

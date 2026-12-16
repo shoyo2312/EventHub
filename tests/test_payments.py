@@ -199,6 +199,15 @@ async def test_webhook_signature_is_checked(client, make_user, show):
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PENDING"
 
 
+async def test_webhook_with_non_ascii_headers_is_a_401(client):
+    now = str(int(time.time())).encode()
+    # Read as latin-1: "é" breaks compare_digest on str, "²" passes isdigit() but not int().
+    for timestamp, signature in [(now, b"sha256=\xe9"), (b"\xb2", b"sha256=00")]:
+        headers = {"X-SePay-Timestamp": timestamp, "X-SePay-Signature": signature}
+        r = await client.post("/payments/sepay/webhook", content=b"{}", headers=headers)
+        assert r.status_code == 401
+
+
 async def test_checkout_needs_an_active_hold(client, make_user, show):
     _, h = await make_user()
     _, other_h = await make_user()

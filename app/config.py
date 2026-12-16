@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub"
     redis_url: str = "redis://localhost:6379/0"
+    # Connections per process. When all are busy, a request waits 3 seconds, then gets a 503.
+    db_pool_size: int = Field(default=15, gt=0)
 
     app_env: Literal["development", "production"] = "development"
 

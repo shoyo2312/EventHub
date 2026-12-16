@@ -429,8 +429,9 @@ def _verify_signature(request: Request, body: bytes) -> None:
     secret = settings.sepay_webhook_secret.encode()
     signed = timestamp.encode() + b"." + body
     expected = "sha256=" + hmac.new(secret, signed, hashlib.sha256).hexdigest()
-    fresh = timestamp.isdigit() and abs(time.time() - int(timestamp)) <= SIGNATURE_MAX_AGE
-    if not (secret and fresh and hmac.compare_digest(expected, signature)):
+    # Headers are decoded as latin-1: isdigit() passes "²", compare_digest refuses non-ASCII str.
+    fresh = timestamp.isdecimal() and abs(time.time() - int(timestamp)) <= SIGNATURE_MAX_AGE
+    if not (secret and fresh and hmac.compare_digest(expected.encode(), signature.encode())):
         raise AppError(401, "INVALID_SIGNATURE", "Webhook signature is invalid or expired.")
 
 

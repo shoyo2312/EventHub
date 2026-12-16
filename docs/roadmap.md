@@ -146,7 +146,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [x] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
 - [x] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
-- [ ] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
+- [x] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
 - [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
 - [ ] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
 - [ ] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
@@ -578,10 +578,10 @@ ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
    60 giây ở dòng cuối là vì worker giữ transaction trong lúc gửi email. Migration cần lâu hơn thì tự đặt `SET statement_timeout = 0` trong file migration.
 
 **Kiểm tra.**
-- [ ] `test_bad_input_is_a_422_not_a_500`, với `city="\x00"` và với cursor có `i` là số.
-- [ ] `test_webhook_with_non_ascii_headers_is_a_401`.
-- [ ] `test_overload_is_a_503_with_retry_after` và `test_statement_timeout_is_a_503`.
-- [ ] Ở dev: `docker compose exec postgres psql -U eventhub -c "SHOW statement_timeout"` trả `10s`.
+- [x] `test_bad_input_is_a_422_not_a_500`, với `city="\x00"` và với cursor có `i` là số.
+- [x] `test_webhook_with_non_ascii_headers_is_a_401`.
+- [x] `test_overload_is_a_503_with_retry_after` và `test_statement_timeout_is_a_503`.
+- [x] Ở dev: `docker compose exec postgres psql -U eventhub -c "SHOW statement_timeout"` trả `10s`.
 
 **Đạt khi** các test đạt, và `docs/api.md` mục 1.1 ghi 503 kèm `Retry-After`.
 

@@ -6,6 +6,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
 _HTTP_CODES = {
@@ -15,6 +17,8 @@ _HTTP_CODES = {
     405: "METHOD_NOT_ALLOWED",
     503: "SERVICE_UNAVAILABLE",
 }
+# PostgreSQL is busy, not broken: lock wait too long, statement too long, out of connections.
+_BUSY_SQLSTATES = {"55P03", "57014", "53300"}
 
 
 class AppError(Exception):
@@ -72,6 +76,18 @@ def install(app: FastAPI) -> None:
         # Only the waiting room needs Redis; caching and rate limits carry on without it.
         body = _body("SERVICE_UNAVAILABLE", "The waiting room is unavailable. Please try again.")
         return JSONResponse(body, status_code=503)
+
+    @app.exception_handler(PoolTimeoutError)
+    @app.exception_handler(DBAPIError)
+    async def _database(_: Request, exc: Exception) -> JSONResponse:
+        sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or ""
+        if sqlstate.startswith("22"):  # a value PostgreSQL cannot store, e.g. a NUL in text
+            body = _body("VALIDATION_ERROR", "Request is invalid.", {"fields": []})
+            return JSONResponse(body, status_code=422)
+        if isinstance(exc, PoolTimeoutError) or sqlstate in _BUSY_SQLSTATES:
+            body = _body("SERVICE_UNAVAILABLE", "We are busy right now. Please try again.")
+            return JSONResponse(body, status_code=503, headers={"Retry-After": "2"})
+        raise exc  # a real bug: a 500 with its traceback in the log
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
