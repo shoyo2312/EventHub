@@ -13,7 +13,8 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Tests run migrations in-process; the default would silence every app logger.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 import app.models  # noqa: E402,F401  registers every table on Base.metadata
 from app.config import settings  # noqa: E402
