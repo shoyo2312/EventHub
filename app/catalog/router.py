@@ -488,9 +488,7 @@ async def upload_poster(
     ext = _image_ext(data)
     if ext is None:
         raise AppError(422, "UNSUPPORTED_FILE", "Poster must be a JPEG, PNG or WebP image.")
-    url = await save_public(
-        f"posters/{event_id}-{uuid.uuid4().hex}.{ext}", data, POSTER_TYPES[ext]
-    )
+    url = await save_public(f"posters/{event_id}-{uuid.uuid4().hex}.{ext}", data, POSTER_TYPES[ext])
     # Checked again as it is written: the event may have been submitted while the file was
     # stored. Not a lock, so none is held while storing it.
     if not await session.scalar(
