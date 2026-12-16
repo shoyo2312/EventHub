@@ -32,7 +32,8 @@ async def _check(probe) -> str:
 async def ready() -> JSONResponse:
     db, cache = await asyncio.gather(_check(_database), _check(redis_client.ping))
     checks = {"database": db, "redis": cache}
-    ok = all(v == "ok" for v in checks.values())
-    return JSONResponse(
-        {"status": "ok" if ok else "error", "checks": checks}, status_code=200 if ok else 503
-    )
+    # Only PostgreSQL takes an instance out of rotation: without Redis, tickets still sell
+    # (only the waiting room stops), and every instance shares the same Redis anyway.
+    if db != "ok":
+        return JSONResponse({"status": "error", "checks": checks}, status_code=503)
+    return JSONResponse({"status": "ok" if cache == "ok" else "degraded", "checks": checks})

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text, update
 
+from app import health
 from app.auth import router as auth_router
 from app.catalog import router as catalog_router
 from app.config import Settings
@@ -151,6 +152,18 @@ async def test_health(client):
     r = await client.get("http://test/health/ready")
     assert r.status_code == 200
     assert r.json()["checks"] == {"database": "ok", "redis": "ok"}
+
+
+async def test_only_the_database_takes_an_instance_out_of_rotation(client, monkeypatch):
+    async def down():
+        raise RedisConnectionError("down")
+
+    monkeypatch.setattr(redis_client, "ping", down)
+    r = await client.get("http://test/health/ready")
+    assert (r.status_code, r.json()["status"]) == (200, "degraded")  # tickets still sell
+    monkeypatch.setattr(health, "_database", down)
+    r = await client.get("http://test/health/ready")
+    assert (r.status_code, r.json()["status"]) == (503, "error")
 
 
 async def test_unexpected_error_uses_the_error_body(make_user, monkeypatch):

@@ -148,7 +148,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
 - [x] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
 - [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
-- [ ] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
+- [x] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
 - [ ] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
 - [ ] [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt) Không thêm hay xoá show khi sự kiện đang được gửi duyệt 🟡 🧪
 - [ ] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
@@ -637,7 +637,7 @@ class Audit:
 **Cách làm.** Trong `app/health.py`: chỉ Postgres quyết định mã trạng thái. Redis hỏng thì trả `200` với `"status": "degraded"`.
 
 **Kiểm tra.**
-- [ ] `test_only_the_database_takes_an_instance_out_of_rotation`: Redis hỏng thì `(200, "degraded")`, Postgres hỏng thì `(503, "error")`.
+- [x] `test_only_the_database_takes_an_instance_out_of_rotation`: Redis hỏng thì `(200, "degraded")`, Postgres hỏng thì `(503, "error")`.
 
 **Đạt khi** test đạt. Việc báo động khi Redis hỏng thuộc về [5.5](#55-cảnh-báo).
 
