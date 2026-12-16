@@ -152,7 +152,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 105 | Mã thanh toán viết thường trong nội dung | ✅ Chuyển thành chữ hoa trước khi tìm | — |
 | 106 | Ngân hàng chèn dấu cách hoặc gạch ngang, hoặc khách gõ `EVH ABC 1234` | ✅ (đã sửa) Tìm mã trong nội dung gốc trước. Không thấy thì bỏ mọi ký tự không phải chữ và số rồi tìm lại. Áp dụng cho cả webhook và đối soát | — |
 | 107 | Khách gõ sai mã, ví dụ `0` thay cho `O` | ✅ `UNMATCHED`. Admin gắn giao dịch vào đúng đơn, xem #134 | — |
-| 108 | Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | ✅ (đã sửa) Chỉ nhận giao dịch khi `BANK_ACCOUNT_NUMBER` trùng `accountNumber` (tài khoản chính) hoặc `subAccount` (VA). Giao dịch khác bị bỏ qua, ghi log và vẫn trả 200. Đối soát lọc theo `account_number` khi gọi API, nhưng **chưa kiểm chứng** bộ lọc này có khớp với số VA không (cần token) | — |
+| 108 | Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | ✅ (đã sửa) Chỉ nhận giao dịch khi `BANK_ACCOUNT_NUMBER` trùng `accountNumber` (tài khoản chính) hoặc `subAccount` (VA). Giao dịch khác bị bỏ qua, ghi log và vẫn trả 200. Đối soát qua API v2 dùng cùng luật: so với `account_number` và `va` của từng giao dịch. **Chưa kiểm chứng** `va` của API v2 có trùng số VA in trên QR không (cần token) | — |
 | 109 | App, tunnel hoặc server sập khi SePay gọi | SePay gửi lại (nếu đã bật). Nếu vẫn hỏng thì đối soát bù (cần token) | Ở dev không có token, nên đơn sẽ hết hạn rồi đi theo luồng chuyển khoản muộn |
 
 ## 9. Xác nhận thanh toán (`confirm_payment`): các tình huống về tiền
@@ -181,8 +181,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 124 | Sau 3 lần gia hạn vẫn chưa có tiền | ✅ Đơn `EXPIRED`, nhả ghế | — |
 | 125 | Không có `SEPAY_API_TOKEN` (môi trường dev) | ✅ Chỉ gia hạn rồi cho hết hạn, ghi cảnh báo vào log | — |
 | 126 | Đối soát tìm thấy nhiều giao dịch cho cùng một mã | ✅ Ghi nhận tất cả: giao dịch đầu thanh toán đơn, các giao dịch sau được gắn cờ | — |
-| 127 | API SePay lỗi, timeout hoặc token sai hay bị thu hồi | ✅ (đã sửa) Ghi lỗi vào log và coi như chưa thấy giao dịch. Hold vẫn dùng hết 3 lần gia hạn rồi hết hạn, ghế được nhả. Tiền về sau đó đi theo luồng chuyển khoản muộn | ⚠️ Còn lại: nếu webhook **cũng** mất trong lúc API lỗi thì giao dịch không được ghi tự động, admin phải đối chiếu trên SePay. Nên thêm cảnh báo khi API lỗi nhiều lần liên tiếp |
-| 128 | ⚠️ Nhiều giao dịch trong khoảng thời gian tra cứu | Không phân trang và không truyền `limit`, nên có thể bỏ sót giao dịch | Truyền `limit` và lặp qua các trang |
+| 127 | API SePay lỗi, timeout hoặc token sai hay bị thu hồi | ✅ (đã sửa) Ghi lỗi vào log và coi như chưa thấy giao dịch. Hold vẫn dùng hết 3 lần gia hạn rồi hết hạn, ghế được nhả. Tiền về sau đó đi theo luồng chuyển khoản muộn. Nếu webhook **cũng** mất, `sweep_transfers` (worker chạy mỗi 10 phút, quét 2 giờ gần nhất) ghi nhận giao dịch khi API chạy lại, kể cả khi đơn đã hết hạn. Một giao dịch không lưu được chỉ bị bỏ qua, không làm dừng các giao dịch và các đơn khác | API lỗi lâu hơn 2 giờ thì chạy tay `sweep_transfers(hours=...)` với số giờ lớn hơn. Cảnh báo khi API lỗi nhiều lần liên tiếp thuộc bước 5.5 của roadmap |
+| 128 | Nhiều giao dịch trong khoảng thời gian tra cứu | ✅ (đã sửa) Gọi API v2 với `per_page=100`, tăng `page` tới khi `meta.pagination.has_more` là `false`, nghỉ 0,4 giây giữa hai trang vì v2 cho tối đa 3 request mỗi giây | — |
 | 129 | Mã giao dịch của webhook khác mã giao dịch của API | ✅ (đã sửa) Đã chống trùng theo mã ngân hàng: `referenceCode` của webhook và `reference_number` của API được lưu vào `bank_reference`, và unique index trên `(provider, bank_reference, amount)` bỏ qua lần ghi thứ hai. Trước khi sửa, một lần chuyển nửa tiền bị cộng hai lần và đơn thành `PAID` | ⚠️ Chờ kiểm chứng bằng tiền thật ở bước 7.1 của roadmap rằng hai mã này giống nhau |
 | 130 | Nhiều worker chạy cùng lúc | ✅ Mọi lệnh ghi đều có điều kiện | — |
 

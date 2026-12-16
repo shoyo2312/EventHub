@@ -141,7 +141,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 1: Sửa lỗi đã xác nhận** (4,5 ngày)
 - [x] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
-- [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪
+- [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪 · code và test xong, còn chạy `curl` bằng token Test
 - [ ] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [ ] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [ ] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
@@ -419,10 +419,10 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 ```
 
 **Kiểm tra.** Bốn test mới:
-- [ ] `test_find_transfers_reads_every_page_of_sepay_v2`: dùng `httpx.MockTransport` trả hai trang đúng mẫu JSON trong tài liệu SePay, có một giao dịch của tài khoản khác và một giao dịch thiếu trường. Mong đợi đúng hai giao dịch hợp lệ, gồm một giao dịch vào tài khoản ảo.
-- [ ] `test_one_broken_transfer_does_not_stop_reconciliation`: ba đơn quá hạn, giao dịch đầu có ký tự NUL mà Postgres không lưu được. Mong đợi đơn thứ hai `SOLD`, ghế của hai đơn kia được nhả.
-- [ ] `test_sweep_records_a_transfer_whose_order_already_expired`: đơn đã `EXPIRED`, tiền về sau, không có webhook. `sweep_transfers()` trả 1, chạy lần hai trả 0, đơn thành `PAID`.
-- [ ] Các test đối soát cũ, sau khi đổi `find_transfers` giả sang trả `Transfer`.
+- [x] `test_find_transfers_reads_every_page_of_sepay_v2`: dùng `httpx.MockTransport` trả hai trang đúng mẫu JSON trong tài liệu SePay, có một giao dịch của tài khoản khác và một giao dịch thiếu trường. Mong đợi đúng hai giao dịch hợp lệ, gồm một giao dịch vào tài khoản ảo.
+- [x] `test_one_broken_transfer_does_not_stop_reconciliation`: ba đơn quá hạn, giao dịch đầu có ký tự NUL mà Postgres không lưu được. Mong đợi đơn thứ hai `SOLD`, ghế của hai đơn kia được nhả.
+- [x] `test_sweep_records_a_transfer_whose_order_already_expired` (trong code tên là `test_sweep_records_a_late_transfer_whose_webhook_was_lost`): đơn đã `EXPIRED`, tiền về sau, không có webhook. `sweep_transfers()` trả 1, chạy lần hai trả 0, đơn thành `PAID`.
+- [x] Các test đối soát cũ, sau khi đổi `find_transfers` giả sang trả `Transfer`.
 
 Thử với API thật, bằng token ở chế độ Test:
 

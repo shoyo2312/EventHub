@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     sepay_webhook_secret: str = ""
     # Empty: reconciliation cannot ask SePay, so overdue payments are only extended, then expired.
     sepay_api_token: str = ""
-    sepay_api_url: str = "https://my.sepay.vn/userapi"
+    sepay_api_url: str = "https://userapi.sepay.vn/v2"
     # The bank account customers transfer to. bank_code is a vietqr.app bank code or short name.
     bank_code: str = "MBBank"
     bank_account_number: str = ""

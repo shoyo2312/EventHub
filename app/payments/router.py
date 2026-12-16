@@ -3,6 +3,7 @@
 Every way an order gets paid goes through confirm_payment, the only code path that sells a seat.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,14 +13,13 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from typing import NamedTuple
 from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -468,135 +468,91 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
 # ---------- reconciliation (US-23) ----------
 
 
+class SepayApiTransfer(BaseModel):
+    """Fields of one row of SePay's v2 transactions API that EventHub uses
+    (developer.sepay.vn/vi/sepay-api/v2/giao-dich/danh-sach)."""
+
+    id: str
+    transaction_date: str = ""
+    account_number: str
+    va: str | None = None  # the virtual account the money landed in, if any
+    amount_in: int
+    transaction_content: str = ""
+    reference_number: str | None = None
+
+
+SEPAY_PAGE_PAUSE = 0.4  # seconds between pages: v2 allows 3 requests a second per IP
+
+
 async def find_transfers(since: datetime) -> list[Transfer]:
-    """Incoming transfers to our account since a time, from SePay's transactions API."""
+    """Incoming transfers to our account since a time, from SePay's v2 transactions API."""
     if not settings.sepay_api_token:
         log.warning("SEPAY_API_TOKEN is not set; reconciliation cannot check for transfers")
         return []
+    params = {
+        "transfer_type": "in",
+        "transaction_date_from": since.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "transaction_date_sort": "asc",
+        "per_page": 100,  # the most SePay allows
+    }
+    headers = {"Authorization": f"Bearer {settings.sepay_api_token}"}
+    transfers, page = [], 0
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(
-            f"{settings.sepay_api_url}/transactions/list",
-            params={
-                "account_number": settings.bank_account_number,
-                "transaction_date_min": since.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S"),
-            },
-            headers={"Authorization": f"Bearer {settings.sepay_api_token}"},
-        )
-        r.raise_for_status()
-    transfers = []
-    for t in r.json().get("transactions") or []:
-        try:  # one transaction SePay sent oddly must not hide the others
-            content = t.get("transaction_content") or ""
-            date = t.get("transaction_date") or ""
-            bank_reference = _bank_reference(t.get("reference_number"), date, content)
-            transfer = Transfer(
-                str(t["id"]), int(Decimal(str(t["amount_in"]))), content, bank_reference, t
+        while True:
+            page += 1
+            if page > 1:
+                await asyncio.sleep(SEPAY_PAGE_PAUSE)
+            r = await client.get(
+                f"{settings.sepay_api_url}/transactions",
+                params=params | {"page": page},
+                headers=headers,
             )
-        except (KeyError, ValueError, ArithmeticError):
-            log.warning("SePay transaction %s could not be read; skipped", t.get("id"))
-            continue
-        if transfer.amount > 0:  # money going out has amount_in 0
-            transfers.append(transfer)
-    return transfers
-
-
-async def reconcile_payments() -> int:
-    """Checks every overdue PAYING hold with SePay. Returns how many holds it looked at.
-
-    No transaction or lock is held during the SePay call. Each write below is conditional,
-    so a webhook that confirms the order meanwhile simply wins.
-    """
-    async with SessionLocal() as session:
-        due = (
-            await session.execute(
-                select(Order.id, Order.payment_reference, Order.created_at, Hold.id)
-                .join(Hold, Hold.id == Order.hold_id)
-                .where(Hold.status == "PAYING", Hold.expires_at <= func.now())
-            )
-        ).all()
-    if not due:
-        return 0
-    # One API call per run for all overdue orders (SePay allows 2 calls per second).
-    # A SePay outage counts as "no transfer yet": holds still use up their extensions and
-    # expire instead of blocking seats until SePay recovers. A transfer that arrives later
-    # still reaches confirm_payment through the webhook (US-22).
-    try:
-        transfers = await find_transfers(min(d.created_at for d in due))
-    except (httpx.HTTPError, ValueError):
-        log.exception("SePay transactions API failed; treating it as no transfers this run")
-        transfers = []
-    by_reference: dict[str, list[Transfer]] = {}
-    for t in transfers:
-        if reference := _find_reference(t.content):
-            by_reference.setdefault(reference, []).append(t)
-
-    for order_id, reference, _, hold_id in due:
-        try:
-            async with SessionLocal() as session:
-                # Each is recorded like a webhook: enough money pays, extras are flagged.
-                outcomes = [
-                    await record_payment(session, t) for t in by_reference.get(reference, [])
-                ]
-                # Nothing new, only part of the total, or the order was settled elsewhere: same
-                # deadline rules as an order with no transfer. Any other outcome settled it here.
-                if set(outcomes) <= {None, "UNDERPAID", "DUPLICATE_PAYMENT"}:
-                    extended = await session.scalar(
-                        update(Hold)
-                        .where(
-                            Hold.id == hold_id,
-                            Hold.status == "PAYING",
-                            Hold.extensions < MAX_EXTENSIONS,
-                        )
-                        .values(
-                            expires_at=Hold.expires_at + timedelta(minutes=EXTEND_MINUTES),
-                            extensions=Hold.extensions + 1,
-                        )
-                        .returning(Hold.id)
+            r.raise_for_status()
+            body = r.json()
+            for row in body.get("data") or []:
+                try:  # one transaction SePay sent oddly must not hide the others
+                    t = SepayApiTransfer.model_validate(row)
+                except ValidationError:
+                    log.warning("SePay transaction %s could not be read; skipped", row.get("id"))
+                    continue
+                # Same rule as the webhook: the main account or its virtual account (#108).
+                ours = settings.bank_account_number in (t.account_number, t.va)
+                if ours and t.amount_in > 0:
+                    content = t.transaction_content
+                    bank_reference = _bank_reference(
+                        t.reference_number, t.transaction_date, content
                     )
-                    if extended is None:
-                        order = await session.scalar(
-                            select(Order)
-                            .where(Order.id == order_id, Order.status == "PENDING")
-                            .with_for_update(key_share=True)
-                        )
-                        if order is not None:
-                            # Expired short of the total: the money received is refunded by hand.
-                            short = await _received(session, order.id) > 0
-                            await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
-                await session.commit()
-        except Exception:
-            log.exception("order %s could not be reconciled", order_id)
-    return len(due)
+                    transfers.append(Transfer(t.id, t.amount_in, content, bank_reference, row))
+            if not body.get("meta", {}).get("pagination", {}).get("has_more"):
+                return transfers
 
 
-SWEEP_HOURS = 2
+async def _record_missing(since: datetime) -> int:
+    """Records the incoming transfers since a time that no webhook delivered. Returns how many.
 
-
-async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
-    """
-    Records the incoming transfers of the last few hours that no webhook delivered, whatever
-    state their order is in. Returns how many it recorded.
-
-    reconcile_payments only looks at orders still waiting for payment. A transfer that arrives
-    after its order expired, and whose webhook was lost, is caught only here (US-22).
+    Each transfer is saved in its own transaction, so one that cannot be saved does not stop
+    the rest. A SePay outage records nothing.
     """
     try:
-        transfers = await find_transfers(datetime.now(UTC) - timedelta(hours=hours))
+        transfers = await find_transfers(since)
     except (httpx.HTTPError, ValueError):
-        log.exception("SePay transactions API failed; transfers not swept this run")
+        log.exception("SePay transactions API failed; no transfers recorded this run")
+        return 0
+    if not transfers:
         return 0
     async with SessionLocal() as session:
-        known = set(
-            await session.scalars(
-                select(PaymentEvent.provider_transaction_id).where(
-                    PaymentEvent.provider == "sepay",
-                    PaymentEvent.provider_transaction_id.in_([t.transaction_id for t in transfers]),
-                )
+        stored = await session.execute(
+            select(PaymentEvent.bank_reference, PaymentEvent.amount).where(
+                PaymentEvent.provider == "sepay",
+                tuple_(PaymentEvent.bank_reference, PaymentEvent.amount).in_(
+                    [(t.bank_reference, t.amount) for t in transfers]
+                ),
             )
         )
+        known = {tuple(row) for row in stored}
     recorded = 0
     for t in transfers:
-        if t.transaction_id in known:
+        if (t.bank_reference, t.amount) in known:
             continue
         try:
             async with SessionLocal() as session:
@@ -609,3 +565,75 @@ async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
             recorded += 1
             log.warning("SePay transaction %s had no webhook: %s", t.transaction_id, outcome)
     return recorded
+
+
+async def _extend_or_release(session: AsyncSession, order_id: uuid.UUID, hold_id: uuid.UUID):
+    """An overdue order still unpaid once its transfers are recorded gets two more minutes, up
+    to MAX_EXTENSIONS times; then its seats go back on sale. A paid order is left alone: its
+    hold is no longer PAYING and the order no longer PENDING."""
+    extended = await session.scalar(
+        update(Hold)
+        .where(Hold.id == hold_id, Hold.status == "PAYING", Hold.extensions < MAX_EXTENSIONS)
+        .values(
+            expires_at=Hold.expires_at + timedelta(minutes=EXTEND_MINUTES),
+            extensions=Hold.extensions + 1,
+        )
+        .returning(Hold.id)
+    )
+    if extended is not None:
+        return
+    order = await session.scalar(
+        select(Order)
+        .where(Order.id == order_id, Order.status == "PENDING")
+        .with_for_update(key_share=True)
+    )
+    if order is not None:
+        # Expired short of the total: the money received is refunded by hand.
+        short = await _received(session, order.id) > 0
+        await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
+
+
+async def reconcile_payments() -> int:
+    """Checks every overdue PAYING hold with SePay. Returns how many holds it looked at.
+
+    No transaction or lock is held during the SePay call. Each write below is conditional,
+    so a webhook that confirms the order meanwhile simply wins.
+    """
+    async with SessionLocal() as session:
+        due = (
+            await session.execute(
+                select(Order.id, Order.created_at, Hold.id)
+                .join(Hold, Hold.id == Order.hold_id)
+                .where(Hold.status == "PAYING", Hold.expires_at <= func.now())
+            )
+        ).all()
+    if not due:
+        return 0
+    # One API call per run for all overdue orders, recorded like webhooks: enough money pays,
+    # extras are flagged. A SePay outage counts as "no transfer yet": holds still use up their
+    # extensions and expire instead of blocking seats until SePay recovers. A transfer that
+    # arrives later is still recorded by the webhook or by sweep_transfers (US-22).
+    await _record_missing(min(d.created_at for d in due))
+    for order_id, _, hold_id in due:
+        try:  # one broken order must not keep the others' seats off sale
+            async with SessionLocal() as session:
+                await _extend_or_release(session, order_id, hold_id)
+                await session.commit()
+        except Exception:
+            log.exception("order %s could not be reconciled", order_id)
+    return len(due)
+
+
+SWEEP_HOURS = 2
+
+
+async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
+    """
+    Records the incoming transfers of the last few hours that no webhook delivered, whatever
+    state their order is in. Returns how many it recorded. After a long SePay outage, run it
+    by hand with more hours.
+
+    reconcile_payments only looks at orders still waiting for payment. A transfer that arrives
+    after its order expired, and whose webhook was lost, is caught only here (US-22).
+    """
+    return await _record_missing(datetime.now(UTC) - timedelta(hours=hours))

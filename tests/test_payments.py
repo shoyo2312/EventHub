@@ -698,36 +698,98 @@ async def test_reconciliation_still_expires_a_short_order(client, make_user, sho
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
-async def test_one_failing_order_does_not_stop_reconciliation(client, make_user, show, monkeypatch):
-    """Three overdue orders paid in full whose webhooks were lost. Whichever is reconciled
-    first fails on a real database error; the other two must still be paid."""
+async def test_one_broken_transfer_does_not_stop_reconciliation(
+    client, make_user, show, monkeypatch
+):
+    """Three overdue orders out of extensions. The first one's transfer cannot be stored
+    (PostgreSQL cannot store NUL), the second's pays it, the third was never paid."""
     seats = [s["seat_id"] for s in await seat_map(client, show)]
     orders = []
     for seat in seats[:3]:
         _, h = await make_user()
         orders.append(await checkout(client, h, show, [seat]))
         await overdue(orders[-1]["hold_id"], extensions=3)
+    first, second, _ = orders
 
-    async def all_paid(since):
-        return [sepay(f"t{i}", o["total"], o["payment"]["reference"]) for i, o in enumerate(orders)]
+    async def transfers(since):
+        return [
+            sepay("t1", first["total"], first["payment"]["reference"] + " \x00"),
+            sepay("t2", second["total"], second["payment"]["reference"]),
+        ]
 
-    real, calls = payments.record_payment, []
-
-    async def first_one_breaks(session, transfer):
-        calls.append(transfer.transaction_id)
-        if len(calls) == 1:  # PostgreSQL cannot store NUL: DataError
-            transfer = transfer._replace(content=transfer.content + " \x00")
-        return await real(session, transfer)
-
-    monkeypatch.setattr(payments, "find_transfers", all_paid)
-    monkeypatch.setattr(payments, "record_payment", first_one_breaks)
+    monkeypatch.setattr(payments, "find_transfers", transfers)
     await payments.reconcile_payments()
-
-    ids = [uuid.UUID(o["id"]) for o in orders]
+    assert (await statuses(client, show))[:3] == ["AVAILABLE", "SOLD", "AVAILABLE"]
     async with SessionLocal() as session:
-        status = sorted(await session.scalars(select(Order.status).where(Order.id.in_(ids))))
-    assert status == ["PAID", "PAID", "PENDING"]
-    assert sorted((await statuses(client, show))[:3]) == ["HELD", "SOLD", "SOLD"]
+        status = {
+            str(o.id): o.status
+            for o in await session.scalars(
+                select(Order).where(Order.id.in_([uuid.UUID(o["id"]) for o in orders]))
+            )
+        }
+    assert [status[o["id"]] for o in orders] == ["EXPIRED", "PAID", "EXPIRED"]
+
+
+async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
+    """SePay's v2 transactions API (developer.sepay.vn/vi/sepay-api/v2/giao-dich/danh-sach)
+    returns one page per call; `meta.pagination.has_more` says whether another follows."""
+
+    def row(n, **fields):
+        return {
+            "id": f"0b6a0f9e-5c1d-4e7a-9f00-00000000000{n}",
+            "transaction_date": "2026-12-20 19:08:33",
+            "account_number": "0123456789",
+            "va": None,
+            "transfer_type": "in",
+            "amount_in": 300000,
+            "amount_out": 0,
+            "accumulated": 1500000,
+            "transaction_content": f"EVHABCDEF{n} chuyen tien",
+            "reference_number": f"FT2635400000{n}",
+            "code": None,
+            "bank_brand_name": "BIDV",
+            "bank_account_id": "5f8a1c2e-0d3b-4c6e-8a9f-1b2c3d4e5f60",
+            "va_id": None,
+            "webhook_success": 1,
+        } | fields
+
+    no_amount = row(3)
+    del no_amount["amount_in"]
+    pages = {
+        "1": [row(1), row(2, account_number="9999999999"), no_amount],
+        # BIDV personal accounts receive through a virtual account
+        "2": [row(4, account_number="19028745631", va="0123456789")],
+    }
+    seen = []
+
+    def sepay_api(request):
+        seen.append(request)
+        page = request.url.params["page"]
+        pagination = {"total": 4, "per_page": 3, "current_page": int(page), "last_page": 2}
+        meta = {"pagination": pagination | {"has_more": page == "1"}}
+        return httpx.Response(200, json={"status": "success", "data": pages[page], "meta": meta})
+
+    real = httpx.AsyncClient
+    mock = httpx.MockTransport(sepay_api)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
+    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+
+    transfers = await payments.find_transfers(datetime(2026, 12, 20, 12, 0, tzinfo=UTC))
+    assert [(t.transaction_id[-1], t.amount, t.bank_reference) for t in transfers] == [
+        ("1", 300_000, "FT26354000001"),
+        ("4", 300_000, "FT26354000004"),
+    ]
+    assert [r.url.params["page"] for r in seen] == ["1", "2"]
+    first = seen[0]
+    assert str(first.url).startswith("https://userapi.sepay.vn/v2/transactions?")
+    assert first.headers["authorization"] == "Bearer test-token"
+    assert dict(first.url.params) == {
+        "transfer_type": "in",
+        "transaction_date_from": "2026-12-20 19:00:00",  # Vietnam time
+        "transaction_date_sort": "asc",
+        "per_page": "100",
+        "page": "1",
+    }
 
 
 async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):
