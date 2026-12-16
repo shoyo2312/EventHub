@@ -21,10 +21,8 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(min_length=32)
     jwt_expires_seconds: int = 3600
 
-    # Used to build password reset links and poster URLs.
+    # Used to build password reset links.
     public_base_url: str = "http://localhost:8000"
-    upload_dir: str = "uploads"
-
     # Posters: S3 API. MinIO from docker-compose.yml in dev, Cloudflare R2 in production.
     s3_endpoint_url: str = ""
     s3_access_key_id: str = ""

@@ -2,10 +2,8 @@
 
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
-from fastapi.concurrency import run_in_threadpool
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Text,
@@ -24,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, require_role
-from app.config import LOCAL_TZ, settings
+from app.config import LOCAL_TZ
 from app.db import cache_get, cache_put, cached, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
@@ -39,12 +37,14 @@ from app.models import (
     Venue,
 )
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.storage import delete_public, save_public
 
 router = APIRouter(tags=["catalog"])
 organizer = require_role("organizer")
 
 EDITABLE = ("DRAFT", "REJECTED")
 MAX_POSTER_BYTES = 5 * 1024 * 1024
+POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
 # ---------- schemas ----------
@@ -480,21 +480,32 @@ async def upload_poster(
     # A new poster must go through review again, like any other edit (US-04).
     if event.status not in EDITABLE:
         raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
+    old_url = event.poster_url
+    await session.commit()  # no connection is held while the file goes over the network
     data = await file.read(MAX_POSTER_BYTES + 1)
     if len(data) > MAX_POSTER_BYTES:
         raise AppError(422, "FILE_TOO_LARGE", "Poster must be 5 MB or smaller.")
     ext = _image_ext(data)
     if ext is None:
         raise AppError(422, "UNSUPPORTED_FILE", "Poster must be a JPEG, PNG or WebP image.")
-    # ponytail: old posters stay on disk; add cleanup if storage ever matters.
-    name = f"{event.id}-{uuid.uuid4().hex}.{ext}"
-    path = Path(settings.upload_dir) / "posters" / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    await run_in_threadpool(path.write_bytes, data)
-    event.poster_url = f"{settings.public_base_url}/uploads/posters/{name}"
-    event.status = "DRAFT"
+    url = await save_public(
+        f"posters/{event_id}-{uuid.uuid4().hex}.{ext}", data, POSTER_TYPES[ext]
+    )
+    # Checked again as it is written: the event may have been submitted while the file was
+    # stored. Not a lock, so none is held while storing it.
+    if not await session.scalar(
+        update(Event)
+        .where(Event.id == event_id, Event.status.in_(EDITABLE))
+        .values(poster_url=url, status="DRAFT")
+        .returning(Event.id)
+    ):
+        await session.rollback()
+        await delete_public(url)
+        raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
     await session.commit()
-    return {"poster_url": event.poster_url}
+    # ponytail: two uploads at once for one event leave one file behind; lock the row if it matters.
+    await delete_public(old_url)
+    return {"poster_url": url}
 
 
 @router.post("/events/{event_id}/submit", response_model=EventOut)
