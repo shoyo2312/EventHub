@@ -31,5 +31,49 @@ services:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 
+  # Posters (S3 API). Production uses Cloudflare R2 instead. The official minio/minio image is
+  # no longer published; Chainguard still builds one.
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+    command: [server, /data, --console-address, ":9001"]
+    environment:
+      MINIO_ROOT_USER: eventhub
+      MINIO_ROOT_PASSWORD: eventhub-dev-secret
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      # The image has bash but no curl, wget or grep.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /minio/health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r line <&3 && [[ $$line == *' 200 '* ]]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Creates the dev and test buckets, readable by anyone like the R2 bucket behind media.<domain>.
+  # The -dev variant, because the plain one has no shell.
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:cc80d38b740d9360db207fea5f07d138f91f18e7c145c82674e7cd75efe49cdb
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://eventhub:eventhub-dev-secret@minio:9000
+    entrypoint: [sh, -c]
+    command:
+      - >-
+        mc mb --ignore-existing local/eventhub-media local/eventhub-media-test &&
+        mc anonymous set download local/eventhub-media &&
+        mc anonymous set download local/eventhub-media-test
+
 volumes:
   postgres-data:
+  minio-data:

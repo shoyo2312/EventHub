@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     upload_dir: str = "uploads"
 
+    # Posters: S3 API. MinIO from docker-compose.yml in dev, Cloudflare R2 in production.
+    s3_endpoint_url: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_bucket: str = ""
+    # Public root of the bucket, no trailing slash: poster URLs are built from it.
+    media_base_url: str = ""
+
     # Empty smtp_host: emails are logged instead of sent.
     smtp_host: str = ""
     smtp_port: int = 1025
@@ -51,7 +59,17 @@ class Settings(BaseSettings):
     def _production_needs_real_settings(self):
         # Without these, webhooks are rejected, reconciliation expires paid orders unchecked,
         # and ticket emails are only logged, yet marked sent.
-        required = ("sepay_webhook_secret", "sepay_api_token", "bank_account_number", "smtp_host")
+        required = (
+            "sepay_webhook_secret",
+            "sepay_api_token",
+            "bank_account_number",
+            "smtp_host",
+            "s3_endpoint_url",
+            "s3_access_key_id",
+            "s3_secret_access_key",
+            "s3_bucket",
+            "media_base_url",
+        )
         missing = [name.upper() for name in required if not getattr(self, name)]
         if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost
             missing.append("PUBLIC_BASE_URL (https://...)")

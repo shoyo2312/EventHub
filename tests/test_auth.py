@@ -231,6 +231,11 @@ def test_production_requires_real_settings():
         "bank_account_number": "1",
         "smtp_host": "smtp.example.com",
         "public_base_url": "https://eventhub.example",
+        "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
+        "s3_access_key_id": "k",
+        "s3_secret_access_key": "s",
+        "s3_bucket": "eventhub-media",
+        "media_base_url": "https://media.eventhub.example",
     }
     Settings(**base, **real)
     for name in real:
