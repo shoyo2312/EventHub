@@ -176,6 +176,8 @@ async def create_order(
 ) -> OrderOut:
     by_key = select(Order).where(Order.user_id == user.id, Order.idempotency_key == idempotency_key)
     if (existing := await session.scalar(by_key)) is not None:
+        if existing.hold_id != body.hold_id:  # #76
+            raise idempotency_key_reused()
         return await _order_out(session, existing)
     hold = await session.get(Hold, body.hold_id)
     if hold is None or hold.user_id != user.id:
@@ -194,6 +196,8 @@ async def create_order(
     if started is None:
         # The UPDATE waited for any concurrent checkout to commit, so its order is visible now.
         if (existing := await session.scalar(by_key)) is not None:
+            if existing.hold_id != body.hold_id:  # #76
+                raise idempotency_key_reused()
             return await _order_out(session, existing)
         other = await session.scalar(select(Order.id).where(Order.hold_id == hold.id))
         if other is not None:

@@ -17,7 +17,7 @@ FastAPI also generates an interactive OpenAPI page at `/docs`. This document is 
 | Money | Integers in VND, never strings or decimals. `2500000` means 2,500,000 VND |
 | Time | ISO 8601 with offset. Responses use Asia/Ho_Chi_Minh (`+07:00`). Requests accept any offset |
 | Pagination | `?limit=20&cursor=<opaque>`. `limit` is 1–50, default 20. Responses return `{ "items": [...], "next_cursor": "..." }`, and `next_cursor` is `null` on the last page. The cursor is opaque: clients pass it back unchanged |
-| Idempotency | `POST /holds` and `POST /orders` require an `Idempotency-Key` header (1–64 characters, a new UUID per user action). Repeating a request with the same key returns the original result and creates nothing new |
+| Idempotency | `POST /holds` and `POST /orders` require an `Idempotency-Key` header (1–64 characters, a new UUID per user action). Repeating a request with the same key returns the original result and creates nothing new. The same key with a different request (another show or set of seats, another hold) is `422 VALIDATION_ERROR` pointing at the header |
 | Waiting room | For shows with `queue_enabled`, `POST /holds` also requires an `Admission-Token` header (US-30, US-31) |
 
 ### 1.1 Errors
@@ -428,7 +428,7 @@ Headers: `Idempotency-Key` (required), `Admission-Token` (when the show uses the
 | Waiting room on, no valid admission token | `403 NOT_ADMITTED` |
 | Before the show's `sale_starts_at` | `409 INVALID_STATE` |
 | Too many requests from this user (more than 10 per minute, any outcome) | `429 RATE_LIMITED` with `Retry-After` |
-| Same `Idempotency-Key` as an earlier hold | The original `201` response |
+| Same `Idempotency-Key` as an earlier hold | The original `201` response if `show_id` and the set of seats match (in any order), otherwise `422 VALIDATION_ERROR` |
 
 `estimated_total` uses current prices. The amount to pay is fixed at checkout.
 
@@ -475,7 +475,7 @@ Header: `Idempotency-Key` (required).
 | Hold expired | `410 HOLD_EXPIRED` |
 | Show has already started | `409 INVALID_STATE` |
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
-| Same `Idempotency-Key` as an earlier checkout | The original `201` response |
+| Same `Idempotency-Key` as an earlier checkout | The original `201` response if `hold_id` matches, otherwise `422 VALIDATION_ERROR` |
 
 The customer transfers `amount` with exactly `transfer_content`. `qr_url` encodes both, so scanning it fills them in.
 

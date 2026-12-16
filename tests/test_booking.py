@@ -38,6 +38,22 @@ def _past() -> datetime:
     return datetime.now(UTC) - timedelta(seconds=1)
 
 
+async def test_key_reused_for_another_request_is_refused(client, make_user, show):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    first = await hold(client, h, show, seats[:2], key="tab-1")
+    replay = await hold(client, h, show, seats[1::-1], key="tab-1")  # same seats, other order
+    assert (replay.status_code, replay.json()["id"]) == (201, first.json()["id"])
+    other = await hold(client, h, show, seats[2:4], key="tab-1")
+    assert (other.status_code, other.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+
+    order_h = h | {"Idempotency-Key": "pay-1"}
+    r = await client.post("/orders", json={"hold_id": first.json()["id"]}, headers=order_h)
+    assert r.status_code == 201
+    r = await client.post("/orders", json={"hold_id": str(uuid.uuid4())}, headers=order_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+
+
 async def test_hold_replay_release(client, make_user, show):
     _, h = await make_user()
     seats = [s["seat_id"] for s in await seat_map(client, show)]

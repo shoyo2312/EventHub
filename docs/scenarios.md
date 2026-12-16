@@ -110,7 +110,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 73 | Hai tab giữ ghế cho cùng show cùng lúc | ✅ Khoá theo cặp (khách, show) nên request sau chờ request trước | — |
 | 74 | Mạng chập, app gửi lại cùng `Idempotency-Key` | ✅ Trả lại đúng lượt giữ đã tạo | — |
 | 75 | Cùng một key gửi cùng lúc cho hai show khác nhau | ✅ 422, lỗi chỉ vào header `Idempotency-Key` | — |
-| 76 | ⚠️ Dùng lại key cũ cho **show khác hoặc ghế khác**, gửi lần lượt | Trả lại lượt giữ cũ một cách im lặng, khách tưởng đã giữ ghế mới | So sánh show và ghế với request gốc, nếu khác thì 422 |
+| 76 | Dùng lại key cũ cho **show khác hoặc ghế khác**, gửi lần lượt | ✅ 422, lỗi chỉ vào header `Idempotency-Key`. Cùng ghế nhưng khác thứ tự vẫn trả lượt giữ cũ. `POST /orders` cũng vậy với `hold_id` khác | — |
 | 77 | Thiếu header `Idempotency-Key` | ✅ 422 | — |
 | 78 | Bỏ ghế đang giữ (`DELETE /holds/{id}`) | ✅ 204, ghế mở bán lại ngay | — |
 | 79 | Bỏ ghế khi đã checkout (`PAYING`) | ✅ 409 `HOLD_NOT_ACTIVE` | — |

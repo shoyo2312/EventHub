@@ -162,7 +162,11 @@ async def create_hold(
         select(Hold).where(Hold.user_id == user.id, Hold.idempotency_key == idempotency_key)
     )
     if existing is not None:
-        return await _hold_out(session, existing)
+        out = await _hold_out(session, existing)
+        # A hold has all the seats it asked for or none, so the sets must match (#76).
+        if existing.show_id != body.show_id or {s.seat_id for s in out.seats} != set(body.seat_ids):
+            raise idempotency_key_reused()
+        return out
 
     show = await session.scalar(
         select(Show).join(Event).where(Show.id == body.show_id, Event.status == "PUBLISHED")

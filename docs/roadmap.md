@@ -149,7 +149,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
 - [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
 - [x] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
-- [ ] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
+- [x] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
 - [ ] [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt) Không thêm hay xoá show khi sự kiện đang được gửi duyệt 🟡 🧪
 - [ ] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
 
@@ -652,7 +652,7 @@ class Audit:
 - `POST /orders`: so `hold_id`.
 
 **Kiểm tra.**
-- [ ] `test_key_reused_for_another_request_is_refused`: cùng key, cùng ghế, đảo thứ tự thì trả lượt giữ cũ; cùng key, ghế khác thì 422.
+- [x] `test_key_reused_for_another_request_is_refused`: cùng key, cùng ghế, đảo thứ tự thì trả lượt giữ cũ; cùng key, ghế khác thì 422.
 
 **Đạt khi** test đạt, `#76` trong `scenarios.md` chuyển thành ✅.
 
