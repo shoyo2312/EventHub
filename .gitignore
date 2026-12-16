@@ -225,3 +225,9 @@ __marimo__/
 
 # Event posters (local storage)
 uploads/
+
+# Server secrets and deploy state
+.env.*
+!.env.example
+.release
+.deploy.lock

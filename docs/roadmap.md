@@ -156,7 +156,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
 - [ ] [2.2](#22-ci) CI 🔴 · workflow đã viết, actionlint sạch; còn push lên `dev` để thấy CI xanh và thử một pull request có test hỏng
-- [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴
+- [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · `.gitignore` và `dependabot.yml` xong; còn ruleset cho `main` và Advanced Security trên GitHub
 - [ ] [2.4](#24-readme) README 🔴
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)

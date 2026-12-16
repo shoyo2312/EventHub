@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: weekly }
+    groups: { python: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  # Add /ops/postgres and /ops/pgbouncer here once their Dockerfiles exist (steps 4.2 and 8.3).
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
