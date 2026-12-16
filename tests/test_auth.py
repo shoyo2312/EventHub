@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+import threading
+import time
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -286,3 +288,45 @@ async def test_login_survives_a_proxy_that_sends_no_ip_address(make_user):
     user, _ = await make_user()
     async with _from_ip("203.0.113.9:5123") as client:
         assert (await _login(client, user.email, PASSWORD)).status_code == 200
+
+
+async def test_login_does_not_hold_a_connection_while_hashing(client, make_user, monkeypatch):
+    """A burst of logins would otherwise take every connection in the pool for ~100 ms each."""
+    from app.db import engine
+
+    user, _ = await make_user()
+    real, checked_out = auth_router.verify_password, []
+
+    def watched(password_hash, password):
+        checked_out.append(engine.pool.checkedout())
+        return real(password_hash, password)
+
+    monkeypatch.setattr(auth_router, "verify_password", watched)
+    assert (await _login(client, user.email, PASSWORD)).status_code == 200
+    assert checked_out == [0]
+
+
+async def test_only_a_few_passwords_are_hashed_at_once(client, make_user, monkeypatch):
+    """Each argon2 hash takes 64 MiB; 40 at once in one process was enough to kill it."""
+    for limit in ("LOGIN_FAILURES", "LOGIN_FAILURES_PER_IP", "LOGIN_FAILURES_PER_ACCOUNT"):
+        monkeypatch.setattr(auth_router, limit, 1_000)
+    user, _ = await make_user()
+    real, lock = auth_router.verify_password, threading.Lock()
+    running, most = 0, 0
+
+    def counted(password_hash, password):
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        try:
+            time.sleep(0.02)  # long enough for the others to pile up
+            return real(password_hash, password)
+        finally:
+            with lock:
+                running -= 1
+
+    monkeypatch.setattr(auth_router, "verify_password", counted)
+    rs = await asyncio.gather(*(_login(client, user.email, PASSWORD) for _ in range(30)))
+    assert {r.status_code for r in rs} == {200}
+    assert most <= 4

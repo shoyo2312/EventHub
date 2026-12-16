@@ -142,7 +142,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 1: Sửa lỗi đã xác nhận** (4,5 ngày)
 - [x] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
 - [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪 · code và test xong, còn chạy `curl` bằng token Test
-- [ ] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
+- [x] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [ ] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [ ] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
 - [ ] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
@@ -464,8 +464,8 @@ async def in_hash_thread(function, *args):
 3. Trong `login`, thêm `await session.commit()` ngay sau `_find_by_email(...)`, để trả kết nối về pool trước khi băm.
 
 **Kiểm tra.**
-- [ ] `test_login_does_not_hold_a_connection_while_hashing`: thay `verify_password` bằng hàm ghi lại `engine.pool.checkedout()`. Mong đợi `[0]`, code cũ cho `[1]`.
-- [ ] `test_only_a_few_passwords_are_hashed_at_once`: 30 lượt đăng nhập cùng lúc, đếm số hàm băm chạy đồng thời. Mong đợi tối đa 4.
+- [x] `test_login_does_not_hold_a_connection_while_hashing`: thay `verify_password` bằng hàm ghi lại `engine.pool.checkedout()`. Mong đợi `[0]`, code cũ cho `[1]`.
+- [x] `test_only_a_few_passwords_are_hashed_at_once`: 30 lượt đăng nhập cùng lúc, đếm số hàm băm chạy đồng thời. Mong đợi tối đa 4.
 - [ ] Ở staging, sau bước 4.2: lặp lại phép thử 300 người, rồi `docker inspect -f '{{.RestartCount}}' eventhub-prod-api_a-1` phải là `0`.
 
 **Đạt khi** hai test đạt, và phép thử ở staging không làm container khởi động lại.

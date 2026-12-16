@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -5,6 +6,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +20,16 @@ _hasher = PasswordHasher()
 DUMMY_HASH = _hasher.hash("timing-equalizer")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
+
+
+# Each hash takes 64 MiB, and the thread pool would run 40 at once: 2.5 GB in one process.
+_hashing = asyncio.Semaphore(4)
+
+
+async def in_hash_thread(function, *args):
+    """Runs hash_password or verify_password off the event loop, a few at a time."""
+    async with _hashing:
+        return await run_in_threadpool(function, *args)
 
 
 def hash_password(password: str) -> str:

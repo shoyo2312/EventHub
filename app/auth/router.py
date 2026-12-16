@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
-from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select, update
@@ -17,6 +16,7 @@ from app.auth.security import (
     create_access_token,
     get_current_user,
     hash_password,
+    in_hash_thread,
     verify_password,
 )
 from app.config import settings
@@ -108,7 +108,7 @@ async def register(
     await rate_limit(f"register:ip:{_client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
     user = User(
         email=body.email,
-        password_hash=await run_in_threadpool(hash_password, body.password),
+        password_hash=await in_hash_thread(hash_password, body.password),
         full_name=body.full_name,
         role="customer",  # organizer and admin are granted by an admin, never self-assigned
     )
@@ -135,7 +135,8 @@ async def login(
         await rate_limit(f"login:email:{email}", LOGIN_FAILURES_PER_ACCOUNT, LOGIN_WINDOW),
     ]
     user = await _find_by_email(session, form.username)
-    ok = await run_in_threadpool(
+    await session.commit()  # hand the connection back before the slow hash
+    ok = await in_hash_thread(
         verify_password, user.password_hash if user else DUMMY_HASH, form.password
     )
     if user is None or not ok:
@@ -196,7 +197,7 @@ async def confirm_password_reset(
     )
     if user_id is None:
         raise AppError(422, "INVALID_RESET_TOKEN", "Reset link is wrong, expired or already used.")
-    new_hash = await run_in_threadpool(hash_password, body.new_password)
+    new_hash = await in_hash_thread(hash_password, body.new_password)
     await session.execute(update(User).where(User.id == user_id).values(password_hash=new_hash))
     # Any other outstanding links for this account stop working too.
     await session.execute(
