@@ -172,9 +172,13 @@ class RevenueOut(BaseModel):
 # ---------- shared helpers ----------
 
 
-async def _owned_event(session: AsyncSession, event_id: uuid.UUID, user: User) -> Event:
-    """403 if the caller can see the event but does not own it, 404 if they cannot see it."""
-    event = await session.get(Event, event_id)
+async def _owned_event(
+    session: AsyncSession, event_id: uuid.UUID, user: User, lock: bool = False
+) -> Event:
+    """403 if the caller can see the event but does not own it, 404 if they cannot see it.
+    `lock` holds the event row until commit, so adding or deleting a show and submitting
+    the event run one after the other, each seeing what the other committed."""
+    event = await session.get(Event, event_id, with_for_update=lock or None)
     if event is None:
         raise not_found("Event")
     if event.organizer_id != user.id:
@@ -182,11 +186,13 @@ async def _owned_event(session: AsyncSession, event_id: uuid.UUID, user: User) -
     return event
 
 
-async def _owned_show(session: AsyncSession, show_id: uuid.UUID, user: User) -> Show:
+async def _owned_show(
+    session: AsyncSession, show_id: uuid.UUID, user: User, lock: bool = False
+) -> Show:
     show = await session.get(Show, show_id)
     if show is None:
         raise not_found("Show")
-    await _owned_event(session, show.event_id, user)
+    await _owned_event(session, show.event_id, user, lock)
     return show
 
 
@@ -491,10 +497,18 @@ async def upload_poster(
     path = Path(settings.upload_dir) / "posters" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     await run_in_threadpool(path.write_bytes, data)
-    event.poster_url = f"{settings.public_base_url}/uploads/posters/{name}"
-    event.status = "DRAFT"
+    url = f"{settings.public_base_url}/uploads/posters/{name}"
+    # Checked again as it is written: the event may have been submitted while the file was
+    # stored. Not a lock, so none is held while storing it.
+    if not await session.scalar(
+        update(Event)
+        .where(Event.id == event_id, Event.status.in_(EDITABLE))
+        .values(poster_url=url, status="DRAFT")
+        .returning(Event.id)
+    ):
+        raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
     await session.commit()
-    return {"poster_url": event.poster_url}
+    return {"poster_url": url}
 
 
 @router.post("/events/{event_id}/submit", response_model=EventOut)
@@ -503,7 +517,10 @@ async def submit_event(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> Event:
-    await _owned_event(session, event_id, user)
+    # Locked first, so the UPDATE below starts after a show being added or deleted is
+    # committed. Its EXISTS then sees that show; checked from the snapshot of an UPDATE that
+    # merely waited for the row, a deleted last show would still count.
+    await _owned_event(session, event_id, user, lock=True)
     has_show = exists().where(Show.event_id == Event.id)
     event = await session.scalar(
         update(Event)
@@ -524,7 +541,7 @@ async def create_show(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
-    event = await _owned_event(session, event_id, user)
+    event = await _owned_event(session, event_id, user, lock=True)
     if event.status not in EDITABLE:
         raise invalid_state("Shows can only be added while the event is DRAFT or REJECTED.")
     _future(body.starts_at)
@@ -606,7 +623,8 @@ async def delete_show(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    show = await _owned_show(session, show_id, user)
+    # Locks the event, not just the show: the status read below is the one submit waits on.
+    show = await _owned_show(session, show_id, user, lock=True)
     paid = exists().where(Order.show_id == show_id, Order.status == "PAID")
     if await session.scalar(select(paid)):
         raise AppError(409, "SHOW_HAS_SALES", "This show has paid orders and cannot be deleted.")
