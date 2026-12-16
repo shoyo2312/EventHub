@@ -143,7 +143,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
 - [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪 · code và test xong, còn chạy `curl` bằng token Test
 - [x] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
-- [ ] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
+- [x] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [ ] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
 - [ ] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
 - [ ] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
@@ -502,7 +502,7 @@ async def main() -> None:
 3. Sau mỗi lượt thành công, `_repeat` chạm vào file `/tmp/worker-alive`. Docker dùng tuổi của file này để biết worker còn sống ([4.2](#42-compose-cho-production)).
 
 **Kiểm tra.**
-- [ ] `test_slow_mail_server_does_not_keep_seats_off_sale`: 8 email, mỗi email mất 1 giây, một lượt giữ đã quá hạn. Mong đợi ghế được nhả trong vòng 1 giây kể từ khi worker chạy. Code cũ trượt.
+- [x] `test_slow_mail_server_does_not_keep_seats_off_sale`: 8 email, mỗi email mất 1 giây, một lượt giữ đã quá hạn. Mong đợi ghế được nhả trong vòng 1 giây kể từ khi worker chạy. Code cũ trượt.
 
 **Đạt khi** test trên đạt và `uv run python -m app.worker` chạy bình thường ở máy dev.
 

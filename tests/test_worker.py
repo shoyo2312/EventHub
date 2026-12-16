@@ -2,12 +2,17 @@
 
 import asyncio
 import contextlib
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app import worker
-from app.models import Ticket
-from tests.test_booking import seat_map
+from app.db import SessionLocal
+from app.models import Hold, Outbox, Ticket
+from app.ticketing import router as ticketing
+from tests.test_booking import hold, seat_map, statuses
 from tests.test_payments import capture_emails, checkout, db, pay
 
 
@@ -48,7 +53,69 @@ async def test_parallel_outbox_runs_issue_and_email_each_order_once(
         _, h = await make_user()
         await pay(client, await checkout(client, h, show, [seat]))
 
-    assert await worker.drain_outbox() == 8  # 4 OrderPaid, then 4 TicketsIssued
+    senders = 3
+    runs = await asyncio.gather(
+        worker.issue_tickets(), *(worker.send_emails() for _ in range(senders))
+    )
+    # the emails of the tickets issued above
+    runs += await asyncio.gather(*(worker.send_emails() for _ in range(senders)))
+    assert sum(runs) == 8  # 4 OrderPaid, then 4 TicketsIssued
     assert await db(select(func.count()).select_from(Ticket)) == 4
     assert len(sent) == 4
     assert len({to for to, *_ in sent}) == 4  # one email per customer
+
+
+async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, show, monkeypatch):
+    """Twelve emails are queued, more than there are senders, and each takes a second to send.
+    Seats of an expired hold go back on sale, and a new payment gets its tickets, at once."""
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    _, h = await make_user()
+    earlier = await checkout(client, h, show, seats[:1])
+    await pay(client, earlier)
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(processed_at=func.now()))
+        session.add_all(
+            Outbox(
+                event_type="TicketsIssued",
+                aggregate_id=uuid.UUID(earlier["id"]),
+                payload={"order_id": earlier["id"]},
+                next_attempt_at=datetime.now(UTC) - timedelta(minutes=1),
+            )
+            for _ in range(12)
+        )
+        await session.commit()
+    _, other = await make_user()
+    expired = (await hold(client, other, show, seats[1:2])).json()["id"]
+    async with SessionLocal() as session:
+        past = datetime.now(UTC) - timedelta(seconds=1)
+        await session.execute(update(Hold).where(Hold.id == expired).values(expires_at=past))
+        await session.commit()
+    _, buyer = await make_user()
+    paid = await checkout(client, buyer, show, seats[2:3])
+    await pay(client, paid)
+    monkeypatch.setattr(ticketing, "send_email", lambda *args: time.sleep(1))
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.main(), 0.8)
+    assert (await statuses(client, show))[1] == "AVAILABLE"
+    tickets = select(func.count()).where(Ticket.order_id == uuid.UUID(paid["id"]))
+    assert await db(tickets) == 1
+
+
+async def test_only_a_successful_run_marks_the_worker_alive(tmp_path, monkeypatch):
+    """Docker reads the age of this file to tell whether the worker is still running."""
+    alive = tmp_path / "worker-alive"
+    monkeypatch.setattr(worker, "ALIVE_FILE", alive)
+
+    async def broken():
+        raise RuntimeError("database blip")
+
+    async def fine():
+        return 0
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(broken, 0.01), 0.05)
+    assert not alive.exists()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(fine, 0.01), 0.05)
+    assert alive.exists()

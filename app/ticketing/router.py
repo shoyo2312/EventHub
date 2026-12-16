@@ -5,6 +5,7 @@ import io
 import logging
 import secrets
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import segno
@@ -188,8 +189,9 @@ async def _email_tickets(session: AsyncSession, payload: dict) -> None:
 HANDLERS = {"OrderPaid": _issue_tickets, "TicketsIssued": _email_tickets}
 
 
-async def process_outbox(max_events: int = 100) -> int:
-    """Handles due outbox events, one per transaction. Safe to run in several workers at once."""
+async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HANDLERS) -> int:
+    """Handles due outbox events of the given types, one per transaction. Safe to run in several
+    workers at once."""
     handled = 0
     while handled < max_events:
         async with SessionLocal() as session:
@@ -199,6 +201,7 @@ async def process_outbox(max_events: int = 100) -> int:
                     Outbox.processed_at.is_(None),
                     Outbox.failed_at.is_(None),
                     Outbox.next_attempt_at <= func.now(),
+                    Outbox.event_type.in_(list(event_types)),
                 )
                 .order_by(Outbox.next_attempt_at)
                 .limit(1)
