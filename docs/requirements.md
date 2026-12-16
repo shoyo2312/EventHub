@@ -52,6 +52,7 @@ As an organizer, I want to create an event with its shows, venue, ticket categor
 - The organizer can edit only their own events (403 otherwise).
 - Seats are generated from the venue's seat map, each assigned to a ticket category.
 - A show that has any `PAID` order cannot be cancelled or deleted (409 `SHOW_HAS_SALES`).
+- An admin creates the venues, with at most 100,000 seats each. A venue no show uses can be deleted, so one entered wrong is deleted and created again.
 
 **US-04: Submit and approve an event**
 As an organizer, I want to submit my event for review, and as an admin, I want to approve or reject it, so that only checked events go on sale.
@@ -138,6 +139,8 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
 - An admin who identifies the order of an unmatched payment (a mistyped reference) can apply it to that order. It is then processed as if the reference had matched.
+- When money has to go back to a customer, they are emailed the amount and asked to reply with their bank account. They are emailed again when an admin marks the order refunded.
+- Every admin action is recorded with the admin who did it, and can be listed per order, payment, user, event or venue.
 
 **US-23: Reconcile missing webhooks**
 As the system, I want to check with the gateway when a webhook never arrives so that paid orders are not lost.

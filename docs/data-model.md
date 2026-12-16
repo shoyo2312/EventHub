@@ -46,7 +46,7 @@ erDiagram
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event or a venue.
 
 ---
 
@@ -236,7 +236,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `outcome` | `text` | NULL, CHECK in (`CONFIRMED`, `LATE_CONFIRMED`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `UNMATCHED`, `DUPLICATE_PAYMENT`, `UNDERPAID`, `OVERPAID`) | Set in the same transaction that processes it |
 | `received_at` | `timestamptz` | NOT NULL | |
 | `resolved_at` | `timestamptz` | NULL | Set by an admin when a flagged payment is refunded or closed |
-| `resolution_note` | `text` | NULL | |
+| `resolution_note` | `text` | NULL | The note an admin left when applying the payment to an order, then the closing note on a new line |
 
 UNIQUE (`provider`, `provider_transaction_id`), and a partial unique index `uq_payment_events_bank_reference` on (`provider`, `bank_reference`, `amount`) WHERE `bank_reference IS NOT NULL`. A duplicate webhook for the same transaction fails the first (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21). The second catches one transfer that reached us through both the webhook and the transactions API, because SePay is not documented to give it the same ID in both.
 
@@ -268,7 +268,7 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets) or `TicketsIssued` (send the email) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`) or `OrderRefunded` (tell them it was sent: `{order_id, amount}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
@@ -277,6 +277,19 @@ Events written in the same transaction as the data change, then processed by a w
 | `processed_at` | `timestamptz` | NULL | Set when done |
 | `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue |
 | `created_at` | `timestamptz` | NOT NULL | |
+
+### 3.15 `admin_actions`
+
+Who did what under `/admin` (roadmap 1.8). Written in the same transaction as the action it records.
+
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `uuid` | PK | UUIDv7 |
+| `admin_id` | `uuid` | NOT NULL, FK → `users` | |
+| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `create_venue`, `delete_venue`, `set_role`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment` |
+| `target_id` | `uuid` | NOT NULL | The order, payment, user, event or venue acted on |
+| `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, or the venue name |
+| `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 
 ---
 
@@ -307,6 +320,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |
 | `ON payment_events (received_at) WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL` | Admin list of flagged payments that have no order to flag | US-22 |
 | `ON outbox (next_attempt_at) WHERE processed_at IS NULL AND failed_at IS NULL` | Worker picks the next due events | US-24 |
+| `ON admin_actions (target_id, created_at, id)` | What admins did to one row, newest first | US-22 |
 
 ---
 

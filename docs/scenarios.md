@@ -37,7 +37,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 20 | Gọi API của role khác, ví dụ customer gọi `/admin/*` | ✅ 403 `FORBIDDEN` | — |
 | 21 | Admin đổi role của user | ✅ Có hiệu lực ngay ở request kế tiếp, vì role được đọc từ DB mỗi lần | — |
 | 22 | ⚠️ Token hết hạn giữa lúc đang thanh toán (có hiệu lực 1 giờ) | 401, khách phải đăng nhập lại. Ghế giữ và đơn hàng vẫn còn | Thêm refresh token, hoặc để frontend tự đăng nhập lại |
-| 23 | ⚠️ Admin tự hạ role của chính mình | Được phép. Có thể không còn admin nào | Chặn hạ role nếu đó là admin cuối cùng |
+| 23 | Admin tự hạ role của chính mình | ✅ (đã sửa) 409. Hai admin hạ role nhau cùng lúc thì một người thành công, người kia nhận 403, nên luôn còn ít nhất một admin | — |
 | 24 | ⚠️ Đổi customer thành organizer khi người đó đang có đơn | `GET /orders/{id}` và `/me/tickets` yêu cầu role `customer`, nên họ **không xem được đơn và vé của chính mình nữa** | Cho phép mọi role xem đơn của chính mình, hoặc chặn đổi role khi còn đơn hay vé |
 
 ## 3. Xem danh sách show (công khai, `app/catalog/router.py`)
@@ -64,11 +64,11 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 37 | Sửa hoặc xem sự kiện của organizer khác | ✅ 404 nếu sự kiện chưa publish, 403 nếu đã publish | — |
 | 38 | Poster là JPEG, PNG hoặc WebP, tối đa 5 MB | ✅ Nhận diện bằng nội dung file chứ không bằng tên file. Sự kiện quay về `DRAFT` | — |
 | 39 | Poster lớn hơn 5 MB, hoặc là file `.exe` đổi tên thành `.jpg` | ✅ 422 `FILE_TOO_LARGE` hoặc `UNSUPPORTED_FILE` | — |
-| 40 | Đổi poster khi sự kiện đã publish | ✅ 409 | — |
+| 40 | Đổi poster khi sự kiện đã publish | ✅ 409. (đã sửa) Sự kiện được gửi duyệt trong lúc ảnh đang được ghi cũng nhận 409, `poster_url` không đổi | — |
 | 41 | ⚠️ Poster cũ không bao giờ bị xoá | Đầy dần ổ đĩa | Xoá file cũ khi thay poster, hoặc chuyển sang S3 hay R2 |
 | 42 | ⚠️ Chạy nhiều instance app | Poster lưu ở ổ đĩa của từng máy nên máy khác không thấy | Dùng object storage như S3 hay R2 |
 | 43 | ⚠️ Upload file hàng GB | Starlette vẫn nhận toàn bộ request body trước khi code đọc 5 MB đầu | Giới hạn kích thước body ở reverse proxy, ví dụ `client_max_body_size 6m` trong nginx |
-| 44 | Gửi duyệt sự kiện không có show nào | ✅ 409 | — |
+| 44 | Gửi duyệt sự kiện không có show nào | ✅ 409. (đã sửa) Gửi duyệt và thêm hay xoá show của cùng sự kiện chạy lần lượt. Show duy nhất bị xoá đúng lúc gửi duyệt thì gửi duyệt nhận 409, và admin luôn duyệt đúng những show họ thấy | — |
 | 45 | Thêm show vào sự kiện đã publish | ✅ 409 | — |
 | 46 | Show có giờ bắt đầu trong quá khứ | ✅ 422 | — |
 | 47 | Một khu ghế của venue không thuộc hạng vé nào, thuộc hai hạng, hoặc không tồn tại | ✅ 422, kèm danh sách khu của venue | — |
@@ -87,8 +87,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 |---|---|---|---|
 | 56 | Tạo venue | ✅ Sinh ghế theo đúng thứ tự khai báo | — |
 | 57 | Tên khu hoặc tên hàng bị trùng, hàng có hơn 500 ghế | ✅ 422 | — |
-| 58 | ⚠️ Venue rất lớn (giới hạn hiện tại 100 khu × 200 hàng × 500 ghế = 10 triệu ghế) | Lệnh INSERT quá lớn có thể bị timeout | Giới hạn tổng số ghế, ví dụ 100.000 |
-| 59 | ⚠️ Venue nhập sai | Không có API sửa hay xoá venue | Cho sửa khi venue chưa có show nào dùng |
+| 58 | Venue rất lớn (100 khu × 200 hàng × 500 ghế = 10 triệu ghế) | ✅ (đã sửa) Tổng số ghế tối đa 100.000, vượt thì 422 | — |
+| 59 | Venue nhập sai, hoặc tạo trùng do gửi lại | ✅ (đã sửa) `DELETE /admin/venues/{id}` xoá venue chưa có show nào dùng, rồi tạo lại cho đúng. Venue đã có show thì 409 | — |
 | 60 | Duyệt hoặc từ chối sự kiện | ✅ Chỉ khi đang `PENDING_REVIEW`, nếu không thì 409. Từ chối bắt buộc có lý do | — |
 | 61 | Hai admin cùng duyệt một sự kiện | ✅ UPDATE có điều kiện nên chỉ một người thành công | — |
 | 62 | ⚠️ Duyệt sự kiện có show đã qua giờ diễn trong lúc chờ duyệt | Vẫn publish được. Show đó tự ẩn và không giữ ghế được | Cảnh báo khi duyệt |
@@ -170,7 +170,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 118 | Chuyển muộn trong lúc khách đang giữ ghế mới cho cùng show | ✅ Dùng chung khoá theo cặp (khách, show) nên không vượt giới hạn | — |
 | 119 | Webhook và đối soát cùng xác nhận một đơn | ✅ Khoá dòng đơn hàng nên chỉ một bên ghi | — |
 | 120 | Chuyển muộn **sau khi show đã diễn** | ✅ (đã sửa) Đơn đã hết hạn mà tiền về sau giờ diễn thì `NEEDS_REFUND`, không bán ghế. Đơn còn `PENDING` (khách trả trong hạn) vẫn được bán dù show vừa bắt đầu, vì ghế đang giữ cho khách. Nhờ #93, trường hợp này trễ tối đa khoảng 11 phút | — |
-| 121 | ⚠️ Khách không được báo khi đơn rơi vào `NEEDS_REVIEW`, `NEEDS_REFUND` hoặc `EXPIRED` | Khách đã chuyển tiền mà không nhận được email nào | Thêm sự kiện outbox để gửi email báo "đang xử lý hoàn tiền" |
+| 121 | Khách không được báo khi đơn rơi vào `NEEDS_REVIEW`, `NEEDS_REFUND` hoặc `EXPIRED` | ✅ (đã sửa) Mỗi khoản tiền phải trả lại có một sự kiện outbox `MoneyToReturn` và một email báo số tiền. Áp dụng cho đơn hết hạn mà thiếu, tiền trễ mà thiếu, tiền trễ không bán được, chuyển trùng và chuyển thừa. Đơn `EXPIRED` chưa nhận đồng nào thì không gửi | — |
 
 ## 10. Đối soát (`reconcile_payments`, chạy mỗi 60 giây)
 
@@ -190,12 +190,12 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
-| 131 | Xem đơn `NEEDS_REVIEW` hoặc `NEEDS_REFUND`, kèm `amount_received` | ✅ (đã test thật) | — |
-| 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409 | — |
-| 133 | Xem và đóng giao dịch `UNMATCHED` hoặc `DUPLICATE_PAYMENT` | ✅ (đã test thật) | — |
-| 134 | **Khách gõ sai mã, admin biết đơn nào là đúng** | ✅ (đã sửa) `POST /admin/payments/{id}/apply {order_id, note}` gắn giao dịch `UNMATCHED` vào đơn rồi xử lý như webhook: đủ tiền thì `PAID` và phát vé, dư thì `OVERPAID`, đơn đã hết hạn thì đi theo luồng chuyển muộn. Hai admin cùng gắn thì chỉ một người thành công | — |
+| 131 | Xem đơn `NEEDS_REVIEW` hoặc `NEEDS_REFUND`, kèm `amount_received` | ✅ (đã test thật). (đã sửa) Tìm được đơn ở mọi trạng thái theo mã `EVH…` hoặc email của khách: `GET /admin/orders?reference=&email=&status=`. Tìm user theo email: `GET /admin/users?email=` | — |
+| 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409. (đã sửa) Hoàn tiền thì khách nhận email `OrderRefunded`. Mọi thao tác của admin được ghi vào `admin_actions` kèm người làm, xem qua `GET /admin/actions?target_id=` | — |
+| 133 | Xem và đóng giao dịch `UNMATCHED` hoặc `DUPLICATE_PAYMENT` | ✅ (đã test thật). (đã sửa) Chỉ giao dịch bị gắn cờ mới có `refund_amount`. Với `?flagged=false`, giao dịch bình thường mang `null` thay vì số tiền | — |
+| 134 | **Khách gõ sai mã, admin biết đơn nào là đúng** | ✅ (đã sửa) `POST /admin/payments/{id}/apply {order_id, note}` gắn giao dịch `UNMATCHED` vào đơn rồi xử lý như webhook: đủ tiền thì `PAID` và phát vé, dư thì `OVERPAID`, đơn đã hết hạn thì đi theo luồng chuyển muộn. Hai admin cùng gắn thì chỉ một người thành công. Ghi chú lúc gắn được giữ lại: khi đóng giao dịch sau đó, ghi chú mới được nối xuống dòng | — |
 | 135 | ⚠️ Khách chuyển thiếu 1.000 đ, admin muốn chấp nhận | Không làm được, vì ghế đã nhả và không có nút "chấp nhận" | Thêm thao tác chấp nhận nếu ghế còn trống |
-| 136 | ⚠️ Hoàn tiền | Chỉ ghi trạng thái. Admin phải tự chuyển khoản và tự hỏi khách số tài khoản | SePay chỉ đọc giao dịch tiền vào, không chuyển tiền ra. Muốn tự động cần cổng thanh toán có API hoàn tiền |
+| 136 | ⚠️ Hoàn tiền | Chỉ ghi trạng thái. Admin phải tự chuyển khoản. Khách nhận email `MoneyToReturn` đề nghị trả lời kèm số tài khoản; hệ thống không lưu số tài khoản | SePay chỉ đọc giao dịch tiền vào, không chuyển tiền ra. Muốn tự động cần cổng thanh toán có API hoàn tiền. Lưu số tài khoản trong hệ thống (roadmap 3.8) phải hỏi luật trước |
 
 ## 12. Phát vé và gửi email (outbox)
 
@@ -253,6 +253,6 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 6. ~~**#108:** Không kiểm tra tài khoản nhận tiền.~~ Đã sửa.
 7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.
 
-**Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), #121 (báo khách khi đơn có vấn đề), #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
+**Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), ~~#121 (báo khách khi đơn có vấn đề)~~ đã sửa, #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
 
 **Bảo mật và vận hành:** #17 (thu hồi token), #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).

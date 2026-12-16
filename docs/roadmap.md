@@ -147,10 +147,10 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
 - [x] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
 - [x] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
-- [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
+- [x] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
 - [x] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
 - [x] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
-- [ ] [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt) Không thêm hay xoá show khi sự kiện đang được gửi duyệt 🟡 🧪
+- [x] [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt) Không thêm hay xoá show khi sự kiện đang được gửi duyệt 🟡 🧪
 - [x] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
 
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
@@ -167,13 +167,13 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
 - [ ] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
-- [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴
-- [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴
+- [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
+- [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
-- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
+- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #58, #59 xong
 - [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
@@ -589,7 +589,7 @@ ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 
 🔴 🧪 · 0,5 ngày
 
-**Vì sao.** Hiện không có cách nào biết **ai** đã đánh dấu hoàn tiền, gắn giao dịch vào đơn, hay cấp quyền admin. Khi có tranh chấp hoặc mất tài khoản, bạn không có bằng chứng.
+**Vì sao.** Hiện không có cách nào biết **ai** đã đánh dấu hoàn tiền, gắn giao dịch vào đơn, hay cấp quyền admin. Khi có tranh chấp hoặc mất tài khoản, bạn không có bằng chứng. Ghi chú của `resolve_payment` giờ cũng được nối xuống dòng sau ghi chú của `apply_payment` thay vì ghi đè.
 
 **Cách làm.**
 1. Bảng mới `admin_actions`:
@@ -598,17 +598,16 @@ ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 | --- | --- | --- |
 | `id` | `uuid` | `uuidv7()` |
 | `admin_id` | `uuid` | FK → `users` |
-| `action` | `text` | `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `set_role`, `approve_event`, `reject_event`, `create_venue` |
+| `action` | `text` | `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `set_role`, `approve_event`, `reject_event`, `create_venue`, `delete_venue` |
 | `target_id` | `uuid` | Đơn, giao dịch, người dùng hoặc sự kiện |
 | `details` | `jsonb` | Ghi chú, role mới, đơn được gắn |
-| `created_at` | `timestamptz` | Index `(target_id, created_at)` |
+| `created_at` | `timestamptz` | Index `(target_id, created_at, id)` |
 
 2. Trong `app/admin/router.py`, dùng một dependency chung, để ghi nhật ký trong **cùng transaction** với thao tác:
 
+`admin_only = require_role("admin")` đã có ở đầu router, và `set_role` dùng chung đối tượng này. Vì vậy `Audit` lấy admin mà không phải kiểm quyền thêm lần nào.
+
 ```python
-admin_only = require_role("admin")
-
-
 class Audit:
     """`audit: Audit = Depends()`, then `audit("refund_order", order_id, note=...)` before the
     commit, so an action and its record are saved together or not at all."""
@@ -620,11 +619,12 @@ class Audit:
         self.session.add(AdminAction(admin_id=self.admin.id, action=action, target_id=target_id, details=details))
 ```
 
-3. Gọi `audit(...)` ở cả tám endpoint thay đổi dữ liệu, trước khi commit.
-4. `GET /admin/actions?target_id=`, có phân trang, mới nhất trước.
+3. Gọi `audit(...)` ở cả chín endpoint thay đổi dữ liệu, trước khi commit. Endpoint thứ chín là `delete_venue` của [3.14](#314-các-luật-nghiệp-vụ-nhỏ) #59.
+4. `GET /admin/actions?target_id=`, có phân trang, mới nhất trước. `target_id` là bắt buộc, vì index bắt đầu bằng cột đó.
 
 **Kiểm tra.**
-- [ ] `test_admin_actions_are_recorded_with_the_admin`: đổi role thành công thì có đúng một dòng mang ID của admin đó. Thao tác trả 404 thì không có dòng nào.
+- [x] `test_admin_actions_are_recorded_with_the_admin`: đổi role thành công thì có đúng một dòng mang ID của admin đó. Thao tác trả 404 thì không có dòng nào.
+- [x] `test_every_admin_write_is_audited`: mọi route `POST`, `PATCH`, `DELETE` của router admin đều phụ thuộc `Audit`. Thêm endpoint ghi mà quên `Audit` thì test này đỏ.
 
 **Đạt khi** mọi endpoint `POST`, `PATCH` dưới `/admin` đều để lại dấu vết.
 
@@ -662,12 +662,15 @@ class Audit:
 
 **Vì sao.** `create_show`, `delete_show` và `upload_poster` đọc trạng thái sự kiện rồi mới ghi, không khoá. Lệnh "gửi duyệt" chen vào giữa được: đã tái hiện trên code hiện tại. Kết quả là admin có thể duyệt một sự kiện có show họ chưa nhìn thấy.
 
-**Cách làm.** Thêm tham số `lock: bool = False` cho `_owned_event`, truyền `with_for_update=lock or None` vào `session.get`. Ba hàm trên gọi với `lock=True`.
+**Cách làm.** Thêm tham số `lock: bool = False` cho `_owned_event` và `_owned_show`, truyền `with_for_update=lock or None` vào `session.get`.
+- `create_show` và `delete_show` gọi với `lock=True`. Với `delete_show`, khoá phải lấy ngay ở lần đọc đầu tiên trong `_owned_show`. Lý do: lần đọc sau, session chỉ trả lại object đã nạp và không đọc lại trạng thái.
+- `submit_event` cũng phải gọi `_owned_event(..., lock=True)`, và phải gọi **trước** câu UPDATE. Nếu để câu UPDATE tự chờ khoá dòng, Postgres kiểm `EXISTS(show)` theo snapshot chụp lúc câu lệnh bắt đầu. Khi đó, show duy nhất bị xoá đúng lúc gửi duyệt vẫn được tính, và sự kiện thành `PENDING_REVIEW` dù không còn show nào. Bản đầu của bước này thiếu điểm này.
+- `upload_poster` không giữ khoá trong lúc ghi ảnh. Ghi xong mới cập nhật `poster_url`, bằng UPDATE có điều kiện `status IN ('DRAFT', 'REJECTED')`. Không có dòng nào khớp thì trả 409. [Bước 3.1](#31-poster-lên-cloudflare-r2) giữ nguyên cách này khi chuyển sang R2.
 
-Riêng `upload_poster`: đừng giữ khoá trong lúc đẩy ảnh lên mạng. Thứ tự đúng nằm ở [bước 3.1](#31-poster-lên-cloudflare-r2).
-
-**Kiểm tra.**
-- [ ] `test_submit_waits_for_a_show_being_added`: dùng `LOCK TABLE ticket_categories` để dừng `POST /shows` giữa chừng, rồi gọi `submit`. Mong đợi `submit` phải chờ. Code cũ trả 200 ngay.
+**Kiểm tra.** Các test nằm trong `tests/test_admin.py`.
+- [x] `test_submit_waits_for_a_show_being_added`: dùng `LOCK TABLE ticket_categories` để dừng `POST /shows` giữa chừng, rồi gọi `submit`. Mong đợi `submit` phải chờ. Code cũ trả 200 ngay.
+- [x] `test_submit_while_the_only_show_is_deleted_is_refused`: xoá show duy nhất đúng lúc gửi duyệt. Xoá trả 204, gửi duyệt trả 409, sự kiện vẫn `DRAFT`.
+- [x] `test_poster_uploaded_while_the_event_is_submitted_is_refused`: gửi duyệt trong lúc đang ghi ảnh. Upload trả 409, `poster_url` không đổi.
 
 **Đạt khi** test đạt.
 
@@ -861,9 +864,8 @@ boto3.client(
    1. Kiểm tra chủ sở hữu và trạng thái, không khoá. `await session.commit()` để trả kết nối.
    2. Đọc file, kiểm tra dung lượng và loại ảnh.
    3. Đẩy lên R2.
-   4. `_owned_event(..., lock=True)`, kiểm tra lại trạng thái. Nếu không còn sửa được thì xoá file vừa đẩy và trả 409.
-   5. Cập nhật `poster_url`, commit.
-   6. Xoá poster cũ.
+   4. Ghi `poster_url` bằng UPDATE có điều kiện trạng thái, như code hiện tại từ [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt). Không có dòng nào khớp thì xoá file vừa đẩy và trả 409. Có thì commit.
+   5. Xoá poster cũ.
 4. R2 lỗi thì trả 503 `SERVICE_UNAVAILABLE`, dữ liệu không đổi.
 5. Thêm `R2_*` và `MEDIA_BASE_URL` vào danh sách bắt buộc ở production. `PUBLIC_BASE_URL` không còn dùng cho poster.
 
@@ -1089,6 +1091,10 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 
 🔴 · 1,5 ngày · sau 3.2
 
+> **Đã làm ngày 16/12/2026:** bước 1, bước 2, và email `OrderRefunded` ở bước 5. `reason` là `EXPIRED_SHORT`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `DUPLICATE_PAYMENT` hoặc `OVERPAID`. `DUPLICATE_PAYMENT` cũng được ghi khi admin `apply` một giao dịch vào đơn đã chốt. Email đi qua SMTP hiện có, bằng tiếng Anh như email vé; [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) sẽ chuyển sang tiếng Việt.
+>
+> **Chưa làm, chờ hỏi luật:** bước 3, 4, 6 và `refund_account` ở bước 5. Trong lúc chờ, email `MoneyToReturn` đề nghị khách trả lời kèm số tài khoản, và hệ thống không lưu gì.
+
 **Vì sao.** Khách đã chuyển tiền mà đơn rơi vào `NEEDS_REFUND` thì không nhận được thông báo nào (#121). SePay chỉ báo tiền vào, không cho biết tài khoản người gửi, nên admin muốn hoàn phải tự đi hỏi số tài khoản (#136).
 
 **Cách làm.**
@@ -1102,7 +1108,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 **Chú ý pháp lý.** Nghị định 356/2025 xếp thông tin tài khoản ngân hàng vào dữ liệu cá nhân **nhạy cảm**. Việc lưu nó có thể làm doanh nghiệp nhỏ mất quyền miễn trừ một số nghĩa vụ. Hỏi luật sư trước khi bật tính năng này ([7.2](#72-pháp-lý-và-kế-toán)).
 
 **Kiểm tra.**
-- [ ] Test từng nhánh ở mục 1: có đúng một sự kiện `MoneyToReturn` với đúng số tiền. Đơn `OVERPAID` chỉ ghi phần dư.
+- [x] Test từng nhánh ở mục 1: có đúng một sự kiện `MoneyToReturn` với đúng số tiền. Đơn `OVERPAID` chỉ ghi phần dư (`test_money_to_return_is_announced_once_per_flagged_amount`). Email đi qua `worker.send_emails` (`test_customer_is_emailed_the_money_to_return_then_its_refund`).
 - [ ] Test quyền: người khác nhập tài khoản hoàn tiền nhận 404; đơn `PAID` bình thường nhận 409.
 - [ ] Ở staging: chuyển thiếu, để hết hạn, nhận email, nhập tài khoản, admin thấy, đánh dấu hoàn, nhận email xác nhận.
 
@@ -1118,8 +1124,8 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 
 | Endpoint | Việc |
 | --- | --- |
-| `GET /admin/users?email=` | Tìm theo phần đầu email, không phân biệt hoa thường |
-| `GET /admin/orders?reference=&email=&status=` | Mở rộng endpoint đã có. Không truyền gì thì vẫn trả đơn bị gắn cờ như cũ |
+| `GET /admin/users?email=` | Tìm theo phần đầu email, không phân biệt hoa thường. **Đã có** bản so khớp cả email, qua `uq_users_email_lower`. Bản này trả danh sách 0 hoặc 1 user và đủ để cấp quyền. Còn thiếu phần tìm theo phần đầu email |
+| `GET /admin/orders?reference=&email=&status=` | **Đã làm.** Mở rộng endpoint đã có. Có `reference` hoặc `email` thì trả đơn ở mọi trạng thái, và `status` lọc thêm. Không truyền gì thì vẫn trả đơn bị gắn cờ như cũ. Truyền một `status` khác hai trạng thái gắn cờ mà không kèm `reference` hay `email` thì trả 422, vì truy vấn đó phải đọc cả bảng |
 | `GET /admin/orders/{id}` | Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
 | `POST /admin/orders/{id}/resend-tickets` | Tạo lại sự kiện `TicketsIssued` |
 | `POST /orders/{id}/resend-tickets` | Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ |
@@ -1129,7 +1135,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo phần đầu: `CREATE INDEX ix_users_email_prefix ON users (lower(email) text_pattern_ops)`.
 
 **Kiểm tra.**
-- [ ] Test từng endpoint: đúng kết quả, khách thường nhận 403.
+- [ ] Test từng endpoint: đúng kết quả, khách thường nhận 403. Hai endpoint tìm kiếm đã có test trong `tests/test_admin.py`.
 - [ ] `EXPLAIN` câu tìm user dùng `ix_users_email_prefix`.
 - [ ] Diễn thử: cho một người khác đóng vai khách gọi tới, chỉ đọc mã `EVH...`. Bạn trả lời được "đơn đang ở đâu" trong 30 giây mà không mở `psql`.
 
@@ -1278,24 +1284,24 @@ Mỗi dòng là một commit kèm một test.
 
 | # | Luật mới | Cách làm |
 | --- | --- | --- |
-| #23 | Không hạ quyền admin cuối cùng | Trong `set_role`, khoá các dòng admin rồi đếm. Chỉ còn một thì 409 `LAST_ADMIN` |
+| #23 | Không hạ quyền admin cuối cùng | **Đã làm.** Admin không gỡ được quyền admin của chính mình (409). Khi gỡ quyền người khác, `set_role` khoá mọi dòng admin theo thứ tự `id`. Trong hai admin gỡ quyền nhau cùng lúc, người đến sau thấy mình không còn là admin và nhận 403. Người gỡ quyền luôn là một admin khác, nên luôn còn ít nhất một admin. Vì vậy không cần đếm và không cần mã `LAST_ADMIN` |
 | #24 | Đổi role không làm mất vé | `GET /orders/{id}`, `/me/orders`, `/me/tickets` dùng `get_current_user` thay cho `require_role("customer")`. Dữ liệu đã lọc theo chủ sở hữu |
 | #28 | Tìm thành phố không phân biệt hoa thường | So `lower(venues.city)`, đổi index `ix_venues_city` sang `lower(city)`. Thêm `GET /cities` để frontend dùng danh sách chọn |
 | #36 | Sửa lỗi chính tả sau khi publish | `PATCH /admin/events/{id}` cho `title` và `description`, có ghi nhật ký |
 | #50 | Đổi giá khi đang bán | Organizer bị chặn đổi giá khi sự kiện đã publish; admin đổi được |
-| #58 | Venue quá lớn | Tổng số ghế tối đa 100.000, kiểm tra trong `VenueIn` |
-| #59 | Sửa venue nhập sai | `DELETE /admin/venues/{id}` khi chưa show nào dùng. Sửa bằng cách xoá rồi tạo lại |
+| #58 | Venue quá lớn | **Đã làm.** Tổng số ghế tối đa 100.000, kiểm tra trong `VenueIn` |
+| #59 | Sửa venue nhập sai | **Đã làm.** `DELETE /admin/venues/{id}` khi chưa show nào dùng. Sửa bằng cách xoá rồi tạo lại. Venue bị khoá dòng trong lúc xoá, nên một show đang được thêm vào nó hoặc được thấy và nhận 409, hoặc phải chờ rồi hỏng vì khoá ngoại |
 | #62 | Duyệt sự kiện toàn show đã qua | `approve` trả 409 nếu không còn show nào ở tương lai |
 | | Khách sửa được họ tên của mình (quyền chỉnh sửa dữ liệu, [7.2](#72-pháp-lý-và-kế-toán)) | `PATCH /me` `{full_name}` |
 | #135 | Chấp nhận đơn chuyển thiếu | `POST /admin/orders/{id}/accept` `{note}` cho đơn `NEEDS_REVIEW`: thử bán lại đúng ghế cũ như luồng chuyển muộn. Ghế đã mất thì 409 |
 
 **Kiểm tra.** Test của từng dòng phải chứng minh:
-- [ ] #23: hai admin hạ quyền nhau cùng lúc thì đúng một người thành công.
+- [x] #23: hai admin hạ quyền nhau cùng lúc thì đúng một người thành công.
 - [ ] #24: khách có vé được nâng thành organizer vẫn mở được `/me/tickets`.
 - [ ] #28: `city=hanoi` tìm ra show ở `Hanoi`.
 - [ ] #36, #50: organizer bị từ chối; admin làm được và có dòng trong `admin_actions`.
-- [ ] #58: venue 100.001 ghế nhận 422.
-- [ ] #59: xoá venue đang có show nhận 409.
+- [x] #58: venue 100.001 ghế nhận 422.
+- [x] #59: xoá venue đang có show nhận 409.
 - [ ] #62: sự kiện chỉ có show đã qua nhận 409.
 - [ ] #135: ghế còn trống thì đơn thành `PAID` và có vé; ghế đã bán thì 409, trạng thái đơn không đổi.
 

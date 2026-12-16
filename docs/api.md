@@ -114,7 +114,10 @@ Every error uses the same body:
 | POST | `/admin/payments/{payment_id}/resolve` | Admin | US-22 |
 | POST | `/admin/payments/{payment_id}/apply` | Admin | US-22 |
 | POST | `/admin/venues` | Admin | US-03 |
+| DELETE | `/admin/venues/{venue_id}` | Admin | US-03 |
+| GET | `/admin/users` | Admin | US-06 |
 | PATCH | `/admin/users/{user_id}` | Admin | US-06 |
+| GET | `/admin/actions` | Admin | US-22 |
 
 ---
 
@@ -194,6 +197,8 @@ The current user: `id`, `email`, `full_name`, `role`.
 ```json
 { "role": "organizer" }
 ```
+
+An admin cannot remove their own admin role (`409 INVALID_STATE`), so only another admin can, and there is always one left. Of two admins removing each other's role at once, one succeeds and the other gets `403 FORBIDDEN`.
 
 ---
 
@@ -288,11 +293,11 @@ Updates `title` or `description`. Allowed only in `DRAFT` or `REJECTED`. Editing
 
 ### `POST /events/{event_id}/poster` (US-05)
 
-`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`.
+`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded.
 
 ### `POST /events/{event_id}/submit` (US-04)
 
-`DRAFT → PENDING_REVIEW`. The event must have at least one show. Otherwise `409 INVALID_STATE`.
+`DRAFT → PENDING_REVIEW`. The event must have at least one show. Otherwise `409 INVALID_STATE`. A submit and an organizer adding or deleting a show of the same event run one after the other, so the event the admin reviews has exactly the shows it had when submitted.
 
 ### `POST /events/{event_id}/shows` (US-03)
 
@@ -533,16 +538,23 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED` |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
-| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
-| `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }` |
+| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
+| `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
-| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total |
-| `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }` |
+| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
+| `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }`, appended on a new line to the note an `apply` left |
 | `POST /admin/payments/{payment_id}/apply` | Applies an unresolved `UNMATCHED` payment to the order the admin identified, for a customer who mistyped the reference. Body `{ "order_id": "...", "note": "..." }`. Processed exactly like a webhook for that order, and the new `outcome` is returned. `409 INVALID_STATE` if the payment is not an unresolved `UNMATCHED` one |
-| `POST /admin/venues` | Creates a venue and its seat map |
+| `POST /admin/venues` | Creates a venue and its seat map. At most 100,000 seats in total, otherwise `422` |
+| `DELETE /admin/venues/{venue_id}` | Deletes a venue and its seats. A venue entered wrong is fixed by deleting it and creating it again. `204`; `409 INVALID_STATE` while a show uses it |
+| `GET /admin/users?email=` | The user with that email, case ignored, as a list of zero or one: `id`, `email`, `full_name`, `role` |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
+| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event or venue, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
 Any transition not allowed by the state machines returns `409 INVALID_STATE`.
+
+Every `POST`, `PATCH` and `DELETE` under `/admin` records one row in `admin_actions`, in the same transaction as the change, so an action that fails leaves none.
+
+Whenever money has to go back to a customer, the worker emails them the amount and asks them to reply with their bank account. Nothing they reply is stored. The `reason` is `EXPIRED_SHORT` (the order expired short of the total), `AMOUNT_MISMATCH` (a late transfer short of the total), `NEEDS_REFUND` (a late transfer in full that could not be sold), `DUPLICATE_PAYMENT` (a transfer for an order already paid or closed, including one an admin applies) or `OVERPAID` (only the surplus). An order that expires with nothing received gets no email.
 
 `POST /admin/venues` body:
 
