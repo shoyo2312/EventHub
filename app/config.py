@@ -1,7 +1,7 @@
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     bank_code: str = "MBBank"
     bank_account_number: str = ""
     bank_account_name: str = "EVENTHUB"
+
+    @field_validator("media_base_url")
+    @classmethod
+    def _no_trailing_slash(cls, url: str) -> str:
+        return url.rstrip("/")  # poster URLs are f"{media_base_url}/{key}"
 
     @model_validator(mode="after")
     def _production_needs_real_settings(self):
