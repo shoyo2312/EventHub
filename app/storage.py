@@ -13,6 +13,16 @@ from app.errors import AppError
 
 log = logging.getLogger(__name__)
 
+CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=15,
+    retries={"max_attempts": 3},
+    # Otherwise boto3 sends uploads to an https endpoint (R2) as aws-chunked with a trailing
+    # checksum, but a plain body over http (MinIO in dev), so dev would not test what
+    # production sends.
+    request_checksum_calculation="when_required",
+)
+
 # One client per process; boto3 blocks, so every call runs in the threadpool.
 _s3 = boto3.client(
     "s3",
@@ -20,7 +30,7 @@ _s3 = boto3.client(
     aws_access_key_id=settings.s3_access_key_id,
     aws_secret_access_key=settings.s3_secret_access_key,
     region_name="auto",
-    config=Config(connect_timeout=5, read_timeout=15, retries={"max_attempts": 3}),
+    config=CONFIG,
 )
 
 

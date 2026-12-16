@@ -2,12 +2,13 @@
 
 import uuid
 
+import boto3
 import httpx
 import pytest
 from botocore.exceptions import EndpointConnectionError
 
 from app import storage
-from app.config import settings
+from app.config import Settings, settings
 from app.errors import AppError
 from app.storage import delete_public, save_public
 
@@ -73,3 +74,40 @@ async def test_storage_down_is_503(monkeypatch):
     with pytest.raises(AppError) as e:
         await save_public("posters/x.png", PNG, "image/png")
     assert (e.value.status, e.value.code) == (503, "SERVICE_UNAVAILABLE")
+
+
+def test_upload_is_sent_as_a_plain_body_over_https_like_r2():
+    """MinIO in dev is plain HTTP; R2 is HTTPS. Both must get the same request, or dev and
+    tests never see what production sends."""
+    s3 = boto3.client(
+        "s3",
+        endpoint_url="https://acc.r2.cloudflarestorage.com",
+        aws_access_key_id="k",
+        aws_secret_access_key="s",
+        region_name="auto",
+        config=storage.CONFIG,
+    )
+    sent = []
+
+    def capture(request, **_):
+        sent.append(
+            {k: v.decode() if isinstance(v, bytes) else v for k, v in request.headers.items()}
+        )
+        raise Captured
+
+    s3.meta.events.register("before-send.s3.PutObject", capture)
+    with pytest.raises(Captured):
+        s3.put_object(Bucket="b", Key="k", Body=PNG, ContentType="image/png")
+    assert "aws-chunked" not in sent[0].get("Content-Encoding", "")
+    assert "X-Amz-Trailer" not in sent[0]
+
+
+class Captured(Exception):
+    pass
+
+
+def test_media_base_url_drops_a_trailing_slash():
+    s = Settings(
+        jwt_secret="x" * 32, media_base_url="https://media.eventhub.example/", _env_file=None
+    )
+    assert s.media_base_url == "https://media.eventhub.example"
