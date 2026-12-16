@@ -46,10 +46,13 @@ class Settings(BaseSettings):
     bank_account_name: str = "EVENTHUB"
 
     @model_validator(mode="after")
-    def _production_needs_payment_settings(self):
-        # Without these, webhooks are rejected and reconciliation expires paid orders unchecked.
-        required = ("sepay_webhook_secret", "sepay_api_token", "bank_account_number")
+    def _production_needs_real_settings(self):
+        # Without these, webhooks are rejected, reconciliation expires paid orders unchecked,
+        # and ticket emails are only logged, yet marked sent.
+        required = ("sepay_webhook_secret", "sepay_api_token", "bank_account_number", "smtp_host")
         missing = [name.upper() for name in required if not getattr(self, name)]
+        if not self.public_base_url.startswith("https://"):  # reset links must not go to localhost
+            missing.append("PUBLIC_BASE_URL (https://...)")
         if self.app_env == "production" and missing:
             raise ValueError(f"APP_ENV=production requires {', '.join(missing)}")
         return self

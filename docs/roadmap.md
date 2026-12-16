@@ -145,7 +145,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [x] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [x] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
-- [ ] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
+- [x] [1.6](#16-production-không-khởi-động-khi-thiếu-cấu-hình) Production không khởi động khi thiếu cấu hình 🔴 🧪
 - [ ] [1.7](#17-quá-tải-trả-503-dữ-liệu-xấu-trả-4xx) Quá tải trả 503, dữ liệu xấu trả 4xx 🔴 🧪
 - [ ] [1.8](#18-nhật-ký-thao-tác-của-admin) Nhật ký thao tác của admin 🔴 🧪
 - [ ] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
@@ -542,7 +542,7 @@ Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email
 3. Các bước sau thêm tiếp biến của mình vào đây. Cột "Bắt buộc ở production" trong [Phụ lục B](#phụ-lục-b-biến-môi-trường) là danh sách cuối cùng.
 
 **Kiểm tra.**
-- [ ] `test_production_requires_real_settings`: cấu hình đủ thì khởi tạo được; bỏ từng biến một thì `ValidationError` phải nêu đúng tên biến đó.
+- [x] `test_production_requires_real_settings`: cấu hình đủ thì khởi tạo được; bỏ từng biến một thì `ValidationError` phải nêu đúng tên biến đó.
 
 **Đạt khi** test đạt.
 

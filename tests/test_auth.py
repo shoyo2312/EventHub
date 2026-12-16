@@ -165,11 +165,21 @@ async def test_unexpected_error_uses_the_error_body(make_user, monkeypatch):
     assert "exploded" not in r.text
 
 
-def test_production_requires_payment_settings():
+def test_production_requires_real_settings():
     base = {"jwt_secret": "x" * 32, "app_env": "production", "_env_file": None}
-    with pytest.raises(ValidationError, match="SEPAY_API_TOKEN"):
-        Settings(**base, sepay_webhook_secret="s", bank_account_number="1")
-    Settings(**base, sepay_webhook_secret="s", sepay_api_token="t", bank_account_number="1")
+    real = {
+        "sepay_webhook_secret": "s",
+        "sepay_api_token": "t",
+        "bank_account_number": "1",
+        "smtp_host": "smtp.example.com",
+        "public_base_url": "https://eventhub.example",
+    }
+    Settings(**base, **real)
+    for name in real:
+        with pytest.raises(ValidationError, match=name.upper()):
+            Settings(**base, **{**real, name: ""})
+    with pytest.raises(ValidationError, match="PUBLIC_BASE_URL"):
+        Settings(**base, **{**real, "public_base_url": "http://eventhub.example"})
 
 
 def _from_ip(ip: str) -> AsyncClient:
