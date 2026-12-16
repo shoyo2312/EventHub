@@ -13,6 +13,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import NamedTuple
 from urllib.parse import urlencode
 
 import httpx
@@ -86,6 +87,24 @@ class SepayTransfer(BaseModel):
     # accounts report transfers only through a virtual account.
     accountNumber: str  # noqa: N815
     subAccount: str | None = None  # noqa: N815
+    referenceCode: str | None = None  # noqa: N815  the bank's own code for the transfer
+    transactionDate: str = ""  # noqa: N815
+
+
+class Transfer(NamedTuple):
+    """One incoming bank transfer, whichever way SePay reported it."""
+
+    transaction_id: str
+    amount: int
+    content: str
+    bank_reference: str
+    payload: dict
+
+
+def _bank_reference(code: str | None, date: str, content: str) -> str:
+    """What identifies a transfer in both the webhook and the API. Some banks send no
+    reference code; the time and content are the next best thing both sides share."""
+    return (code or "").strip() or f"{date} {content}".strip()
 
 
 def _new_reference() -> str:
@@ -370,26 +389,25 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     return surplus or "LATE_CONFIRMED"
 
 
-async def record_payment(
-    session: AsyncSession, transaction_id: str, amount: int, content: str, payload: dict
-) -> str | None:
+async def record_payment(session: AsyncSession, transfer: Transfer) -> str | None:
     """Stores one SePay transfer and applies it. Returns None for a transfer already stored."""
-    reference = _find_reference(content)
+    reference = _find_reference(transfer.content)
     order_id = reference and await session.scalar(
         select(Order.id).where(Order.payment_reference == reference).with_for_update(key_share=True)
     )
-    # Stored before processing, in the same transaction. A repeat of the same SePay
-    # transaction hits the unique constraint and changes nothing (US-21).
+    # Stored before processing, in the same transaction. A repeat of the same transfer, by
+    # SePay ID or by bank reference, hits a unique index and changes nothing (US-21).
     event_id = await session.scalar(
         pg_insert(PaymentEvent)
         .values(
-            provider_transaction_id=transaction_id,
+            provider_transaction_id=transfer.transaction_id,
+            bank_reference=transfer.bank_reference,
             order_id=order_id,
-            amount=amount,
-            transfer_content=content,
-            payload=payload,
+            amount=transfer.amount,
+            transfer_content=transfer.content,
+            payload=transfer.payload,
         )
-        .on_conflict_do_nothing(index_elements=["provider", "provider_transaction_id"])
+        .on_conflict_do_nothing()  # any unique index: the ID or the bank reference
         .returning(PaymentEvent.id)
     )
     if event_id is None:
@@ -429,8 +447,16 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
         # A webhook set to "all accounts" also reports money paid into other accounts.
         log.warning("SePay transaction %s went to another account; ignored", transfer.id)
     elif transfer.transferType == "in":
+        code, date = transfer.referenceCode, transfer.transactionDate
         outcome = await record_payment(
-            session, str(transfer.id), transfer.transferAmount, transfer.content, json.loads(body)
+            session,
+            Transfer(
+                str(transfer.id),
+                transfer.transferAmount,
+                transfer.content,
+                _bank_reference(code, date, transfer.content),
+                json.loads(body),
+            ),
         )
         await session.commit()
         if outcome not in (None, "CONFIRMED", "LATE_CONFIRMED", "UNDERPAID"):
@@ -442,7 +468,7 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
 # ---------- reconciliation (US-23) ----------
 
 
-async def find_transfers(since: datetime) -> list[dict]:
+async def find_transfers(since: datetime) -> list[Transfer]:
     """Incoming transfers to our account since a time, from SePay's transactions API."""
     if not settings.sepay_api_token:
         log.warning("SEPAY_API_TOKEN is not set; reconciliation cannot check for transfers")
@@ -457,7 +483,21 @@ async def find_transfers(since: datetime) -> list[dict]:
             headers={"Authorization": f"Bearer {settings.sepay_api_token}"},
         )
         r.raise_for_status()
-        return r.json().get("transactions") or []
+    transfers = []
+    for t in r.json().get("transactions") or []:
+        try:  # one transaction SePay sent oddly must not hide the others
+            content = t.get("transaction_content") or ""
+            date = t.get("transaction_date") or ""
+            bank_reference = _bank_reference(t.get("reference_number"), date, content)
+            transfer = Transfer(
+                str(t["id"]), int(Decimal(str(t["amount_in"]))), content, bank_reference, t
+            )
+        except (KeyError, ValueError, ArithmeticError):
+            log.warning("SePay transaction %s could not be read; skipped", t.get("id"))
+            continue
+        if transfer.amount > 0:  # money going out has amount_in 0
+            transfers.append(transfer)
+    return transfers
 
 
 async def reconcile_payments() -> int:
@@ -485,11 +525,9 @@ async def reconcile_payments() -> int:
     except (httpx.HTTPError, ValueError):
         log.exception("SePay transactions API failed; treating it as no transfers this run")
         transfers = []
-    by_reference: dict[str, list[dict]] = {}
+    by_reference: dict[str, list[Transfer]] = {}
     for t in transfers:
-        amount_in = Decimal(str(t.get("amount_in") or 0))
-        reference = _find_reference(str(t.get("transaction_content") or ""))
-        if amount_in > 0 and reference:
+        if reference := _find_reference(t.content):
             by_reference.setdefault(reference, []).append(t)
 
     for order_id, reference, _, hold_id in due:
@@ -497,14 +535,7 @@ async def reconcile_payments() -> int:
             async with SessionLocal() as session:
                 # Each is recorded like a webhook: enough money pays, extras are flagged.
                 outcomes = [
-                    await record_payment(
-                        session,
-                        str(t["id"]),
-                        int(Decimal(str(t["amount_in"]))),
-                        t["transaction_content"],
-                        t,
-                    )
-                    for t in by_reference.get(reference, [])
+                    await record_payment(session, t) for t in by_reference.get(reference, [])
                 ]
                 # Nothing new, only part of the total, or the order was settled elsewhere: same
                 # deadline rules as an order with no transfer. Any other outcome settled it here.
@@ -559,25 +590,22 @@ async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
             await session.scalars(
                 select(PaymentEvent.provider_transaction_id).where(
                     PaymentEvent.provider == "sepay",
-                    PaymentEvent.provider_transaction_id.in_([str(t.get("id")) for t in transfers]),
+                    PaymentEvent.provider_transaction_id.in_([t.transaction_id for t in transfers]),
                 )
             )
         )
     recorded = 0
     for t in transfers:
+        if t.transaction_id in known:
+            continue
         try:
-            transaction_id = str(t["id"])
-            amount = int(Decimal(str(t["amount_in"])))
-            if transaction_id in known or amount <= 0:  # already stored, or money going out
-                continue
             async with SessionLocal() as session:
-                content = t.get("transaction_content") or ""
-                outcome = await record_payment(session, transaction_id, amount, content, t)
+                outcome = await record_payment(session, t)
                 await session.commit()
         except Exception:
-            log.exception("SePay transaction %s could not be recorded", t.get("id"))
+            log.exception("SePay transaction %s could not be recorded", t.transaction_id)
             continue
         if outcome is not None:
             recorded += 1
-            log.warning("SePay transaction %s had no webhook: %s", transaction_id, outcome)
+            log.warning("SePay transaction %s had no webhook: %s", t.transaction_id, outcome)
     return recorded

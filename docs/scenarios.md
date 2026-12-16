@@ -183,7 +183,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 126 | Đối soát tìm thấy nhiều giao dịch cho cùng một mã | ✅ Ghi nhận tất cả: giao dịch đầu thanh toán đơn, các giao dịch sau được gắn cờ | — |
 | 127 | API SePay lỗi, timeout hoặc token sai hay bị thu hồi | ✅ (đã sửa) Ghi lỗi vào log và coi như chưa thấy giao dịch. Hold vẫn dùng hết 3 lần gia hạn rồi hết hạn, ghế được nhả. Tiền về sau đó đi theo luồng chuyển khoản muộn | ⚠️ Còn lại: nếu webhook **cũng** mất trong lúc API lỗi thì giao dịch không được ghi tự động, admin phải đối chiếu trên SePay. Nên thêm cảnh báo khi API lỗi nhiều lần liên tiếp |
 | 128 | ⚠️ Nhiều giao dịch trong khoảng thời gian tra cứu | Không phân trang và không truyền `limit`, nên có thể bỏ sót giao dịch | Truyền `limit` và lặp qua các trang |
-| 129 | ⚠️ Mã giao dịch của webhook khác mã giao dịch của API | Một giao dịch bị ghi hai lần, thành ra `DUPLICATE_PAYMENT` giả | **Chưa kiểm chứng.** Cần thử với API v1 bằng token Live |
+| 129 | Mã giao dịch của webhook khác mã giao dịch của API | ✅ (đã sửa) Đã chống trùng theo mã ngân hàng: `referenceCode` của webhook và `reference_number` của API được lưu vào `bank_reference`, và unique index trên `(provider, bank_reference, amount)` bỏ qua lần ghi thứ hai. Trước khi sửa, một lần chuyển nửa tiền bị cộng hai lần và đơn thành `PAID` | ⚠️ Chờ kiểm chứng bằng tiền thật ở bước 7.1 của roadmap rằng hai mã này giống nhau |
 | 130 | Nhiều worker chạy cùng lúc | ✅ Mọi lệnh ghi đều có điều kiện | — |
 
 ## 11. Admin xử lý đơn và giao dịch bị gắn cờ

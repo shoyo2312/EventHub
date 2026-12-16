@@ -292,6 +292,9 @@ class PaymentEvent(Base):
     id: Mapped[uuid.UUID] = _pk()
     provider: Mapped[str] = mapped_column(Text, server_default="sepay")
     provider_transaction_id: Mapped[str] = mapped_column(Text)
+    # The bank's own code for the transfer, the same in the webhook and the API, which
+    # give the transfer different IDs. NULL only on rows stored before it was recorded.
+    bank_reference: Mapped[str | None] = mapped_column(Text)
     order_id: Mapped[uuid.UUID | None] = mapped_column(_fk("orders.id"), index=True)
     amount: Mapped[int] = mapped_column(BigInteger)
     transfer_content: Mapped[str] = mapped_column(Text)
@@ -304,6 +307,14 @@ class PaymentEvent(Base):
     __table_args__ = (
         CheckConstraint(f"outcome IS NULL OR {_in('outcome', PAYMENT_OUTCOMES)}", name="outcome"),
         UniqueConstraint("provider", "provider_transaction_id"),
+        Index(
+            "uq_payment_events_bank_reference",
+            "provider",
+            "bank_reference",
+            "amount",
+            unique=True,
+            postgresql_where=text("bank_reference IS NOT NULL"),
+        ),
         Index("ix_payment_events_received", "received_at", "id"),
         Index(
             "ix_payment_events_flagged",

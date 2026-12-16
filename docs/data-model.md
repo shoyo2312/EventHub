@@ -228,6 +228,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `id` | `uuid` | PK | |
 | `provider` | `text` | NOT NULL, default `'sepay'` | |
 | `provider_transaction_id` | `text` | NOT NULL | SePay's transaction ID |
+| `bank_reference` | `text` | NULL | The bank's code for the transfer (`referenceCode` in the webhook, `reference_number` in the API). A bank that sends none gets the transfer's time and content instead. NULL only on rows stored before the column existed |
 | `order_id` | `uuid` | NULL, FK → `orders` | NULL when the payment reference matches no order (US-22) |
 | `amount` | `bigint` | NOT NULL | VND actually transferred |
 | `transfer_content` | `text` | NOT NULL | Raw transfer content, used to find the payment reference |
@@ -237,7 +238,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `resolved_at` | `timestamptz` | NULL | Set by an admin when a flagged payment is refunded or closed |
 | `resolution_note` | `text` | NULL | |
 
-UNIQUE (`provider`, `provider_transaction_id`). A duplicate webhook for the same transaction fails this constraint (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21).
+UNIQUE (`provider`, `provider_transaction_id`), and a partial unique index `uq_payment_events_bank_reference` on (`provider`, `bank_reference`, `amount`) WHERE `bank_reference IS NOT NULL`. A duplicate webhook for the same transaction fails the first (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21). The second catches one transfer that reached us through both the webhook and the transactions API, because SePay is not documented to give it the same ID in both.
 
 `DUPLICATE_PAYMENT` is a different case: a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` have no order to put in `NEEDS_REFUND`, so admins resolve them on this table. An admin who identifies the order of an `UNMATCHED` payment applies it instead: `order_id` is set and the payment goes through `confirm_payment`, which replaces its `outcome`.
 
@@ -321,6 +322,7 @@ These are the constraints and locks that make the core features correct. Each on
 | A late transfer re-sells seats that someone else just took | `confirm_payment` reads the seats from `hold_seats`, then runs `UPDATE show_seats SET status = 'SOLD' ... WHERE status = 'AVAILABLE'`. Fewer rows than seats means rollback and `NEEDS_REFUND` | US-22 |
 | The cleanup job expires a hold at the moment the customer checks out | Both use `UPDATE holds ... WHERE status = 'HELD'`. Only one changes the row, the other sees 0 rows | US-13, US-20 |
 | A webhook is delivered twice at the same time | `UNIQUE (provider, provider_transaction_id)` on `payment_events`. The second insert does nothing | US-21 |
+| The webhook and reconciliation record the same transfer under different SePay IDs | Unique index on `(provider, bank_reference, amount)`. The second insert does nothing | US-21, US-23 |
 | The same ticket is scanned at two gates | `UPDATE tickets SET checked_in_at = now() WHERE code = $1 AND checked_in_at IS NULL` | US-26 |
 | The worker issues tickets twice after a crash | `UNIQUE (show_id, seat_id)` on `tickets`, with `INSERT ... ON CONFLICT DO NOTHING` | US-24 |
 | Two workers process the same outbox event | `SELECT ... FOR UPDATE SKIP LOCKED` | US-24 |

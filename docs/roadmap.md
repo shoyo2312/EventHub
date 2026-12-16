@@ -140,7 +140,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [0.3](#03-nơi-cất-bí-mật) Nơi cất bí mật 🔴
 
 **Giai đoạn 1: Sửa lỗi đã xác nhận** (4,5 ngày)
-- [ ] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
+- [x] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
 - [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪
 - [ ] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [ ] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
@@ -372,8 +372,8 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
     assert (r["status"], r["amount_received"]) == ("PENDING", half)
 ```
 
-- [ ] Trên code cũ: trượt, vì đơn thành `PAID` và `amount_received` gấp đôi.
-- [ ] Sau khi sửa: đạt, và mọi test thanh toán cũ vẫn đạt.
+- [x] Trên code cũ: trượt, vì đơn thành `PAID` và `amount_received` gấp đôi.
+- [x] Sau khi sửa: đạt, và mọi test thanh toán cũ vẫn đạt.
 
 **Đạt khi** test trên đạt. Giả định "hai mã tham chiếu giống nhau" vẫn phải kiểm chứng bằng tiền thật ở [bước 7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
 

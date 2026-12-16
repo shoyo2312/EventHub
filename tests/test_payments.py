@@ -35,10 +35,12 @@ async def webhook(
     secret=SECRET,
     account="0123456789",
     sub_account=None,
+    reference_code=None,
 ):
+    transaction_id = transaction_id or next(_transaction_ids)
     body = json.dumps(
         {
-            "id": transaction_id or next(_transaction_ids),
+            "id": transaction_id,
             "gateway": "MBBank",
             "transactionDate": "2026-12-20 19:08:33",
             "accountNumber": account,
@@ -47,7 +49,7 @@ async def webhook(
             "content": content,
             "transferType": "in",
             "transferAmount": amount,
-            "referenceCode": "FT26354000001",
+            "referenceCode": reference_code or f"FT{transaction_id}",
         }
     ).encode()
     ts = str(int(time.time()) - age)
@@ -101,6 +103,12 @@ async def start_show(show_id) -> None:
             .values(starts_at=datetime.now(UTC) - timedelta(minutes=1), sale_starts_at=None)
         )
         await session.commit()
+
+
+def sepay(transaction_id, amount, content, bank_reference=None) -> payments.Transfer:
+    """A transfer as SePay's transactions API reports it."""
+    ref = bank_reference or f"FT{transaction_id}"
+    return payments.Transfer(str(transaction_id), amount, content, ref, {})
 
 
 def no_transfers(monkeypatch) -> None:
@@ -503,7 +511,7 @@ async def test_two_transfers_for_one_order_at_once_do_not_deadlock(
 
     async def transfer(transaction_id):
         async with SessionLocal() as session:
-            outcome = await payments.record_payment(session, transaction_id, half, reference, {})
+            outcome = await payments.record_payment(session, sepay(transaction_id, half, reference))
             await session.commit()
             return outcome
 
@@ -535,13 +543,9 @@ async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, mo
         orders.append((h, await checkout(client, h, show, [seat["seat_id"]])))
         await overdue(orders[-1][1]["hold_id"])
 
-    async def sepay_list(since):  # SePay's transactions API returns amounts as strings
+    async def sepay_list(since):
         return [
-            {
-                "id": str(50_000 + i),
-                "amount_in": "300000.00",
-                "transaction_content": f"{o['payment']['reference']} thanh toan",
-            }
+            sepay(50_000 + i, 300_000, f"{o['payment']['reference']} thanh toan")
             for i, (_, o) in enumerate(orders)
         ]
 
@@ -643,16 +647,35 @@ async def test_reconciliation_records_every_transfer(client, make_user, show, mo
 
     async def paid_twice(since):
         content = f"{order['payment']['reference']} ck"
-        return [
-            {"id": "t1", "amount_in": f"{order['total']}.00", "transaction_content": content},
-            {"id": "t2", "amount_in": f"{order['total']}.00", "transaction_content": content},
-        ]
+        return [sepay("t1", order["total"], content), sepay("t2", order["total"], content)]
 
     monkeypatch.setattr(payments, "find_transfers", paid_twice)
     await payments.reconcile_payments()
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
     outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
     assert sorted(outcomes) == ["CONFIRMED", "DUPLICATE_PAYMENT"]
+
+
+async def test_one_transfer_seen_by_webhook_and_api_counts_once(
+    client, make_user, show, monkeypatch
+):
+    """The webhook and the transactions API give one transfer different IDs; the bank's
+    reference code is what they share."""
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    half, content = order["total"] // 2, f"{order['payment']['reference']} ck"
+    await webhook(client, half, content, transaction_id=92704, reference_code="FT26354ABC")
+    await overdue(order["hold_id"])
+
+    async def same_transfer(since):
+        uuid_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        return [payments.Transfer(uuid_id, half, content, "FT26354ABC", {})]
+
+    monkeypatch.setattr(payments, "find_transfers", same_transfer)
+    await payments.reconcile_payments()
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PENDING", half)
 
 
 async def test_reconciliation_still_expires_a_short_order(client, make_user, show, monkeypatch):
@@ -662,7 +685,7 @@ async def test_reconciliation_still_expires_a_short_order(client, make_user, sho
 
     async def short(since):
         content = f"{order['payment']['reference']} ck"
-        return [{"id": "t1", "amount_in": "1000.00", "transaction_content": content}]
+        return [sepay("t1", 1_000, content)]
 
     monkeypatch.setattr(payments, "find_transfers", short)
     await overdue(order["hold_id"])
@@ -686,22 +709,15 @@ async def test_one_failing_order_does_not_stop_reconciliation(client, make_user,
         await overdue(orders[-1]["hold_id"], extensions=3)
 
     async def all_paid(since):
-        return [
-            {
-                "id": f"t{i}",
-                "amount_in": f"{o['total']}.00",
-                "transaction_content": o["payment"]["reference"],
-            }
-            for i, o in enumerate(orders)
-        ]
+        return [sepay(f"t{i}", o["total"], o["payment"]["reference"]) for i, o in enumerate(orders)]
 
     real, calls = payments.record_payment, []
 
-    async def first_one_breaks(session, transaction_id, amount, content, payload):
-        calls.append(transaction_id)
-        if len(calls) == 1:
-            content += " \x00"  # PostgreSQL cannot store NUL: DataError
-        return await real(session, transaction_id, amount, content, payload)
+    async def first_one_breaks(session, transfer):
+        calls.append(transfer.transaction_id)
+        if len(calls) == 1:  # PostgreSQL cannot store NUL: DataError
+            transfer = transfer._replace(content=transfer.content + " \x00")
+        return await real(session, transfer)
 
     monkeypatch.setattr(payments, "find_transfers", all_paid)
     monkeypatch.setattr(payments, "record_payment", first_one_breaks)
@@ -751,9 +767,9 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
 
     async def late(since):
         content = f"{order['payment']['reference']} ck"
-        return [
-            {"id": "broken", "amount_in": "abc", "transaction_content": content},
-            {"id": "92801", "amount_in": f"{order['total']}.00", "transaction_content": content},
+        return [  # PostgreSQL cannot store NUL, so the first one fails to save
+            sepay("broken", order["total"], content + " \x00"),
+            sepay("92801", order["total"], content),
         ]
 
     monkeypatch.setattr(payments, "find_transfers", late)
