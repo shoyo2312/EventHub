@@ -151,7 +151,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [1.9](#19-redis-sập-không-kéo-cả-app-xuống) Redis sập không kéo cả app xuống 🔴 🧪
 - [x] [1.10](#110-dùng-lại-idempotency-key-cho-yêu-cầu-khác-phải-báo-lỗi) Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi 🔴 🧪
 - [ ] [1.11](#111-không-thêm-hay-xoá-show-khi-sự-kiện-đang-được-gửi-duyệt) Không thêm hay xoá show khi sự kiện đang được gửi duyệt 🟡 🧪
-- [ ] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
+- [x] [1.12](#112-cổng-dev-chỉ-mở-trên-máy-mình) Cổng dev chỉ mở trên máy mình 🔴
 
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [ ] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
