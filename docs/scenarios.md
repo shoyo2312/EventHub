@@ -65,8 +65,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 38 | Poster là JPEG, PNG hoặc WebP, tối đa 5 MB | ✅ Nhận diện bằng nội dung file chứ không bằng tên file. Sự kiện quay về `DRAFT` | — |
 | 39 | Poster lớn hơn 5 MB, hoặc là file `.exe` đổi tên thành `.jpg` | ✅ 422 `FILE_TOO_LARGE` hoặc `UNSUPPORTED_FILE` | — |
 | 40 | Đổi poster khi sự kiện đã publish | ✅ 409 | — |
-| 41 | ⚠️ Poster cũ không bao giờ bị xoá | Đầy dần ổ đĩa | Xoá file cũ khi thay poster, hoặc chuyển sang S3 hay R2 |
-| 42 | ⚠️ Chạy nhiều instance app | Poster lưu ở ổ đĩa của từng máy nên máy khác không thấy | Dùng object storage như S3 hay R2 |
+| 41 | Poster cũ khi thay poster mới | ✅ Bị xoá khỏi bucket sau khi poster mới được lưu | — |
+| 42 | Chạy nhiều instance app | ✅ Poster nằm trên object storage (MinIO ở dev, R2 ở production), mọi instance cùng thấy | — |
 | 43 | ⚠️ Upload file hàng GB | Starlette vẫn nhận toàn bộ request body trước khi code đọc 5 MB đầu | Giới hạn kích thước body ở reverse proxy, ví dụ `client_max_body_size 6m` trong nginx |
 | 44 | Gửi duyệt sự kiện không có show nào | ✅ 409 | — |
 | 45 | Thêm show vào sự kiện đã publish | ✅ 409 | — |
