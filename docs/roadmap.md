@@ -1295,7 +1295,7 @@ Mỗi dòng là một commit kèm một test.
 | #58 | Venue quá lớn | **Đã làm.** Tổng số ghế tối đa 100.000, kiểm tra trong `VenueIn` |
 | #59 | Sửa venue nhập sai | **Đã làm.** `DELETE /admin/venues/{id}` khi chưa show nào dùng. Sửa bằng cách xoá rồi tạo lại. Venue bị khoá dòng trong lúc xoá, nên một show đang được thêm vào nó hoặc được thấy và nhận 409, hoặc phải chờ rồi hỏng vì khoá ngoại |
 | #62 | Duyệt sự kiện toàn show đã qua | **Đã làm.** `approve` trả 409 nếu không còn show nào ở tương lai |
-| | Khách sửa được họ tên của mình (quyền chỉnh sửa dữ liệu, [7.2](#72-pháp-lý-và-kế-toán)) | `PATCH /me` `{full_name}` |
+| | Khách sửa được họ tên của mình (quyền chỉnh sửa dữ liệu, [7.2](#72-pháp-lý-và-kế-toán)) | **Đã làm.** `PATCH /me` `{full_name}` |
 | #135 | Chấp nhận đơn chuyển thiếu | `POST /admin/orders/{id}/accept` `{note}` cho đơn `NEEDS_REVIEW`: thử bán lại đúng ghế cũ như luồng chuyển muộn. Ghế đã mất thì 409 |
 
 **Kiểm tra.** Test của từng dòng phải chứng minh:

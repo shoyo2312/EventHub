@@ -597,3 +597,16 @@ async def test_wrong_verification_tokens_are_refused(client, make_user):
         r = await client.post("/auth/verify-email", json={"token": token})
         assert r.status_code == 422, token
         assert r.json()["error"]["code"] == "INVALID_VERIFICATION_TOKEN"
+
+
+async def test_users_correct_their_own_name(client, make_user):
+    user, h = await make_user()
+    r = await client.patch("/me", json={"full_name": "Nguyễn Thị Lan"}, headers=h)
+    assert (r.status_code, r.json()["full_name"]) == (200, "Nguyễn Thị Lan")
+    me = (await client.get("/me", headers=h)).json()
+    assert (me["full_name"], me["email"], me["role"]) == ("Nguyễn Thị Lan", user.email, "customer")
+    # Nothing else is theirs to change here.
+    r = await client.patch("/me", json={"full_name": "Lan", "role": "admin"}, headers=h)
+    assert r.json()["role"] == "customer"
+    assert (await client.patch("/me", json={"full_name": ""}, headers=h)).status_code == 422
+    assert (await client.patch("/me", json={"full_name": "Lan"})).status_code == 401

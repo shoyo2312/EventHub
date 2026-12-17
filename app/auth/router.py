@@ -62,6 +62,10 @@ class RegisterIn(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
 
 
+class ProfileIn(BaseModel):
+    full_name: str = Field(min_length=1, max_length=200)
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -379,6 +383,19 @@ async def resend_webhook(
 
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(get_current_user)) -> User:
+    return user
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_me(
+    body: ProfileIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """Customers may correct the personal data held about them (roadmap 7.2)."""
+    user.full_name = body.full_name
+    await session.commit()
+    await session.refresh(user)
     return user
 
 

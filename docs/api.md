@@ -87,6 +87,7 @@ Every error uses the same body:
 | POST | `/auth/verify-email/resend` | Any user | |
 | POST | `/auth/logout-all` | Any user | |
 | GET | `/me` | Any user | US-06 |
+| PATCH | `/me` | Any user | |
 | POST | `/me/password` | Any user | |
 | GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
@@ -232,6 +233,14 @@ Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-res
 ### `GET /me`
 
 The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `email_verified`. `email_undeliverable` is `true` once Resend reported a hard bounce, a spam complaint or a suppressed address for this email: the frontend should ask for another address and point to the tickets in the app, since emails will not arrive.
+
+### `PATCH /me`
+
+```json
+{ "full_name": "Nguyễn Thị Lan" }
+```
+
+`200` with the user, as `GET /me` returns it. Only the name can be changed.
 
 ### `POST /me/password`
 
