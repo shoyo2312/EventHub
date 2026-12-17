@@ -26,7 +26,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
 | 15 | Gửi email reset thất bại (SMTP lỗi) | ✅ (đã sửa) Yêu cầu chỉ ghi sự kiện `PasswordResetRequested` `{user_id}` vào outbox. Worker tạo token, gửi email, và thử lại theo outbox nếu SMTP lỗi; mỗi lần thử một token mới, nên outbox không bao giờ chứa token | — |
 | 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password?token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
-| 17 | ⚠️ Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | JWT cũ vẫn dùng được tới khi hết hạn, tối đa 1 giờ | Thêm cột `password_changed_at` và từ chối token có `iat` cũ hơn |
+| 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay | — |
 
 ## 2. Token và phân quyền (`app/auth/security.py`)
 
@@ -36,7 +36,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 19 | Token hết hạn khi xem trang công khai | ✅ Được coi là khách vãng lai, không báo lỗi | — |
 | 20 | Gọi API của role khác, ví dụ customer gọi `/admin/*` | ✅ 403 `FORBIDDEN` | — |
 | 21 | Admin đổi role của user | ✅ Có hiệu lực ngay ở request kế tiếp, vì role được đọc từ DB mỗi lần | — |
-| 22 | ⚠️ Token hết hạn giữa lúc đang thanh toán (có hiệu lực 1 giờ) | 401, khách phải đăng nhập lại. Ghế giữ và đơn hàng vẫn còn | Thêm refresh token, hoặc để frontend tự đăng nhập lại |
+| 22 | Token hết hạn giữa lúc đang thanh toán | ✅ Token của khách sống 7 ngày, organizer và admin 12 giờ; vẫn thu hồi được ngay (#17) | — |
 | 23 | Admin tự hạ role của chính mình | ✅ (đã sửa) 409. Hai admin hạ role nhau cùng lúc thì một người thành công, người kia nhận 403, nên luôn còn ít nhất một admin | — |
 | 24 | ⚠️ Đổi customer thành organizer khi người đó đang có đơn | `GET /orders/{id}` và `/me/tickets` yêu cầu role `customer`, nên họ **không xem được đơn và vé của chính mình nữa** | Cho phép mọi role xem đơn của chính mình, hoặc chặn đổi role khi còn đơn hay vé |
 
@@ -255,4 +255,4 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 
 **Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), ~~#121 (báo khách khi đơn có vấn đề)~~ đã sửa, #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
 
-**Bảo mật và vận hành:** #17 (thu hồi token), #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).
+**Bảo mật và vận hành:** ~~#17 (thu hồi token)~~ đã sửa, #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).

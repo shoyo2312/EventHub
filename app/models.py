@@ -71,6 +71,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(Text)
     # Set when Resend reports a hard bounce, a spam complaint or a suppressed address (#142).
     email_undeliverable_at: Mapped[datetime | None] = _ts(nullable=True)
+    # Tokens issued before this are refused: set by a password change or logout-all (#17).
+    tokens_valid_after: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

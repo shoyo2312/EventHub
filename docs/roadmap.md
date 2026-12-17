@@ -164,7 +164,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); còn tên miền và DNS trong Resend, rồi các mục kiểm tra trên staging
 - [ ] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴
-- [ ] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
+- [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
 - [ ] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
@@ -1039,7 +1039,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 
 1. Migration: `users.tokens_valid_after timestamptz NULL`.
 2. Trong `get_optional_user`, sau khi đọc user: nếu `iat` của token nhỏ hơn `tokens_valid_after` thì coi như chưa đăng nhập.
-3. Ghi `tokens_valid_after` bằng `date_trunc('second', now())`. Phải làm tròn xuống giây, vì `iat` chỉ có độ chính xác giây; nếu không, token vừa cấp trong cùng giây đó sẽ bị từ chối.
+3. Ghi `tokens_valid_after` bằng `datetime.now(UTC)` của app, và ghi `iat` tới micro giây thay vì số giây nguyên PyJWT mặc định. Làm tròn xuống giây như dự định ban đầu thì `logout-all` không đăng xuất được token cấp trong cùng giây đó.
 4. API:
 
 | Endpoint | Hành vi |
@@ -1051,7 +1051,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 5. `JWT_EXPIRES_SECONDS=604800` (7 ngày) cho khách. Thêm `JWT_STAFF_EXPIRES_SECONDS=43200` (12 giờ) cho organizer và admin.
 
 **Kiểm tra.**
-- [ ] `test_password_change_ends_every_other_session`: token cũ bị 401, token mới dùng được, `logout-all` làm token mới cũng bị 401.
+- [x] `test_password_change_ends_every_other_session`: token cũ bị 401, token mới dùng được, `logout-all` làm token mới cũng bị 401.
 
 **Đạt khi** test đạt. Đổi #17, #22 thành ✅.
 

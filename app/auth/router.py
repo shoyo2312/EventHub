@@ -23,6 +23,7 @@ from app.auth.security import (
     get_current_user,
     hash_password,
     in_hash_thread,
+    token_seconds,
     verify_password,
 )
 from app.config import settings
@@ -45,6 +46,8 @@ LOGIN_FAILURES_PER_ACCOUNT = 50  # from all IPs together
 RESET_WINDOW = REGISTER_WINDOW = 60 * 60
 RESETS_PER_EMAIL = 3
 RESETS_PER_IP = 30
+PASSWORD_CHANGE_WINDOW = 15 * 60
+PASSWORD_CHANGES = 10
 REGISTRATIONS_PER_IP = 30
 
 
@@ -78,6 +81,11 @@ class ResetRequestIn(BaseModel):
 
 class ResetConfirmIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
+    new_password: str = Password
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(max_length=128)
     new_password: str = Password
 
 
@@ -151,8 +159,12 @@ async def login(
     if user is None or not ok:
         raise AppError(401, "INVALID_CREDENTIALS", "Wrong email or password.")
     await rate_limit_undo(*counted)
+    return _token_out(user)
+
+
+def _token_out(user: User) -> TokenOut:
     return TokenOut(
-        access_token=create_access_token(user.id), expires_in=settings.jwt_expires_seconds
+        access_token=create_access_token(user.id, user.role), expires_in=token_seconds(user.role)
     )
 
 
@@ -212,7 +224,11 @@ async def confirm_password_reset(
     if user_id is None:
         raise AppError(422, "INVALID_RESET_TOKEN", "Reset link is wrong, expired or already used.")
     new_hash = await in_hash_thread(hash_password, body.new_password)
-    await session.execute(update(User).where(User.id == user_id).values(password_hash=new_hash))
+    await session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
+    )
     # Any other outstanding links for this account stop working too.
     await session.execute(
         update(PasswordResetToken)
@@ -271,3 +287,37 @@ async def resend_webhook(
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(get_current_user)) -> User:
     return user
+
+
+@router.post("/me/password", response_model=TokenOut)
+async def change_password(
+    body: PasswordChangeIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> TokenOut:
+    """Changes the password and signs out every other device (#17). Returns this device's new
+    token."""
+    await rate_limit(f"password-change:{user.id}", PASSWORD_CHANGES, PASSWORD_CHANGE_WINDOW)
+    await session.commit()  # hand the connection back before the slow hashes
+    if not await in_hash_thread(verify_password, user.password_hash, body.current_password):
+        raise AppError(422, "WRONG_PASSWORD", "The current password is wrong.")
+    new_hash = await in_hash_thread(hash_password, body.new_password)
+    await session.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
+    )
+    await session.commit()
+    return _token_out(user)  # issued after tokens_valid_after, so it stays valid
+
+
+@router.post("/auth/logout-all", status_code=204)
+async def logout_all(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> Response:
+    """Signs out every device, this one included."""
+    await session.execute(
+        update(User).where(User.id == user.id).values(tokens_valid_after=datetime.now(UTC))
+    )
+    await session.commit()
+    return Response(status_code=204)

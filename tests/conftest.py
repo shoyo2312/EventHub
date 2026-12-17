@@ -92,7 +92,7 @@ def make_user():
             )
             session.add(user)
             await session.commit()
-        return user, {"Authorization": f"Bearer {create_access_token(user.id)}"}
+        return user, {"Authorization": f"Bearer {create_access_token(user.id, role)}"}
 
     return _make
 

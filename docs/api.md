@@ -60,6 +60,7 @@ Every error uses the same body:
 | 422 | `UNSUPPORTED_FILE` | Poster is not JPEG, PNG or WebP |
 | 422 | `FILE_TOO_LARGE` | Poster is over 5 MB |
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
+| 422 | `WRONG_PASSWORD` | `POST /me/password` with a wrong current password |
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2` |
@@ -78,7 +79,9 @@ Every error uses the same body:
 | POST | `/auth/token` | Public | US-06 |
 | POST | `/auth/password-reset/request` | Public | US-07 |
 | POST | `/auth/password-reset/confirm` | Public | US-07 |
+| POST | `/auth/logout-all` | Any user | |
 | GET | `/me` | Any user | US-06 |
+| POST | `/me/password` | Any user | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
 | GET | `/shows/{show_id}/seats` | Public | US-02 |
@@ -156,8 +159,10 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 Logs in. Uses the OAuth2 password form (`application/x-www-form-urlencoded`, fields `username` and `password`, where `username` is the email), so the **Authorize** button in `/docs` works out of the box.
 
 ```json
-{ "access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 3600 }
+{ "access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 604800 }
 ```
+
+A customer token lasts 7 days (`JWT_EXPIRES_SECONDS`), an organizer or admin token 12 hours (`JWT_STAFF_EXPIRES_SECONDS`). Every token is refused at once after a password change, a password reset or `POST /auth/logout-all`.
 
 `401 INVALID_CREDENTIALS` for a wrong email or password, with the same message for both.
 
@@ -187,11 +192,23 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 { "token": "x9F2...", "new_password": "a new long password" }
 ```
 
-`204` on success. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used.
+`204` on success, and every device is signed out. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used.
+
+### `POST /auth/logout-all`
+
+`204`. Signs out every device, this one included: every token issued until now gets `401`.
 
 ### `GET /me`
 
 The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`. `email_undeliverable` is `true` once Resend reported a hard bounce, a spam complaint or a suppressed address for this email: the frontend should ask for another address and point to the tickets in the app, since emails will not arrive.
+
+### `POST /me/password`
+
+```json
+{ "current_password": "the old password", "new_password": "a new long password" }
+```
+
+`200` with a new token, as `POST /auth/token` returns. Every other device is signed out; this one keeps working with the new token. `422 WRONG_PASSWORD` if `current_password` is wrong. `429 RATE_LIMITED` after 10 attempts in 15 minutes.
 
 ### `PATCH /admin/users/{user_id}` (Admin)
 

@@ -21,7 +21,8 @@ class Settings(BaseSettings):
 
     # No default: a secret published in the repo would let anyone sign admin tokens.
     jwt_secret: str = Field(min_length=32)
-    jwt_expires_seconds: int = 3600
+    jwt_expires_seconds: int = 7 * 86400  # customers: long enough to queue and pay (#22)
+    jwt_staff_expires_seconds: int = 12 * 3600  # organizers and admins hold more power
 
     # The customer website (a separate repo). Every link in an email starts here.
     frontend_url: str = "http://localhost:3000"

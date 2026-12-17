@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
@@ -104,7 +105,7 @@ async def _outbox_resets() -> list[dict]:
 
 async def test_password_reset_works_once(client, make_user, monkeypatch):
     sent = capture_reset_links(monkeypatch)
-    user, _ = await make_user()
+    user, h = await make_user()
 
     r = await client.post("/auth/password-reset/request", json={"email": user.email})
     assert r.status_code == 202
@@ -116,6 +117,8 @@ async def test_password_reset_works_once(client, make_user, monkeypatch):
         "/auth/password-reset/confirm", json={"token": token, "new_password": new_password}
     )
     assert r.status_code == 204
+    # Whoever knew the old password is signed out everywhere.
+    assert (await client.get("/me", headers=h)).status_code == 401
     assert (await _login(client, user.email, new_password)).status_code == 200
     assert (await _login(client, user.email, PASSWORD)).status_code == 401
 
@@ -480,3 +483,37 @@ async def test_only_a_few_passwords_are_hashed_at_once(client, make_user, monkey
     rs = await asyncio.gather(*(_login(client, user.email, PASSWORD) for _ in range(30)))
     assert {r.status_code for r in rs} == {200}
     assert most <= 4
+
+
+async def test_password_change_ends_every_other_session(client, make_user):
+    user, old_h = await make_user()
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    r = await client.post("/me/password", json=body, headers=old_h)
+    assert r.status_code == 200, r.text
+    new_h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    assert (await client.get("/me", headers=old_h)).status_code == 401
+    assert (await client.get("/me", headers=new_h)).status_code == 200
+    assert (await _login(client, user.email, "a brand new password")).status_code == 200
+
+    # Within the same second as the token was issued: still signed out.
+    assert (await client.post("/auth/logout-all", headers=new_h)).status_code == 204
+    assert (await client.get("/me", headers=new_h)).status_code == 401
+
+
+async def test_password_change_needs_the_current_password(client, make_user):
+    _, h = await make_user()
+    body = {"current_password": "not my password", "new_password": "a brand new password"}
+    r = await client.post("/me/password", json=body, headers=h)
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "WRONG_PASSWORD"
+    assert (await client.get("/me", headers=h)).status_code == 200
+
+
+@pytest.mark.parametrize(("role", "seconds"), [("customer", 7 * 86400), ("admin", 12 * 3600)])
+async def test_staff_sessions_are_shorter_than_customers(client, make_user, role, seconds):
+    user, _ = await make_user(role)
+    r = await _login(client, user.email, PASSWORD)
+    assert r.json()["expires_in"] == seconds
+    claims = jwt.decode(r.json()["access_token"], options={"verify_signature": False})
+    assert seconds - 1 < claims["exp"] - claims["iat"] <= seconds  # exp is whole seconds

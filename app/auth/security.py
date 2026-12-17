@@ -43,10 +43,18 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
+def token_seconds(role: str) -> int:
+    return (
+        settings.jwt_expires_seconds if role == "customer" else settings.jwt_staff_expires_seconds
+    )
+
+
+def create_access_token(user_id: uuid.UUID, role: str) -> str:
     now = datetime.now(UTC)
-    expires = now + timedelta(seconds=settings.jwt_expires_seconds)
-    claims = {"sub": str(user_id), "iat": now, "exp": expires}
+    expires = now + timedelta(seconds=token_seconds(role))
+    # iat to the microsecond, not PyJWT's whole seconds: signing out everywhere must also end
+    # a token issued earlier in that same second.
+    claims = {"sub": str(user_id), "iat": now.timestamp(), "exp": expires}
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
@@ -62,11 +70,15 @@ async def get_optional_user(
     if token is None:
         return None
     try:
-        user_id = uuid.UUID(jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
+        claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        user_id, issued = uuid.UUID(claims["sub"]), float(claims["iat"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
         return None
-    # Role is read from the database on every request, so a role change applies immediately.
-    return await session.get(User, user_id)
+    # Read from the database on every request, so a role change or a sign-out applies at once.
+    user = await session.get(User, user_id)
+    if user is None or (user.tokens_valid_after and issued < user.tokens_valid_after.timestamp()):
+        return None
+    return user
 
 
 async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
