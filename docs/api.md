@@ -82,6 +82,7 @@ Every error uses the same body:
 | POST | `/auth/logout-all` | Any user | |
 | GET | `/me` | Any user | US-06 |
 | POST | `/me/password` | Any user | |
+| GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
 | GET | `/shows/{show_id}/seats` | Public | US-02 |
@@ -103,9 +104,9 @@ Every error uses the same body:
 | GET | `/holds/{hold_id}` | Owning customer | US-10 |
 | DELETE | `/holds/{hold_id}` | Owning customer | US-12 |
 | POST | `/orders` | Customer | US-20 |
-| GET | `/orders/{order_id}` | Owning customer | US-20, US-21 |
-| GET | `/me/orders` | Customer | US-25 |
-| GET | `/me/tickets` | Customer | US-25 |
+| GET | `/orders/{order_id}` | The buyer, whatever their role now | US-20, US-21 |
+| GET | `/me/orders` | Any user, their own | US-25 |
+| GET | `/me/tickets` | Any user, their own | US-25 |
 | POST | `/payments/sepay/webhook` | SePay (signed) | US-21, US-22 |
 | POST | `/webhooks/resend` | Resend (signed) | — |
 | GET | `/admin/events` | Admin | US-04 |
@@ -228,7 +229,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 
 | Query | Type | Notes |
 | --- | --- | --- |
-| `city` | string | Exact match on the venue city |
+| `city` | string | The venue city, any case (`hanoi` finds `Hanoi`). `GET /cities` lists every city with a venue |
 | `from`, `to` | datetime | `starts_at` range. `from` defaults to now |
 | `limit`, `cursor` | | Pagination |
 

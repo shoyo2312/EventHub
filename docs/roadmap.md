@@ -173,7 +173,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
-- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #58, #59 xong
+- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #24, #28, #58, #59 xong
 - [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
@@ -1299,8 +1299,8 @@ Mỗi dòng là một commit kèm một test.
 
 **Kiểm tra.** Test của từng dòng phải chứng minh:
 - [x] #23: hai admin hạ quyền nhau cùng lúc thì đúng một người thành công.
-- [ ] #24: khách có vé được nâng thành organizer vẫn mở được `/me/tickets`.
-- [ ] #28: `city=hanoi` tìm ra show ở `Hanoi`.
+- [x] #24: khách có vé được nâng thành organizer vẫn mở được `/me/tickets`.
+- [x] #28: `city=hanoi` tìm ra show ở `Hanoi`.
 - [ ] #36, #50: organizer bị từ chối; admin làm được và có dòng trong `admin_actions`.
 - [x] #58: venue 100.001 ghế nhận 422.
 - [x] #59: xoá venue đang có show nhận 409.

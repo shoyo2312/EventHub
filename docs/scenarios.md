@@ -38,7 +38,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 21 | Admin đổi role của user | ✅ Có hiệu lực ngay ở request kế tiếp, vì role được đọc từ DB mỗi lần | — |
 | 22 | Token hết hạn giữa lúc đang thanh toán | ✅ Token của khách sống 7 ngày, organizer và admin 12 giờ; vẫn thu hồi được ngay (#17) | — |
 | 23 | Admin tự hạ role của chính mình | ✅ (đã sửa) 409. Hai admin hạ role nhau cùng lúc thì một người thành công, người kia nhận 403, nên luôn còn ít nhất một admin | — |
-| 24 | ⚠️ Đổi customer thành organizer khi người đó đang có đơn | `GET /orders/{id}` và `/me/tickets` yêu cầu role `customer`, nên họ **không xem được đơn và vé của chính mình nữa** | Cho phép mọi role xem đơn của chính mình, hoặc chặn đổi role khi còn đơn hay vé |
+| 24 | Đổi customer thành organizer khi người đó đang có đơn | ✅ `GET /orders/{id}`, `/me/orders`, `/me/tickets` mở cho mọi role, vẫn chỉ trả đơn và vé của chính người gọi | — |
 
 ## 3. Xem danh sách show (công khai, `app/catalog/router.py`)
 
@@ -47,7 +47,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 25 | Liệt kê show | ✅ Chỉ hiện show đã `PUBLISHED` và chưa diễn ra. Có giá thấp nhất và số ghế còn trống | — |
 | 26 | Lọc theo thành phố hoặc khoảng ngày, phân trang | ✅ | — |
 | 27 | Cursor phân trang bị sửa hoặc hỏng | ✅ 422 với lỗi chỉ vào `cursor` | — |
-| 28 | ⚠️ Gõ `city=hanoi` trong khi dữ liệu là `Hanoi` | So khớp chính xác nên không ra kết quả | So sánh `lower(city)`, hoặc dùng danh sách thành phố cố định |
+| 28 | Gõ `city=hanoi` trong khi dữ liệu là `Hanoi` | ✅ So `lower(city)` qua index `ix_venues_city`; `GET /cities` cho frontend danh sách chọn | — |
 | 29 | Xem sự kiện chưa duyệt | ✅ 404 với người lạ. Chủ sự kiện và admin thì xem được | — |
 | 30 | Sơ đồ ghế của show chưa publish | ✅ 404 | — |
 | 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ Worker nhả ghế sau tối đa khoảng 10 giây | — |

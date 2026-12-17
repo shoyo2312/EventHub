@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import require_role
+from app.auth.security import get_current_user, require_role
 from app.booking.router import TICKET_LIMIT, lock_customer_show
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
@@ -254,7 +254,7 @@ async def create_order(
 @router.get("/orders/{order_id}")
 async def get_order(
     order_id: uuid.UUID,
-    user: User = Depends(require_role("customer")),
+    user: User = Depends(get_current_user),  # a buyer made organizer still sees it (#24)
     session: AsyncSession = Depends(get_session),
 ) -> OrderOut:
     order = await session.get(Order, order_id)

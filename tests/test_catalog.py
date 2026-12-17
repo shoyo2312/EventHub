@@ -255,6 +255,10 @@ async def test_list_shows_filters_and_paginates(client, make_user):
 
     r = await client.get("/shows", params={"city": "Ho Chi Minh City"})
     assert [i["show_id"] for i in r.json()["items"]] == [saigon_show["id"]]
+    # #28: customers type the city however they like.
+    r = await client.get("/shows", params={"city": "ho chi minh city"})
+    assert [i["show_id"] for i in r.json()["items"]] == [saigon_show["id"]]
+    assert (await client.get("/cities")).json() == ["Hanoi", "Ho Chi Minh City"]
     r = await client.get("/shows", params={"to": in_days(16)})
     assert [i["show_id"] for i in r.json()["items"]] == [hanoi_shows[0]["id"], saigon_show["id"]]
     assert (await client.get("/shows", params={"cursor": "garbage"})).status_code == 422

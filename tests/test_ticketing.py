@@ -51,3 +51,22 @@ async def test_my_orders_pages_through_orders_with_the_same_created_at(client, m
 
     ids = await all_pages(client, "/me/orders", h)
     assert len(ids) == 3 and len(set(ids)) == 3
+
+
+async def test_customer_made_organizer_still_sees_their_orders_and_tickets(
+    client, make_user, show, monkeypatch
+):
+    """#24: the orders and tickets are theirs whatever their role is now."""
+    capture_emails(monkeypatch)
+    user, h = await make_user()
+    _, admin_h = await make_user("admin")
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    await pay(client, order)
+    await ticketing.process_outbox()
+
+    r = await client.patch(f"/admin/users/{user.id}", json={"role": "organizer"}, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert len((await client.get("/me/tickets", headers=h)).json()["items"]) == 1
+    assert len((await client.get("/me/orders", headers=h)).json()["items"]) == 1
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).status_code == 200

@@ -102,9 +102,13 @@ class Venue(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     name: Mapped[str] = mapped_column(Text)
-    city: Mapped[str] = mapped_column(Text, index=True)
+    city: Mapped[str] = mapped_column(Text)
     address: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
+
+
+# Customers type the city in any case (#28).
+Index("ix_venues_city", func.lower(Venue.city))
 
 
 class Seat(Base):

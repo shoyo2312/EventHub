@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import email_password_reset
-from app.auth.security import require_role
+from app.auth.security import get_current_user, require_role
 from app.db import SessionLocal, get_session
 from app.errors import forbidden, not_found
 from app.mailer import render, send_email
@@ -41,7 +41,6 @@ MAX_ATTEMPTS = 15
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ticketing"])
-customer = require_role("customer")
 
 
 class SeatLabel(BaseModel):
@@ -291,14 +290,14 @@ async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HAN
     return handled
 
 
-# ---------- customer ----------
+# ---------- the buyer, whatever their role now (#24) ----------
 
 
 @router.get("/me/orders", response_model=Page[MyOrderOut])
 async def my_orders(
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = None,
-    user: User = Depends(customer),
+    user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> Page[MyOrderOut]:
     stmt = (
@@ -321,7 +320,7 @@ async def my_orders(
 async def my_tickets(
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = None,
-    user: User = Depends(customer),
+    user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> Page[MyTicketOut]:
     stmt = (

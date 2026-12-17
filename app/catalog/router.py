@@ -272,6 +272,12 @@ async def venues_out(session: AsyncSession, venue_ids: list[uuid.UUID] | None = 
 # ---------- public ----------
 
 
+@router.get("/cities")
+async def list_cities(session: AsyncSession = Depends(get_session)) -> list[str]:
+    """Every city with a venue, for the frontend's city picker."""
+    return list(await session.scalars(select(Venue.city).distinct().order_by(Venue.city)))
+
+
 @router.get("/shows", response_model=Page[ShowListItem])
 async def list_shows(
     city: str | None = None,
@@ -281,7 +287,7 @@ async def list_shows(
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[ShowListItem]:
-    key = f"shows:{city}:{from_}:{to}:{limit}:{cursor}"
+    key = f"shows:{city and city.lower()}:{from_}:{to}:{limit}:{cursor}"
     if hit := await cache_get(key):
         return hit
     min_price = (
@@ -306,7 +312,7 @@ async def list_shows(
     if to is not None:
         stmt = stmt.where(Show.starts_at <= to)
     if city is not None:
-        stmt = stmt.where(Venue.city == city)
+        stmt = stmt.where(func.lower(Venue.city) == city.lower())  # #28, ix_venues_city
     if cursor is not None:
         stmt = stmt.where(tuple_(Show.starts_at, Show.id) > tuple_(*decode_cursor(cursor)))
     rows = (await session.execute(stmt)).all()
