@@ -905,3 +905,42 @@ async def test_cancel_and_payment_at_the_same_moment(client, make_user, show):
         # Whichever came first, the seat was still free, so the money buys it.
         assert await db(select(Order.status).where(Order.id == order["id"])) == "PAID"
         assert await seat_status(show, seat) == "SOLD"
+
+
+# ---------- our own transfer QR (roadmap 3.13) ----------
+
+
+def test_vietqr_text_matches_a_published_sample_and_another_generator():
+    # NAPAS's own sample: the checksum covers everything before it.
+    sample = (
+        "00020101021238570010A00000072701270006970403011300110123456780208QRIBFTTA"
+        "530370454061800005802VN62340107NPS68690819thanh toan don hang63042E2E"
+    )
+    assert payments._with_crc(sample[:-4]) == sample
+    # Read from the image vietqr.app draws for this same transfer.
+    assert payments.vietqr("970422", "0123456789", 5_000_000, "EVHABCDEFG") == (
+        "00020101021238540010A00000072701240006970422011001234567890208QRIBFTTA"
+        "5303704540750000005802VN62140810EVHABCDEFG63045738"
+    )
+
+
+async def test_order_carries_the_qr_for_exactly_what_is_still_due(
+    client, make_user, show, monkeypatch
+):
+    monkeypatch.setattr(payments.settings, "bank_bin", "970422")
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    reference = order["payment"]["reference"]
+
+    def qr(amount):
+        return payments.vietqr("970422", "0123456789", amount, reference)
+
+    assert order["payment"]["qr_content"] == qr(2_500_000)
+    await webhook(client, 1_000_000, reference)
+    order = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert order["payment"]["qr_content"] == qr(1_500_000)
+
+    # Without the bank's number there is no QR, rather than one that pays some other bank.
+    monkeypatch.setattr(payments.settings, "bank_bin", "")
+    order = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert order["payment"]["qr_content"] is None

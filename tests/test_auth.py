@@ -305,6 +305,7 @@ PRODUCTION_REQUIRED = {
     "sepay_webhook_secret": "s",
     "sepay_api_token": "t",
     "bank_account_number": "1",
+    "bank_bin": "970422",
     "smtp_host": "smtp.example.com",
     "mail_from": "EventHub <ve@mail.eventhub.example>",
     "frontend_url": "https://eventhub.example",
@@ -330,6 +331,8 @@ def test_production_requires_real_settings():
             Settings(**PRODUCTION | {name: ""})
     with pytest.raises(ValidationError, match="FRONTEND_URL"):
         Settings(**PRODUCTION | {"frontend_url": "http://eventhub.example"})
+    with pytest.raises(ValidationError, match="bank_bin"):
+        Settings(**PRODUCTION | {"bank_bin": "MB"})  # the six digits, not the name
     without_sender = {k: v for k, v in PRODUCTION.items() if k != "mail_from"}
     with pytest.raises(ValidationError, match="MAIL_FROM"):
         Settings(**without_sender)

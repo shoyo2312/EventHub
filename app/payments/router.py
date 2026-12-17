@@ -4,6 +4,7 @@ Every way an order gets paid goes through confirm_payment, the only code path th
 """
 
 import asyncio
+import binascii
 import hashlib
 import hmac
 import json
@@ -62,6 +63,8 @@ class PaymentOut(BaseModel):
     account_number: str
     account_name: str
     transfer_content: str
+    # The text of the QR; the frontend draws it. Unlike qr_url, no other service is involved.
+    qr_content: str | None
     qr_url: str
     expires_at: LocalDatetime
 
@@ -107,6 +110,29 @@ def _bank_reference(code: str | None, date: str, content: str) -> str:
     return (code or "").strip() or f"{date} {content}".strip()
 
 
+def _tlv(tag: int, value: str) -> str:
+    return f"{tag:02d}{len(value):02d}{value}"
+
+
+def _with_crc(text: str) -> str:
+    return f"{text}{binascii.crc_hqx(text.encode(), 0xFFFF):04X}"
+
+
+def vietqr(bank_bin: str, account: str, amount: int, memo: str) -> str:
+    """The text of a VietQR code (EMVCo), which fills in a transfer in any Vietnamese bank app."""
+    receiver = _tlv(0, bank_bin) + _tlv(1, account)
+    return _with_crc(
+        _tlv(0, "01")  # version
+        + _tlv(1, "12")  # for one payment, not a shop's permanent code
+        + _tlv(38, _tlv(0, "A000000727") + _tlv(1, receiver) + _tlv(2, "QRIBFTTA"))  # NAPAS
+        + _tlv(53, "704")  # VND
+        + _tlv(54, str(amount))
+        + _tlv(58, "VN")
+        + _tlv(62, _tlv(8, memo))
+        + "6304"  # the checksum follows, and covers its own tag and length
+    )
+
+
 def _new_reference() -> str:
     return "EVH" + "".join(secrets.choice(_REF_ALPHABET) for _ in range(7))
 
@@ -136,9 +162,10 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
     payment = None
     if order.status == "PENDING":
         expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
+        account = settings.bank_account_number
         due = order.total - received  # after a partial transfer, only the rest is asked for
         qr = {
-            "acc": settings.bank_account_number,
+            "acc": account,
             "bank": settings.bank_code,
             "amount": due,
             "des": order.payment_reference,
@@ -147,9 +174,12 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
             reference=order.payment_reference,
             amount=due,
             bank_name=settings.bank_code,
-            account_number=settings.bank_account_number,
+            account_number=account,
             account_name=settings.bank_account_name,
             transfer_content=order.payment_reference,
+            qr_content=vietqr(settings.bank_bin, account, due, order.payment_reference)
+            if settings.bank_bin
+            else None,
             qr_url=f"https://vietqr.app/img?{urlencode(qr)}",
             expires_at=expires_at,
         )

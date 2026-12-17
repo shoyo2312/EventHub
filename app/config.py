@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     sepay_api_url: str = "https://userapi.sepay.vn/v2"
     # The bank account customers transfer to. bank_code is a vietqr.app bank code or short name.
     bank_code: str = "MBBank"
+    # The same bank's 6-digit NAPAS number, inside the QR we make: 970418 BIDV, 970422 MB.
+    # No default: the wrong one sends money to another bank. Empty: orders carry no qr_content.
+    bank_bin: str = Field(default="", pattern=r"^([0-9]{6})?$")
     bank_account_number: str = ""
     bank_account_name: str = "EVENTHUB"
 
@@ -75,6 +78,7 @@ class Settings(BaseSettings):
             "sepay_webhook_secret",
             "sepay_api_token",
             "bank_account_number",
+            "bank_bin",
             "smtp_host",
             "resend_webhook_secret",
             "mail_from",

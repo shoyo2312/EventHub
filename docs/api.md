@@ -552,6 +552,7 @@ Header: `Idempotency-Key` (required).
     "account_number": "0123456789",
     "account_name": "EVENTHUB",
     "transfer_content": "EVH7K2P9QX",
+    "qr_content": "00020101021238540010A000000727...",
     "qr_url": "https://...",
     "expires_at": "2026-12-20T19:12:00+07:00"
   }
@@ -566,7 +567,7 @@ Header: `Idempotency-Key` (required).
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response if `hold_id` matches, otherwise `422 VALIDATION_ERROR` |
 
-The customer transfers `amount` with exactly `transfer_content`. `qr_url` encodes both, so scanning it fills them in.
+The customer transfers `amount` with exactly `transfer_content`. `qr_content` is the text of a VietQR code that fills both in: the frontend draws it as a QR image itself. It is `null` only where `BANK_BIN` is not set, which production does not allow. `qr_url` is the same code as an image from `vietqr.app`; it stays until the frontend uses `qr_content`, then goes.
 
 Transfers with the same reference add up. `amount` is what is still due: the total, or after a transfer that was too small, only the rest. Too little leaves the order `PENDING` until its usual deadline, so the customer can top up. Too much confirms the order and flags only the surplus for a refund (US-22).
 

@@ -133,8 +133,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 91 | Lượt giữ của người khác | ✅ 404 | — |
 | 92 | Mã thanh toán sinh ra bị trùng | ✅ Thử lại tối đa 5 lần. Xác suất trùng gần như bằng 0 (32^7 ≈ 34 tỷ mã) | — |
 | 93 | Show sắp diễn: giữ ghế lúc 19:55, thanh toán lúc 20:03 cho show 20:00 | ✅ (đã sửa) `POST /orders` trả 409 `INVALID_STATE` khi show đã bắt đầu. Ghế được giữ tới khi lượt giữ hết hạn | — |
-| 94 | ⚠️ `vietqr.app` bị lỗi | Ảnh QR không hiện, khách vẫn chuyển tay được | Tự tạo QR bằng `segno` theo chuẩn EMVCo |
-| 95 | ⚠️ Cấu hình sai `BANK_ACCOUNT_NUMBER` hoặc `BANK_CODE` | Khách chuyển nhầm tài khoản và **mất tiền thật**. Code chỉ kiểm tra biến có giá trị hay không. Tài khoản BIDV cá nhân chỉ báo biến động số dư qua tài khoản ảo (VA) (đã thử ở Test mode), nên nếu điền số tài khoản chính thì khách vẫn chuyển được tiền nhưng đơn không bao giờ được xác nhận | Với BIDV, điền **số VA** vào `BANK_ACCOUNT_NUMBER`. Kiểm tra bằng một giao dịch thật 1.000 đ trước khi mở bán, xem tên người nhận trong app ngân hàng |
+| 94 | `vietqr.app` bị lỗi | ✅ API tự sinh chuỗi VietQR trong `payment.qr_content`, frontend tự vẽ. `qr_url` chỉ còn giữ cho tới khi frontend chuyển xong | — |
+| 95 | ⚠️ Cấu hình sai `BANK_ACCOUNT_NUMBER`, `BANK_CODE` hoặc `BANK_BIN` | Khách chuyển nhầm tài khoản và **mất tiền thật**. Code chỉ kiểm tra biến có giá trị hay không. Tài khoản BIDV cá nhân chỉ báo biến động số dư qua tài khoản ảo (VA) (đã thử ở Test mode), nên nếu điền số tài khoản chính thì khách vẫn chuyển được tiền nhưng đơn không bao giờ được xác nhận | Với BIDV, điền **số VA** vào `BANK_ACCOUNT_NUMBER`. Kiểm tra bằng một giao dịch thật 1.000 đ trước khi mở bán, xem tên người nhận trong app ngân hàng |
 
 ## 8. Webhook SePay (`POST /payments/sepay/webhook`)
 

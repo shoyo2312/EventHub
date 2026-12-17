@@ -172,7 +172,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
-- [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
+- [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡 · code và test xong; còn quét bằng ứng dụng của ba ngân hàng
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
 - [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
@@ -1263,18 +1263,14 @@ def vietqr(bank_bin: str, account: str, amount: int, memo: str) -> str:
         + _tlv(38, _tlv(0, "A000000727") + _tlv(1, receiver) + _tlv(2, "QRIBFTTA"))
         + _tlv(53, "704") + _tlv(54, str(amount)) + _tlv(58, "VN") + _tlv(62, _tlv(8, memo)) + "6304"
     )
-    crc = 0xFFFF
-    for byte in body.encode():
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
-    return f"{body}{crc:04X}"
+    return f"{body}{binascii.crc_hqx(body.encode(), 0xFFFF):04X}"  # thư viện chuẩn có sẵn đúng loại CRC này
 ```
 
-Biến mới `BANK_BIN`, mã 6 số của ngân hàng (MB là `970422`). Giữ `qr_url` cho tới khi frontend chuyển xong.
+Biến mới `BANK_BIN`, mã 6 số của ngân hàng (MB là `970422`, BIDV là `970418`), phải cùng ngân hàng với `BANK_CODE`. Không có giá trị mặc định: để trống thì `qr_content` là `null`, còn điền sai thì tiền sang ngân hàng khác. Giữ `qr_url` cho tới khi frontend chuyển xong.
 
 **Kiểm tra.**
-- [ ] Test CRC: chuỗi mẫu của NAPAS `00020101021238570010A00000072701270006970403011300110123456780208QRIBFTTA530370454061800005802VN62340107NPS68690819thanh toan don hang6304` phải cho CRC `2E2E`.
+- [x] Test CRC: chuỗi mẫu của NAPAS `00020101021238570010A00000072701270006970403011300110123456780208QRIBFTTA530370454061800005802VN62340107NPS68690819thanh toan don hang6304` phải cho CRC `2E2E`.
+- [x] Chuỗi sinh ra trùng từng ký tự với chuỗi giải mã từ ảnh của `vietqr.app` cho cùng một giao dịch.
 - [ ] **Bắt buộc:** quét QR sinh ra bằng ứng dụng của ít nhất ba ngân hàng khác nhau. Đúng số tài khoản, tên người nhận, số tiền và nội dung. Chuyển thật 2.000đ.
 
 **Đạt khi** cả ba ứng dụng điền đúng cả bốn thông tin.
@@ -2453,7 +2449,7 @@ Trên máy chủ có bốn file, quyền `600`. Tách ra để container nào ch
 | `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` | ✅ | | 🔑 |
 | `SEPAY_API_URL` | | 1.2 | Mặc định `https://userapi.sepay.vn/v2` |
 | `BANK_CODE`, `BANK_ACCOUNT_NUMBER`, `BANK_ACCOUNT_NAME` | ✅ | | BIDV cá nhân: điền số VA |
-| `BANK_BIN` | ✅ | 3.13 | 6 số, MB là `970422` |
+| `BANK_BIN` | ✅ | 3.13 | 6 số, MB là `970422`, BIDV là `970418` |
 | `QUEUE_ADMIT_PER_SECOND` | | | Đặt theo kết quả đo |
 | `CACHE_TTL_SECONDS` | | | `2`, hoặc `1` khi có CDN |
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT` | ✅ | 5.2 | `staging` hoặc `production` |

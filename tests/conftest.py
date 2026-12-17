@@ -25,6 +25,7 @@ os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-that-is-long-enough")
 os.environ["SEPAY_WEBHOOK_SECRET"] = "test-webhook-secret"
 os.environ["TURNSTILE_SECRET_KEY"] = ""  # tests never call Cloudflare; test_captcha.py fakes it
 os.environ["SEPAY_API_TOKEN"] = ""  # tests never call SePay; they replace find_transfers
+os.environ["BANK_BIN"] = ""
 os.environ["BANK_ACCOUNT_NUMBER"] = "0123456789"  # the account tests' webhooks pay into
 
 import asyncpg  # noqa: E402
