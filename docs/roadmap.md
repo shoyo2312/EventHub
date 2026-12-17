@@ -141,7 +141,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 1: Sửa lỗi đã xác nhận** (4,5 ngày)
 - [x] [1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần) Một lần chuyển tiền chỉ được tính một lần 🔴 🧪
-- [ ] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪 · code và test xong, còn chạy `curl` bằng token Test
+- [x] [1.2](#12-đối-soát-qua-api-v2-không-bỏ-sót-không-kẹt) Đối soát qua API v2, không bỏ sót, không kẹt 🔴 🧪
 - [x] [1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ) Đăng nhập dồn không làm sập máy chủ 🔴 🧪
 - [x] [1.4](#14-worker-mỗi-việc-một-vòng-lặp) Worker: mỗi việc một vòng lặp 🔴 🧪
 - [x] [1.5](#15-gửi-mail-an-toàn) Gửi mail an toàn 🔴 🧪
@@ -432,6 +432,8 @@ curl -s -H "Authorization: Bearer $SEPAY_API_TOKEN" \
 ```
 
 **Đạt khi** bốn test đạt và lệnh `curl` trả về đúng các trường mà code đọc.
+
+- [x] Đã thử ngày 17/12/2026 với giao dịch thật 2.000đ vào VA BIDV: `id`, `transaction_date`, `account_number`, `va`, `transaction_content`, `reference_number` là chuỗi, `amount_in` là số, `meta.pagination.has_more` có mặt. `find_transfers` gọi API thật trả đúng giao dịch đó.
 
 ### 1.3 Đăng nhập dồn không làm sập máy chủ
 
