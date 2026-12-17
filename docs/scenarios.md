@@ -228,7 +228,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 151 | Vé của sự kiện organizer khác | ✅ 403 | — |
 | 152 | Vé show thứ Sáu đem đi quét ở show thứ Bảy (cùng sự kiện) | ✅ (đã sửa) Cổng bắt buộc gửi `show_id`. Vé của show khác nhận `valid: false`, `WRONG_SHOW` và vẫn chưa bị dùng | — |
 | 153 | ⚠️ Khách chụp màn hình vé gửi người khác | Ai quét trước thì vào trước, người sau bị từ chối | Mã QR đổi theo thời gian, hoặc kiểm tra giấy tờ tuỳ thân |
-| 154 | ⚠️ Nhân viên soát vé phải đăng nhập bằng tài khoản organizer | Phải chia sẻ mật khẩu organizer | Thêm role `staff` gắn với từng sự kiện |
+| 154 | Nhân viên soát vé phải đăng nhập bằng tài khoản organizer | ✅ Organizer thêm email nhân viên bằng `POST /events/{id}/staff`. Nhân viên dùng tài khoản của mình, chỉ soát được vé của sự kiện đó, không thấy doanh thu; gỡ khỏi danh sách là mất quyền ngay | — |
 | 155 | ⚠️ Cổng soát vé mất mạng | Không soát được vé | Ứng dụng soát vé tải trước danh sách mã, đồng bộ lại sau |
 
 ## 15. Hạ tầng

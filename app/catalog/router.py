@@ -18,6 +18,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,7 @@ from app.db import cache_get, cache_put, cached, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
     Event,
+    EventStaff,
     Order,
     Seat,
     Show,
@@ -153,6 +155,15 @@ class VenueOut(VenueBrief):
     address: str
     sections: list[SectionCount]
     total_seats: int
+
+
+class StaffIn(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+
+
+class StaffOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
 
 
 class CategoryRevenue(BaseModel):
@@ -704,6 +715,69 @@ async def save_category(
         raise validation_error("A category with this name already exists for the show.") from exc
     await session.refresh(category)
     return category
+
+
+@router.post("/events/{event_id}/staff", status_code=201)
+async def add_staff(
+    event_id: uuid.UUID,
+    body: StaffIn,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> StaffOut:
+    """Lets someone scan tickets at this event's gates with their own account (#154)."""
+    await _owned_event(session, event_id, user)
+    # Verified: otherwise whoever registered that address first would get the gate.
+    staff = await session.scalar(
+        select(User).where(
+            func.lower(User.email) == body.email.strip().lower(),
+            User.email_verified_at.is_not(None),
+        )
+    )
+    if staff is None:
+        raise validation_error(
+            "No account with a verified email has this address.",
+            [{"loc": ["body", "email"], "message": "no verified account"}],
+        )
+    await session.execute(
+        pg_insert(EventStaff).values(event_id=event_id, user_id=staff.id).on_conflict_do_nothing()
+    )
+    await session.commit()
+    return StaffOut(user_id=staff.id, email=staff.email)
+
+
+@router.get("/events/{event_id}/staff")
+async def list_staff(
+    event_id: uuid.UUID,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> list[StaffOut]:
+    await _owned_event(session, event_id, user)
+    rows = await session.execute(
+        select(User.id.label("user_id"), User.email)
+        .join(EventStaff, EventStaff.user_id == User.id)
+        .where(EventStaff.event_id == event_id)
+        .order_by(EventStaff.created_at, User.id)
+    )
+    return [StaffOut(**row) for row in rows.mappings()]
+
+
+@router.delete("/events/{event_id}/staff/{user_id}", status_code=204)
+async def remove_staff(
+    event_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    await _owned_event(session, event_id, user)
+    removed = await session.scalar(
+        delete(EventStaff)
+        .where(EventStaff.event_id == event_id, EventStaff.user_id == user_id)
+        .returning(EventStaff.user_id)
+    )
+    if removed is None:
+        raise not_found("Staff member")
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.get("/shows/{show_id}/revenue", response_model=RevenueOut)

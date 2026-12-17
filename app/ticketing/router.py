@@ -11,17 +11,18 @@ from datetime import UTC, datetime, timedelta
 import segno
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, exists, func, select, tuple_, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import email_password_reset, email_verification
-from app.auth.security import get_current_user, require_role
+from app.auth.security import get_current_user
 from app.db import SessionLocal, get_session, rate_limit
 from app.errors import forbidden, invalid_state, not_found
 from app.mailer import render, send_email
 from app.models import (
     Event,
+    EventStaff,
     HoldSeat,
     Order,
     Outbox,
@@ -90,6 +91,27 @@ class CheckInOut(BaseModel):
     reason: str | None = None
     seat: SeatLabel | None = None
     category: str | None = None
+
+
+class GateShowOut(BaseModel):
+    show_id: uuid.UUID
+    starts_at: LocalDatetime
+    event_title: str
+    venue_name: str
+
+
+class CategoryCheckIns(BaseModel):
+    category_id: uuid.UUID
+    name: str
+    tickets: int
+    checked_in: int
+
+
+class CheckInSummaryOut(BaseModel):
+    show_id: uuid.UUID
+    tickets: int
+    checked_in: int
+    categories: list[CategoryCheckIns]
 
 
 def _tickets():
@@ -383,15 +405,80 @@ async def resend_my_tickets(
 # ---------- gate ----------
 
 
+def _works_gate(user: User) -> ColumnElement[bool]:
+    """Whether `user` may scan tickets of the Event in the query: its organizer, or someone the
+    organizer listed. Read on every scan, so taking someone off the list works at once."""
+    listed = exists().where(EventStaff.event_id == Event.id, EventStaff.user_id == user.id)
+    if user.role != "organizer":  # a demoted organizer still owns the events
+        return listed
+    return or_(Event.organizer_id == user.id, listed)
+
+
+@router.get("/me/gate-shows")
+async def gate_shows(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> list[GateShowOut]:
+    """The shows whose gate the caller works now. Not by calendar day: a show at 00:30 opens
+    its gates the evening before, and one at 22:00 still lets people in after midnight."""
+    now = datetime.now(UTC)
+    rows = await session.execute(
+        select(
+            Show.id.label("show_id"),
+            Show.starts_at,
+            Event.title.label("event_title"),
+            Venue.name.label("venue_name"),
+        )
+        .join(Event, Event.id == Show.event_id)
+        .join(Venue, Venue.id == Show.venue_id)
+        .where(
+            Show.starts_at.between(now - timedelta(hours=12), now + timedelta(hours=24)),
+            Event.status == "PUBLISHED",
+            _works_gate(user),
+        )
+        .order_by(Show.starts_at, Show.id)
+    )
+    return [GateShowOut(**row) for row in rows.mappings()]
+
+
+@router.get("/shows/{show_id}/check-ins/summary")
+async def check_in_summary(
+    show_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> CheckInSummaryOut:
+    allowed = select(_works_gate(user)).select_from(Event).join(Show, Show.event_id == Event.id)
+    if not await session.scalar(allowed.where(Show.id == show_id)):
+        raise not_found("Show")
+    rows = await session.execute(
+        select(
+            TicketCategory.id.label("category_id"),
+            TicketCategory.name,
+            func.count(Ticket.id).label("tickets"),
+            func.count(Ticket.checked_in_at).label("checked_in"),
+        )
+        .outerjoin(Ticket, Ticket.category_id == TicketCategory.id)
+        .where(TicketCategory.show_id == show_id)
+        .group_by(TicketCategory.id, TicketCategory.name)
+        .order_by(TicketCategory.id)
+    )
+    categories = [CategoryCheckIns(**row) for row in rows.mappings()]
+    return CheckInSummaryOut(
+        show_id=show_id,
+        tickets=sum(c.tickets for c in categories),
+        checked_in=sum(c.checked_in for c in categories),
+        categories=categories,
+    )
+
+
 @router.post("/check-ins", response_model=CheckInOut, response_model_exclude_none=True)
 async def check_in(
     body: CheckInIn,
-    user: User = Depends(require_role("organizer")),
+    user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> CheckInOut:
     found = (
         await session.execute(
-            select(Ticket.id, Ticket.show_id, Event.organizer_id)
+            select(Ticket.id, Ticket.show_id, _works_gate(user).label("allowed"))
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
@@ -399,7 +486,7 @@ async def check_in(
     ).first()
     if found is None:
         raise not_found("Ticket")
-    if found.organizer_id != user.id:
+    if not found.allowed:
         raise forbidden()
     # Friday's ticket at Saturday's gate of the same event: refused, and left unused.
     if found.show_id != body.show_id:

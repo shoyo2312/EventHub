@@ -159,6 +159,16 @@ class Event(Base):
     )
 
 
+class EventStaff(Base):
+    """Who scans tickets at the gates of one event, besides its organizer (#154)."""
+
+    __tablename__ = "event_staff"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(_fk("events.id"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"), primary_key=True, index=True)
+    created_at: Mapped[datetime] = _created()
+
+
 class Show(Base):
     __tablename__ = "shows"
 

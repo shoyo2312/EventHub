@@ -170,7 +170,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm · code và test xong; còn diễn thử với người đóng vai khách
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
-- [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
+- [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
@@ -1200,7 +1200,7 @@ app.add_middleware(
 1. Bảng `event_staff (event_id, user_id)`, khoá chính gồm cả hai.
 2. `POST /events/{id}/staff` `{email}`, `GET`, `DELETE`. Người được thêm phải có tài khoản đã xác minh. Không cần role mới.
 3. `POST /check-ins` cho phép chủ sự kiện **hoặc** người trong `event_staff` của đúng sự kiện đó.
-4. `GET /me/gate-shows`: các show mà tôi được soát vé hôm nay.
+4. `GET /me/gate-shows`: các show mà tôi được soát vé, bắt đầu trong khoảng từ 12 giờ trước tới 24 giờ tới. Không tính theo ngày dương lịch: show 00:30 mở cổng từ tối hôm trước.
 5. `GET /shows/{id}/check-ins/summary`: đã vào bao nhiêu trên tổng số, theo hạng vé.
 
 **Kiểm tra.** Test: nhân viên soát được vé của sự kiện mình, bị 403 ở sự kiện khác và ở `/revenue`; bị gỡ khỏi danh sách thì mất quyền ngay.

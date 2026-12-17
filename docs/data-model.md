@@ -9,7 +9,7 @@ This document defines EventHub's PostgreSQL schema. It implements the [requireme
 | Topic | Rule | Reason |
 | --- | --- | --- |
 | Database | PostgreSQL 18 | Needed for the built-in `uuidv7()` function |
-| Primary keys | `id uuid PRIMARY KEY DEFAULT uuidv7()` on every table | Time-ordered, so B-tree indexes stay compact like with `bigint`. IDs in URLs do not reveal how many records exist |
+| Primary keys | `id uuid PRIMARY KEY DEFAULT uuidv7()` on every table, except `show_seats`, `hold_seats` and `event_staff`, whose key is the pair they link | Time-ordered, so B-tree indexes stay compact like with `bigint`. IDs in URLs do not reveal how many records exist |
 | Money | `bigint`, in VND | VND has no decimal part. `int` overflows above about 2.1 billion |
 | Time | `timestamptz`, stored in UTC | Shown in Asia/Ho_Chi_Minh by the API |
 | Status columns | `text` with a `CHECK` constraint | Adding or removing a value is a simple migration. PostgreSQL `ENUM` types cannot drop values |
@@ -29,6 +29,8 @@ UUIDv7 embeds its creation time. That is acceptable here: creation times of orde
 erDiagram
     users ||--o{ password_reset_tokens : has
     users ||--o{ events : organizes
+    users ||--o{ event_staff : "works the gate as"
+    events ||--o{ event_staff : "lists"
     users ||--o{ holds : places
     users ||--o{ orders : places
     venues ||--o{ seats : contains
@@ -294,6 +296,18 @@ Who did what under `/admin` (roadmap 1.8). Written in the same transaction as th
 | `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, or the venue name |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 
+### 3.16 `event_staff`
+
+Who scans tickets at the gates of one event with their own account, besides its organizer (US-26).
+
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `event_id` | `uuid` | NOT NULL, FK → `events` | |
+| `user_id` | `uuid` | NOT NULL, FK → `users` | Any role. Read on every scan, so removing the row takes effect at once |
+| `created_at` | `timestamptz` | NOT NULL | |
+
+- PRIMARY KEY (`event_id`, `user_id`).
+
 ---
 
 ## 4. Indexes
@@ -312,6 +326,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON show_seats (hold_id)` | Releasing or selling all seats of a hold | US-12, US-13, US-21 |
 | `ON hold_seats (show_id, seat_id)` | Foreign key check when a show is deleted. It runs once per seat, and without the index each check scans the whole table | US-03 |
 | `ON events (organizer_id)` | An organizer's own events | US-03, US-08 |
+| `ON event_staff (user_id)` | The events whose gate someone works | US-26 |
 | `ON events (created_at) WHERE status = 'PENDING_REVIEW'` | Admin review queue, oldest first. A plain index on `status` is too coarse to help | US-04 |
 | `ON shows (starts_at, id)` | Date filter and keyset pagination with cursor `(starts_at, id)` | US-01 |
 | `ON shows (event_id)` | Shows of an event | US-02 |

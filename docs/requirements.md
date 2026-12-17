@@ -168,7 +168,7 @@ As an organizer, I want to scan a ticket's QR code so that only valid tickets ge
 - A ticket already scanned returns `valid: false` with the first check-in time.
 - The gate sends the show it admits. A ticket for another show, even of the same event, returns `valid: false` with `WRONG_SHOW` and stays unused.
 - When the same ticket is scanned at two gates at the same time, exactly one scan succeeds.
-- Organizers can scan only tickets for their own events.
+- Organizers can scan only tickets for their own events. They can list other accounts as gate staff of an event: those scan its tickets too, see how many people are in, and see nothing else.
 
 ### Phase F: Flash-sale traffic (core feature 3)
 

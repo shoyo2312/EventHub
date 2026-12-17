@@ -104,7 +104,11 @@ Every error uses the same body:
 | DELETE | `/shows/{show_id}` | Owning organizer | US-03 |
 | PATCH | `/ticket-categories/{category_id}` | Owning organizer | US-03 |
 | GET | `/shows/{show_id}/revenue` | Owning organizer, admin | US-08 |
-| POST | `/check-ins` | Owning organizer | US-26 |
+| GET, POST | `/events/{event_id}/staff` | Owning organizer | US-26 |
+| DELETE | `/events/{event_id}/staff/{user_id}` | Owning organizer | US-26 |
+| GET | `/me/gate-shows` | Any user | US-26 |
+| GET | `/shows/{show_id}/check-ins/summary` | Owning organizer, gate staff | US-26 |
+| POST | `/check-ins` | Owning organizer, gate staff | US-26 |
 | POST | `/shows/{show_id}/queue` | Customer | US-30 |
 | GET | `/queue/{queue_token}` | Customer | US-30, US-31 |
 | POST | `/holds` | Customer | US-10, US-11 |
@@ -400,13 +404,34 @@ Counts only `PAID` orders. Uses the price stored on each ticket.
 }
 ```
 
+### `/events/{event_id}/staff` (US-26)
+
+Who may scan tickets for this event with their own account, so nobody shares the organizer's password. Staff see nothing else: no revenue, no customers, no editing.
+
+- `POST` with `{ "email": "gate@example.com" }`: `201` with `{ "user_id": "...", "email": "..." }`, also when they are already listed. `422 VALIDATION_ERROR` unless an account with that email exists and its email is verified; the answer does not say which is missing.
+- `GET`: the list.
+- `DELETE /events/{event_id}/staff/{user_id}`: `204`. They can no longer scan, from that moment.
+
+### `GET /me/gate-shows` (US-26)
+
+The published shows whose gate the caller works, as organizer or staff, that start between 12 hours ago and 24 hours from now: `show_id`, `starts_at`, `event_title`, `venue_name`. Empty for everyone else.
+
+### `GET /shows/{show_id}/check-ins/summary` (US-26)
+
+```json
+{ "show_id": "0b5c...", "tickets": 120, "checked_in": 45,
+  "categories": [ { "category_id": "0193f2c2-...", "name": "VIP", "tickets": 120, "checked_in": 45 } ] }
+```
+
+`404` for anyone who does not work this show's gate.
+
 ### `POST /check-ins` (US-26)
 
 ```json
 { "code": "q3V9x...", "show_id": "0b5c..." }
 ```
 
-`show_id` is the show this gate admits. Always `200` when the ticket belongs to one of the organizer's events, so the gate app reads one field:
+`show_id` is the show this gate admits. Always `200` when the ticket belongs to an event whose gate the caller works, as its organizer or its staff, so the gate app reads one field:
 
 ```json
 { "valid": true, "checked_in_at": "2026-12-20T19:31:12+07:00",
@@ -423,7 +448,7 @@ A ticket for another show, even of the same event, is refused and stays unused:
 { "valid": false, "reason": "WRONG_SHOW" }
 ```
 
-`404` if no ticket has this code. `403` if the ticket belongs to another organizer's event.
+`404` if no ticket has this code. `403` if the caller does not work the gate of the ticket's event.
 
 ---
 
