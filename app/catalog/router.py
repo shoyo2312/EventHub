@@ -683,7 +683,18 @@ async def update_category(
     category = await session.get(TicketCategory, category_id)
     if category is None:
         raise not_found("Ticket category")
-    await _owned_show(session, category.show_id, user)
+    # Locked, so a price never changes between the admin's last look and the approval.
+    show = await _owned_show(session, category.show_id, user, lock=True)
+    event = await session.get(Event, show.event_id)
+    if body.price not in (None, category.price) and event.status not in EDITABLE:  # #50
+        raise invalid_state("Only an admin can change a price once the event is submitted.")
+    return await save_category(session, category, body)
+
+
+async def save_category(
+    session: AsyncSession, category: TicketCategory, body: CategoryPatch
+) -> TicketCategory:
+    """Commits."""
     # Tickets already sold keep their own price column, so this never rewrites history.
     for field, value in body.model_dump(exclude_none=True).items():
         setattr(category, field, value)

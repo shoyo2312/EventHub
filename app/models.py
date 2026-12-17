@@ -409,7 +409,7 @@ class AdminAction(Base):
     id: Mapped[uuid.UUID] = _pk()
     admin_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
     action: Mapped[str] = mapped_column(Text)
-    target_id: Mapped[uuid.UUID]  # an order, payment, user, event, venue or outbox row
+    target_id: Mapped[uuid.UUID]  # whichever row the action changed, such as an order
     details: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
 

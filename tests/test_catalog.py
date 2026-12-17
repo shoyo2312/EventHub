@@ -428,7 +428,9 @@ async def test_show_with_sales_cannot_be_deleted_and_revenue_keeps_paid_price(cl
     # A later price change does not rewrite revenue already earned.
     for category in sold["categories"]:
         r = await client.patch(
-            f"/ticket-categories/{category['id']}", json={"price": 9_000_000}, headers=org_h
+            f"/admin/ticket-categories/{category['id']}",
+            json={"price": 9_000_000},
+            headers=admin_h,
         )
         assert r.json()["price"] == 9_000_000
 

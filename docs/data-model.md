@@ -46,7 +46,7 @@ erDiagram
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue or an outbox row.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category or an outbox row.
 
 ---
 

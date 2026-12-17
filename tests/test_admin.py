@@ -368,7 +368,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 12
+    assert len(writes) == 13
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 
@@ -483,3 +483,41 @@ async def test_admin_fixes_the_text_of_a_published_event(client, make_user):
     assert action["details"] == {"before": {"title": "Year-End Concert"}, "after": typo}
     r = await client.patch(f"/admin/events/{uuid.uuid4()}", json=typo, headers=admin_h)
     assert r.status_code == 404
+
+
+async def test_only_an_admin_changes_prices_once_an_event_is_submitted(client, make_user):
+    org_h, event_id, show, _ = await _draft_with_one_show(client, make_user)
+    _, admin_h = await make_user("admin")
+    vip, standard = show["categories"]
+    url, admin_url = f"/ticket-categories/{vip['id']}", f"/admin/ticket-categories/{vip['id']}"
+
+    async def price() -> int:
+        detail = (await client.get(f"/events/{event_id}", headers=admin_h)).json()
+        return detail["shows"][0]["categories"][0]["price"]
+
+    assert (await client.patch(url, json={"price": 2_000_000}, headers=org_h)).is_success
+    assert (await client.post(f"/events/{event_id}/submit", headers=org_h)).is_success
+    # In review already: otherwise the admin approves a price nobody checked.
+    r = await client.patch(url, json={"price": 1}, headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    assert (await client.post(f"/admin/events/{event_id}/approve", headers=admin_h)).is_success
+    assert (await client.patch(url, json={"price": 1}, headers=org_h)).status_code == 409
+    assert await price() == 2_000_000
+    # The name stays the organizer's to fix, even from a form that sends the price back as is.
+    same = {"name": "VIP front", "price": 2_000_000}
+    assert (await client.patch(url, json=same, headers=org_h)).json()["name"] == "VIP front"
+
+    body = {"price": 2_200_000}
+    assert (await client.patch(admin_url, json=body, headers=org_h)).status_code == 403
+    r = await client.patch(admin_url, json=body, headers=admin_h)
+    assert (r.status_code, r.json()["price"]) == (200, 2_200_000)
+    assert await price() == 2_200_000
+    r = await client.get("/admin/actions", params={"target_id": vip["id"]}, headers=admin_h)
+    [action] = r.json()["items"]
+    assert action["action"] == "edit_category"
+    assert action["details"] == {"before": {"price": 2_000_000}, "after": body}
+
+    r = await client.patch(admin_url, json={"name": standard["name"]}, headers=admin_h)
+    assert r.status_code == 422  # two categories of one show with one name
+    url = f"/admin/ticket-categories/{uuid.uuid4()}"
+    assert (await client.patch(url, json=body, headers=admin_h)).status_code == 404

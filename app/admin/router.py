@@ -11,7 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
 from app.auth.security import require_role
-from app.catalog.router import EDITABLE, EventOut, EventPatch, VenueOut, venues_out
+from app.catalog.router import (
+    EDITABLE,
+    CategoryOut,
+    CategoryPatch,
+    EventOut,
+    EventPatch,
+    VenueOut,
+    save_category,
+    venues_out,
+)
 from app.db import get_session
 from app.errors import forbidden, invalid_state, not_found, validation_error
 from app.models import (
@@ -190,6 +199,25 @@ async def edit_event(
     await session.commit()
     await session.refresh(event)
     return event
+
+
+@router.patch("/ticket-categories/{category_id}", response_model=CategoryOut)
+async def edit_category(
+    category_id: uuid.UUID,
+    body: CategoryPatch,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> TicketCategory:
+    """Organizers cannot change a price once the event is submitted (#50)."""
+    category = await session.get(TicketCategory, category_id, with_for_update=True)
+    if category is None:
+        raise not_found("Ticket category")
+    after = body.model_dump(exclude_none=True)
+    if not after:
+        raise validation_error("Give a name or a price.")
+    before = {f: getattr(category, f) for f in after}
+    audit("edit_category", category_id, before=before, after=after)
+    return await save_category(session, category, body)
 
 
 @router.post("/venues", status_code=201, response_model=VenueOut)

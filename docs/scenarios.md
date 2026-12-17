@@ -74,7 +74,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 47 | Một khu ghế của venue không thuộc hạng vé nào, thuộc hai hạng, hoặc không tồn tại | ✅ 422, kèm danh sách khu của venue | — |
 | 48 | Hai hạng vé trùng tên | ✅ 422 | — |
 | 49 | ⚠️ Đổi giờ diễn của show **đã publish và đã bán vé** | Được phép, không cần duyệt lại và không báo cho người đã mua | Bắt buộc admin duyệt, hoặc gửi email báo khách qua outbox |
-| 50 | ⚠️ Đổi giá hạng vé khi show đang bán | Được phép. Vé đã bán giữ giá cũ. Khách đang giữ ghế sẽ thấy giá mới lúc thanh toán (`total` khác `estimated_total`) | Chấp nhận được. Nếu muốn chặt hơn thì khoá giá khi show đã publish |
+| 50 | Đổi giá hạng vé khi show đang bán | ✅ Từ lúc gửi duyệt, organizer nhận 409; chỉ admin đổi được bằng `PATCH /admin/ticket-categories/{id}`, có ghi nhật ký. Vé đã bán giữ giá cũ. Khách đang giữ ghế sẽ thấy giá mới lúc thanh toán (`total` khác `estimated_total`) | — |
 | 51 | Xoá show đã có đơn `PAID` | ✅ 409 `SHOW_HAS_SALES` | — |
 | 52 | Xoá show của sự kiện đã publish | ✅ 409, theo cùng quy tắc với việc thêm show | — |
 | 53 | ⚠️ Huỷ cả sự kiện hoặc một show đã bán vé (ví dụ ca sĩ ốm) | Không có tính năng này | Thêm trạng thái `CANCELLED`, đánh dấu cần hoàn tiền mọi đơn `PAID` và gửi email báo khách |

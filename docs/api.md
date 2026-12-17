@@ -121,6 +121,7 @@ Every error uses the same body:
 | POST | `/admin/events/{event_id}/approve` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/reject` | Admin | US-04 |
 | PATCH | `/admin/events/{event_id}` | Admin | US-04 |
+| PATCH | `/admin/ticket-categories/{category_id}` | Admin | US-03 |
 | GET | `/admin/orders` | Admin | US-22 |
 | GET | `/admin/orders/{order_id}` | Admin | US-22 |
 | POST | `/admin/orders/{order_id}/resend-tickets` | Admin | US-24 |
@@ -372,7 +373,7 @@ Every section of the venue must be assigned to exactly one category (`422 VALIDA
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
-Updates `name` or `price`. Tickets already sold keep the price they were bought at.
+Updates `name` or `price`. The price can change only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`: after that an admin changes it. Tickets already sold keep the price they were bought at.
 
 ### `GET /shows/{show_id}/revenue` (US-08)
 
@@ -605,6 +606,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED`. `409 INVALID_STATE` when every show has already started |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
 | `PATCH /admin/events/{event_id}` | Fixes the `title` or `description` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
+| `PATCH /admin/ticket-categories/{category_id}` | Changes the `name` or `price` of a category, at any time. Orders already placed keep their total; a customer who holds a seat pays the new price at checkout. The old and new values are kept in the audit log |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
@@ -619,7 +621,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
 | `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
-| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
+| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
 Any transition not allowed by the state machines returns `409 INVALID_STATE`.
 

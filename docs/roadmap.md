@@ -173,7 +173,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
-- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #24, #28, #36, #58, #59, #62 xong
+- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #24, #28, #36, #50, #58, #59, #62 xong
 - [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
@@ -1291,7 +1291,7 @@ Mỗi dòng là một commit kèm một test.
 | #24 | Đổi role không làm mất vé | `GET /orders/{id}`, `/me/orders`, `/me/tickets` dùng `get_current_user` thay cho `require_role("customer")`. Dữ liệu đã lọc theo chủ sở hữu |
 | #28 | Tìm thành phố không phân biệt hoa thường | So `lower(venues.city)`, đổi index `ix_venues_city` sang `lower(city)`. Thêm `GET /cities` để frontend dùng danh sách chọn |
 | #36 | Sửa lỗi chính tả sau khi publish | **Đã làm.** `PATCH /admin/events/{id}` cho `title` và `description`, có ghi nhật ký |
-| #50 | Đổi giá khi đang bán | Organizer bị chặn đổi giá khi sự kiện đã publish; admin đổi được |
+| #50 | Đổi giá khi đang bán | **Đã làm.** Organizer bị chặn đổi giá ngay từ lúc gửi duyệt, nếu không admin có thể duyệt một mức giá chưa ai xem. Admin đổi được bằng `PATCH /admin/ticket-categories/{id}` |
 | #58 | Venue quá lớn | **Đã làm.** Tổng số ghế tối đa 100.000, kiểm tra trong `VenueIn` |
 | #59 | Sửa venue nhập sai | **Đã làm.** `DELETE /admin/venues/{id}` khi chưa show nào dùng. Sửa bằng cách xoá rồi tạo lại. Venue bị khoá dòng trong lúc xoá, nên một show đang được thêm vào nó hoặc được thấy và nhận 409, hoặc phải chờ rồi hỏng vì khoá ngoại |
 | #62 | Duyệt sự kiện toàn show đã qua | **Đã làm.** `approve` trả 409 nếu không còn show nào ở tương lai |
@@ -1302,7 +1302,7 @@ Mỗi dòng là một commit kèm một test.
 - [x] #23: hai admin hạ quyền nhau cùng lúc thì đúng một người thành công.
 - [x] #24: khách có vé được nâng thành organizer vẫn mở được `/me/tickets`.
 - [x] #28: `city=hanoi` tìm ra show ở `Hanoi`.
-- [ ] #36, #50: organizer bị từ chối; admin làm được và có dòng trong `admin_actions`.
+- [x] #36, #50: organizer bị từ chối; admin làm được và có dòng trong `admin_actions`.
 - [x] #58: venue 100.001 ghế nhận 422.
 - [x] #59: xoá venue đang có show nhận 409.
 - [x] #62: sự kiện chỉ có show đã qua nhận 409.
