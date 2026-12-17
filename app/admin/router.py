@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
 from app.auth.security import require_role
-from app.catalog.router import EventOut, VenueOut, venues_out
+from app.catalog.router import EDITABLE, EventOut, EventPatch, VenueOut, venues_out
 from app.db import get_session
 from app.errors import forbidden, invalid_state, not_found, validation_error
 from app.models import (
@@ -165,6 +165,30 @@ async def reject(
     event = await _review(session, event_id, status="REJECTED", reject_reason=body.reason)
     audit("reject_event", event_id, reason=body.reason)
     await session.commit()
+    return event
+
+
+@router.patch("/events/{event_id}", response_model=EventOut)
+async def edit_event(
+    event_id: uuid.UUID,
+    body: EventPatch,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> Event:
+    """Fixes a typo without another review (#36). Organizers edit their own drafts."""
+    event = await session.get(Event, event_id, with_for_update=True)
+    if event is None:
+        raise not_found("Event")
+    if event.status in EDITABLE:
+        raise invalid_state("The organizer can still edit this event.")
+    after = body.model_dump(exclude_none=True)
+    if not after:
+        raise validation_error("Give a title or a description.")
+    audit("edit_event", event_id, before={f: getattr(event, f) for f in after}, after=after)
+    for field, value in after.items():
+        setattr(event, field, value)
+    await session.commit()
+    await session.refresh(event)
     return event
 
 

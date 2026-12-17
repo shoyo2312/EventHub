@@ -13,7 +13,7 @@ from app.models import Event, Outbox, Seat, Show, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import seat_map
-from tests.test_catalog import CATEGORIES, VENUE, in_days, make_event, make_venue
+from tests.test_catalog import CATEGORIES, VENUE, in_days, make_event, make_venue, publish
 from tests.test_payments import (
     capture_emails,
     checkout,
@@ -368,7 +368,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 11
+    assert len(writes) == 12
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 
@@ -461,3 +461,25 @@ async def test_event_whose_shows_have_all_started_is_not_approved(client, make_u
         f"/admin/events/{event_id}/reject", json={"reason": "Too late"}, headers=admin_h
     )
     assert r.json()["status"] == "REJECTED"  # the way out
+
+
+async def test_admin_fixes_the_text_of_a_published_event(client, make_user):
+    org_h, event_id, _, _ = await _draft_with_one_show(client, make_user)
+    _, admin_h = await make_user("admin")
+    url, typo = f"/admin/events/{event_id}", {"title": "Year-End Concert 2026"}
+    assert (await client.patch(url, json=typo, headers=admin_h)).status_code == 409  # a draft
+    await publish(client, event_id, org_h, admin_h)
+
+    assert (await client.patch(f"/events/{event_id}", json=typo, headers=org_h)).status_code == 409
+    assert (await client.patch(url, json=typo, headers=org_h)).status_code == 403
+    assert (await client.patch(url, json={}, headers=admin_h)).status_code == 422
+    r = await client.patch(url, json=typo, headers=admin_h)
+    assert (r.status_code, r.json()["status"]) == (200, "PUBLISHED")  # no second review
+    assert (await client.get(f"/events/{event_id}")).json()["title"] == typo["title"]
+
+    r = await client.get("/admin/actions", params={"target_id": event_id}, headers=admin_h)
+    action = r.json()["items"][0]
+    assert action["action"] == "edit_event"
+    assert action["details"] == {"before": {"title": "Year-End Concert"}, "after": typo}
+    r = await client.patch(f"/admin/events/{uuid.uuid4()}", json=typo, headers=admin_h)
+    assert r.status_code == 404

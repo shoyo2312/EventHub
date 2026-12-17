@@ -120,6 +120,7 @@ Every error uses the same body:
 | GET | `/admin/events` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/approve` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/reject` | Admin | US-04 |
+| PATCH | `/admin/events/{event_id}` | Admin | US-04 |
 | GET | `/admin/orders` | Admin | US-22 |
 | GET | `/admin/orders/{order_id}` | Admin | US-22 |
 | POST | `/admin/orders/{order_id}/resend-tickets` | Admin | US-24 |
@@ -603,6 +604,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED`. `409 INVALID_STATE` when every show has already started |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
+| `PATCH /admin/events/{event_id}` | Fixes the `title` or `description` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |

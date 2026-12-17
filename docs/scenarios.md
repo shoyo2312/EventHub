@@ -60,7 +60,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 33 | Tạo sự kiện | ✅ Trạng thái `DRAFT` | — |
 | 34 | Sửa sự kiện `DRAFT` hoặc `REJECTED` | ✅ Sửa sự kiện `REJECTED` sẽ đưa nó về `DRAFT` | — |
 | 35 | Sửa sự kiện `PENDING_REVIEW` hoặc `PUBLISHED` | ✅ 409 `INVALID_STATE` | — |
-| 36 | ⚠️ Sự kiện đã publish bị gõ sai tiêu đề | Không có cách nào sửa | Cho sửa tiêu đề và mô tả rồi tự gửi duyệt lại, hoặc để admin sửa |
+| 36 | Sự kiện đã publish bị gõ sai tiêu đề | ✅ Admin sửa tiêu đề và mô tả bằng `PATCH /admin/events/{id}`, nhật ký giữ cả bản cũ và mới. Không phải duyệt lại | — |
 | 37 | Sửa hoặc xem sự kiện của organizer khác | ✅ 404 nếu sự kiện chưa publish, 403 nếu đã publish | — |
 | 38 | Poster là JPEG, PNG hoặc WebP, tối đa 5 MB | ✅ Nhận diện bằng nội dung file chứ không bằng tên file. Sự kiện quay về `DRAFT` | — |
 | 39 | Poster lớn hơn 5 MB, hoặc là file `.exe` đổi tên thành `.jpg` | ✅ 422 `FILE_TOO_LARGE` hoặc `UNSUPPORTED_FILE` | — |
