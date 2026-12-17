@@ -194,7 +194,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409. (đã sửa) Hoàn tiền thì khách nhận email `OrderRefunded`. Mọi thao tác của admin được ghi vào `admin_actions` kèm người làm, xem qua `GET /admin/actions?target_id=` | — |
 | 133 | Xem và đóng giao dịch `UNMATCHED` hoặc `DUPLICATE_PAYMENT` | ✅ (đã test thật). (đã sửa) Chỉ giao dịch bị gắn cờ mới có `refund_amount`. Với `?flagged=false`, giao dịch bình thường mang `null` thay vì số tiền | — |
 | 134 | **Khách gõ sai mã, admin biết đơn nào là đúng** | ✅ (đã sửa) `POST /admin/payments/{id}/apply {order_id, note}` gắn giao dịch `UNMATCHED` vào đơn rồi xử lý như webhook: đủ tiền thì `PAID` và phát vé, dư thì `OVERPAID`, đơn đã hết hạn thì đi theo luồng chuyển muộn. Hai admin cùng gắn thì chỉ một người thành công. Ghi chú lúc gắn được giữ lại: khi đóng giao dịch sau đó, ghi chú mới được nối xuống dòng | — |
-| 135 | ⚠️ Khách chuyển thiếu 1.000 đ, admin muốn chấp nhận | Không làm được, vì ghế đã nhả và không có nút "chấp nhận" | Thêm thao tác chấp nhận nếu ghế còn trống |
+| 135 | Khách chuyển thiếu 1.000 đ, admin muốn chấp nhận | ✅ `POST /admin/orders/{id}/accept` bán lại đúng ghế cũ và phát vé. Ghế đã mất, show đã diễn hoặc khách vượt 8 vé thì 409, đơn vẫn chờ hoàn tiền | — |
 | 136 | ⚠️ Hoàn tiền | Chỉ ghi trạng thái. Admin phải tự chuyển khoản. Khách nhận email `MoneyToReturn` đề nghị trả lời kèm số tài khoản; hệ thống không lưu số tài khoản | SePay chỉ đọc giao dịch tiền vào, không chuyển tiền ra. Muốn tự động cần cổng thanh toán có API hoàn tiền. Lưu số tài khoản trong hệ thống (roadmap 3.8) phải hỏi luật trước |
 
 ## 12. Phát vé và gửi email (outbox)

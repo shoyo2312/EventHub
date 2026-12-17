@@ -271,13 +271,7 @@ async def cancel_order(
 ) -> OrderOut:
     """The buyer gives up an unpaid order, and its seats go back on sale at once (#80). Money
     that arrives later goes through the usual late-transfer path."""
-    # The same row lock as confirm_payment: a transfer and a cancel never interleave.
-    order = await session.scalar(
-        select(Order)
-        .where(Order.id == order_id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
+    order = await _lock_order(session, order_id)
     if order is None or order.user_id != user.id:
         raise not_found("Order")
     if order.status != "PENDING":
@@ -291,6 +285,19 @@ async def cancel_order(
 
 
 # ---------- confirming payments ----------
+
+
+async def _lock_order(session: AsyncSession, order_id: uuid.UUID) -> Order | None:
+    """A transfer, a buyer's cancel and an admin's accept take this lock first, so they never
+    interleave."""
+    # populate_existing: a caller that already loaded the order would otherwise get its
+    # stale copy back, and could sell an order another transfer has just paid.
+    return await session.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
 
 
 async def _release(session: AsyncSession, order: Order, order_status: str) -> None:
@@ -348,14 +355,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     reconciliation and with another transfer for the same order, so each one sums the
     transfers committed before it.
     """
-    # populate_existing: a caller that already loaded the order would otherwise get its
-    # stale copy back, and could sell an order another transfer has just paid.
-    order = await session.scalar(
-        select(Order)
-        .where(Order.id == order_id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
+    order = await _lock_order(session, order_id)
     if order.status not in ("PENDING", "EXPIRED"):
         # Already paid or flagged: this is a second, separate transfer. Refunded by hand.
         return "DUPLICATE_PAYMENT"
@@ -387,12 +387,38 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         _mark_paid(session, order, received)
         return surplus or "CONFIRMED"
 
-    # Late transfer: the hold expired and its seats were released. Sell the seats it asked
-    # for if the show has not started, they are still free and the customer stays within
-    # the limit. (A PENDING order paid before its deadline is sold even if the show has
+    # Late transfer. (A PENDING order paid before its deadline is sold even if the show has
     # just started: its seats were held for it.)
-    if await _show_started(session, order.show_id):
+    if not await _sell_released_seats(session, order):
         return _needs_refund(session, order, received)
+    _mark_paid(session, order, received)
+    return surplus or "LATE_CONFIRMED"
+
+
+async def accept_short_order(session: AsyncSession, order_id: uuid.UUID) -> Order:
+    """Sells a NEEDS_REVIEW order as if it had been paid in full (#135). The caller commits."""
+    order = await _lock_order(session, order_id)
+    if order is None:
+        raise not_found("Order")
+    if order.status != "NEEDS_REVIEW":
+        raise invalid_state("Only NEEDS_REVIEW orders can be accepted.")
+    if not await _sell_released_seats(session, order):
+        raise invalid_state(
+            "Its seats can no longer be sold to this customer: they are taken, the show has"
+            " started, or the customer has too many tickets. Refund the order."
+        )
+    # The total, not what arrived: money sent after the order was flagged is flagged on its
+    # own transfer, and must not be announced as a surplus here as well.
+    _mark_paid(session, order, order.total)
+    return order
+
+
+async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
+    """For an order whose hold expired and released its seats: sells it those same seats if
+    the show has not started, they are all still free and the customer stays within the limit.
+    Otherwise changes nothing."""
+    if await _show_started(session, order.show_id):
+        return False
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
     taken = await session.scalar(
@@ -403,7 +429,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         )
     )
     if taken + hold.qty > TICKET_LIMIT:
-        return _needs_refund(session, order, received)
+        return False
     seats = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
     free = (
         select(ShowSeat.seat_id)
@@ -427,7 +453,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     ).all()
     if len(sold) < hold.qty:
         await savepoint.rollback()
-        return _needs_refund(session, order, received)
+        return False
     await savepoint.commit()
     await session.execute(
         update(Hold)
@@ -435,8 +461,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         .values(status="CONFIRMED")
         .execution_options(synchronize_session=False)
     )
-    _mark_paid(session, order, received)
-    return surplus or "LATE_CONFIRMED"
+    return True
 
 
 async def record_payment(session: AsyncSession, transfer: Transfer) -> str | None:

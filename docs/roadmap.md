@@ -173,7 +173,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
-- [ ] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡 · #23, #24, #28, #36, #50, #58, #59, #62 xong
+- [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
 - [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
@@ -1288,15 +1288,15 @@ Mỗi dòng là một commit kèm một test.
 | # | Luật mới | Cách làm |
 | --- | --- | --- |
 | #23 | Không hạ quyền admin cuối cùng | **Đã làm.** Admin không gỡ được quyền admin của chính mình (409). Khi gỡ quyền người khác, `set_role` khoá mọi dòng admin theo thứ tự `id`. Trong hai admin gỡ quyền nhau cùng lúc, người đến sau thấy mình không còn là admin và nhận 403. Người gỡ quyền luôn là một admin khác, nên luôn còn ít nhất một admin. Vì vậy không cần đếm và không cần mã `LAST_ADMIN` |
-| #24 | Đổi role không làm mất vé | `GET /orders/{id}`, `/me/orders`, `/me/tickets` dùng `get_current_user` thay cho `require_role("customer")`. Dữ liệu đã lọc theo chủ sở hữu |
-| #28 | Tìm thành phố không phân biệt hoa thường | So `lower(venues.city)`, đổi index `ix_venues_city` sang `lower(city)`. Thêm `GET /cities` để frontend dùng danh sách chọn |
+| #24 | Đổi role không làm mất vé | **Đã làm.** `GET /orders/{id}`, `/me/orders`, `/me/tickets` dùng `get_current_user` thay cho `require_role("customer")`. Dữ liệu đã lọc theo chủ sở hữu |
+| #28 | Tìm thành phố không phân biệt hoa thường | **Đã làm.** So `lower(venues.city)`, đổi index `ix_venues_city` sang `lower(city)`. Thêm `GET /cities` để frontend dùng danh sách chọn |
 | #36 | Sửa lỗi chính tả sau khi publish | **Đã làm.** `PATCH /admin/events/{id}` cho `title` và `description`, có ghi nhật ký |
 | #50 | Đổi giá khi đang bán | **Đã làm.** Organizer bị chặn đổi giá ngay từ lúc gửi duyệt, nếu không admin có thể duyệt một mức giá chưa ai xem. Admin đổi được bằng `PATCH /admin/ticket-categories/{id}` |
 | #58 | Venue quá lớn | **Đã làm.** Tổng số ghế tối đa 100.000, kiểm tra trong `VenueIn` |
 | #59 | Sửa venue nhập sai | **Đã làm.** `DELETE /admin/venues/{id}` khi chưa show nào dùng. Sửa bằng cách xoá rồi tạo lại. Venue bị khoá dòng trong lúc xoá, nên một show đang được thêm vào nó hoặc được thấy và nhận 409, hoặc phải chờ rồi hỏng vì khoá ngoại |
 | #62 | Duyệt sự kiện toàn show đã qua | **Đã làm.** `approve` trả 409 nếu không còn show nào ở tương lai |
 | | Khách sửa được họ tên của mình (quyền chỉnh sửa dữ liệu, [7.2](#72-pháp-lý-và-kế-toán)) | **Đã làm.** `PATCH /me` `{full_name}` |
-| #135 | Chấp nhận đơn chuyển thiếu | `POST /admin/orders/{id}/accept` `{note}` cho đơn `NEEDS_REVIEW`: thử bán lại đúng ghế cũ như luồng chuyển muộn. Ghế đã mất thì 409 |
+| #135 | Chấp nhận đơn chuyển thiếu | **Đã làm.** `POST /admin/orders/{id}/accept` `{note}` cho đơn `NEEDS_REVIEW`: thử bán lại đúng ghế cũ như luồng chuyển muộn. Ghế đã mất thì 409 |
 
 **Kiểm tra.** Test của từng dòng phải chứng minh:
 - [x] #23: hai admin hạ quyền nhau cùng lúc thì đúng một người thành công.
@@ -1306,7 +1306,7 @@ Mỗi dòng là một commit kèm một test.
 - [x] #58: venue 100.001 ghế nhận 422.
 - [x] #59: xoá venue đang có show nhận 409.
 - [x] #62: sự kiện chỉ có show đã qua nhận 409.
-- [ ] #135: ghế còn trống thì đơn thành `PAID` và có vé; ghế đã bán thì 409, trạng thái đơn không đổi.
+- [x] #135: ghế còn trống thì đơn thành `PAID` và có vé; ghế đã bán thì 409, trạng thái đơn không đổi.
 
 **Đạt khi** cả mười dòng có test, và `scenarios.md` đã cập nhật.
 

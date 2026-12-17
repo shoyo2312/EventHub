@@ -39,7 +39,7 @@ from app.models import (
     User,
     Venue,
 )
-from app.payments.router import confirm_payment, money_to_return
+from app.payments.router import accept_short_order, confirm_payment, money_to_return
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 from app.ticketing.router import SeatLabel, TicketOut, email_tickets_again, order_tickets
 
@@ -565,6 +565,22 @@ async def refund_order(
     session: AsyncSession = Depends(get_session),
 ) -> AdminOrderOut:
     return await _close_order(session, audit, order_id, body.note, FLAGGED_ORDERS, "REFUNDED")
+
+
+@router.post("/orders/{order_id}/accept", response_model=AdminOrderOut)
+async def accept_order(
+    order_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> AdminOrderOut:
+    """For a customer a little short, such as a bank fee: they get their seats and tickets."""
+    order = await accept_short_order(session, order_id)
+    order.resolution_note = body.note
+    [out] = await _orders_out(session, [order])
+    audit("accept_order", order_id, note=body.note, short=out.total - out.amount_received)
+    await session.commit()
+    return out
 
 
 @router.post("/orders/{order_id}/resolve", response_model=AdminOrderOut)

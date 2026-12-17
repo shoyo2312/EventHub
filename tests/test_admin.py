@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Event, Outbox, Seat, Show, User
+from app.models import Event, Order, Outbox, Seat, Show, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import seat_map
@@ -368,7 +368,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 13
+    assert len(writes) == 14
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 
@@ -521,3 +521,85 @@ async def test_only_an_admin_changes_prices_once_an_event_is_submitted(client, m
     assert r.status_code == 422  # two categories of one show with one name
     url = f"/admin/ticket-categories/{uuid.uuid4()}"
     assert (await client.patch(url, json=body, headers=admin_h)).status_code == 404
+
+
+async def _flagged_short(client, make_user, monkeypatch, show, seats) -> tuple[dict, dict]:
+    """An order 1,000 VND short when it expired: NEEDS_REVIEW, its seats back on sale."""
+    no_transfers(monkeypatch)
+    _, h = await make_user()
+    order = await checkout(client, h, show, seats)
+    await webhook(client, order["total"] - 1_000, order["payment"]["reference"])
+    await overdue(order["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    assert await order_status(order) == "NEEDS_REVIEW"
+    return order, h
+
+
+async def order_status(order: dict) -> str:
+    return await db(select(Order.status).where(Order.id == uuid.UUID(order["id"])))
+
+
+async def test_admin_accepts_an_order_paid_a_little_short(
+    client, make_user, published, monkeypatch
+):
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order, h = await _flagged_short(client, make_user, monkeypatch, show, seats[:2])
+    # The rest, sent too late to count by itself: flagged, and still flagged afterwards.
+    await webhook(client, 1_000, order["payment"]["reference"])
+    url, note = f"/admin/orders/{order['id']}/accept", {"note": "1,000 VND bank fee"}
+
+    r = await client.post(url, json=note, headers=admin_h)
+    assert r.status_code == 200, r.text
+    accepted = r.json()
+    assert (accepted["status"], accepted["resolution_note"]) == ("PAID", note["note"])
+    assert accepted["amount_received"] == order["total"] - 1_000
+    await worker.issue_tickets()
+    assert len((await client.get("/me/tickets", headers=h)).json()["items"]) == 2
+    assert [s["status"] for s in await seat_map(client, show)][:3] == ["SOLD", "SOLD", "AVAILABLE"]
+    # No email about a surplus that does not exist.
+    assert [reason for reason, _ in await money_to_return()] == [
+        "DUPLICATE_PAYMENT",
+        "EXPIRED_SHORT",
+    ]
+    r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
+    [action] = r.json()["items"]
+    assert (action["action"], action["details"]) == ("accept_order", note | {"short": 1_000})
+    assert (await client.post(url, json=note, headers=admin_h)).status_code == 409  # once
+
+
+async def test_short_order_is_not_accepted_without_its_seats(
+    client, make_user, published, monkeypatch
+):
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order, _ = await _flagged_short(client, make_user, monkeypatch, show, seats[:2])
+    await pay(client, await checkout(client, (await make_user())[1], show, seats[1:2]))
+    url, note = f"/admin/orders/{order['id']}/accept", {"note": "1,000 VND bank fee"}
+
+    r = await client.post(url, json=note, headers=admin_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    assert await order_status(order) == "NEEDS_REVIEW"  # still there to refund
+    # The seat that was free did not go along.
+    assert [s["status"] for s in await seat_map(client, show)][:2] == ["AVAILABLE", "SOLD"]
+
+    started, _ = await _flagged_short(client, make_user, monkeypatch, show, seats[2:3])
+    await start_show(show)
+    r = await client.post(f"/admin/orders/{started['id']}/accept", json=note, headers=admin_h)
+    assert r.status_code == 409
+    r = await client.post(f"/admin/orders/{uuid.uuid4()}/accept", json=note, headers=admin_h)
+    assert r.status_code == 404
+
+
+async def test_one_order_is_never_both_accepted_and_refunded(
+    client, make_user, published, monkeypatch
+):
+    show, admin_h = published["show_id"], published["admin"]
+    for seat in (await seat_map(client, show))[:5]:
+        order, _ = await _flagged_short(client, make_user, monkeypatch, show, [seat["seat_id"]])
+        url, note = f"/admin/orders/{order['id']}", {"note": "which one?"}
+        both = await asyncio.gather(
+            client.post(f"{url}/accept", json=note, headers=admin_h),
+            client.post(f"{url}/refund", json=note, headers=admin_h),
+        )
+        assert sorted(r.status_code for r in both) == [200, 409]

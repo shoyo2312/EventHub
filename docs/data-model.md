@@ -215,7 +215,7 @@ The seats a hold asked for. Written when the hold is created. Only `price` is fi
 | `payment_reference` | `text` | NOT NULL, UNIQUE | Short random code, for example `EVH7K2P9QX`, put in the bank transfer content (US-20, US-21) |
 | `idempotency_key` | `text` | NOT NULL | From the `Idempotency-Key` header (US-20) |
 | `paid_at` | `timestamptz` | NULL | |
-| `resolution_note` | `text` | NULL | Written by an admin when resolving or refunding (US-22) |
+| `resolution_note` | `text` | NULL | Written by an admin when accepting, resolving or refunding (US-22) |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 
 UNIQUE (`user_id`, `idempotency_key`).

@@ -59,7 +59,7 @@ stateDiagram-v2
 | `PAYING` | `PAYING` | Reconciliation finds no transfer yet, or only part of the total. Deadline plus 2 minutes, at most 3 times | US-22, US-23 |
 | `PAYING` | `CONFIRMED` | `confirm_payment` from the webhook or reconciliation, once the transfers reach the total | US-21, US-23 |
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
-| `EXPIRED` | `CONFIRMED` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
+| `EXPIRED` | `CONFIRMED` | Late transfer, or an admin accepting a short order, before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 
 Notes:
 
@@ -80,6 +80,7 @@ stateDiagram-v2
     EXPIRED --> PAID: late transfer before the show, seats free, within limit
     EXPIRED --> NEEDS_REFUND: late transfer, show started, seats gone or over limit
     EXPIRED --> NEEDS_REVIEW: late transfer, short of the total
+    NEEDS_REVIEW --> PAID: admin accepts, show not started, seats free, within limit
     NEEDS_REVIEW --> REFUNDED: admin refunds
     NEEDS_REVIEW --> RESOLVED: admin closes without refund
     NEEDS_REFUND --> REFUNDED: admin refunds
@@ -99,6 +100,7 @@ stateDiagram-v2
 | `EXPIRED` | `PAID` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 | `EXPIRED` | `NEEDS_REFUND` | Late transfer, but the show has started, the seats are sold or the limit would be exceeded | US-22 |
 | `EXPIRED` | `NEEDS_REVIEW` | Late transfer short of the order total | US-22 |
+| `NEEDS_REVIEW` | `PAID` | Admin accepts an order paid a little short with `POST /admin/orders/{id}/accept`. The seats are sold by the same rules as a late transfer; if they cannot be, `409` and nothing changes | US-22 |
 | `NEEDS_REVIEW` | `REFUNDED` | Admin marks the money as returned | US-22 |
 | `NEEDS_REVIEW` | `RESOLVED` | Admin closes the case without a refund | US-22 |
 | `NEEDS_REFUND` | `REFUNDED` | Admin marks the money as returned | US-22 |
