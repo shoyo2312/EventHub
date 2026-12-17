@@ -114,7 +114,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 77 | Thiếu header `Idempotency-Key` | ✅ 422 | — |
 | 78 | Bỏ ghế đang giữ (`DELETE /holds/{id}`) | ✅ 204, ghế mở bán lại ngay | — |
 | 79 | Bỏ ghế khi đã checkout (`PAYING`) | ✅ 409 `HOLD_NOT_ACTIVE` | — |
-| 80 | ⚠️ Đã checkout rồi muốn đổi ghế | Bị kẹt: không bỏ được lượt giữ, không giữ ghế mới được. Phải chờ tối đa 5 + 3×2 = **11 phút** | Thêm `POST /orders/{id}/cancel` để đưa đơn `PENDING` về `EXPIRED`. Nếu khách lỡ chuyển tiền thì luồng chuyển khoản muộn sẽ xử lý |
+| 80 | Đã checkout rồi muốn đổi ghế | ✅ `POST /orders/{id}/cancel` đưa đơn `PENDING` về `EXPIRED` (hoặc `NEEDS_REVIEW` nếu đã nhận một phần tiền), ghế trống lại ngay. Tiền tới sau đi theo luồng chuyển khoản muộn | — |
 | 81 | Xem lượt giữ đã quá hạn | ✅ Hiện `EXPIRED` ngay, không đợi worker dọn | — |
 | 82 | Xem hoặc bỏ lượt giữ của người khác | ✅ 404 | — |
 | 83 | ⚠️ Bot hoặc nhiều tài khoản giữ hết ghế rồi bỏ đó (giữ chỗ để đầu cơ) | Mỗi tài khoản giữ được 8 ghế trong 10 phút, tối đa 10 lần giữ mỗi phút. Show bật hàng chờ ảo chỉ cho vào theo tốc độ cố định. Mỗi IP đăng ký được tối đa 30 tài khoản mỗi giờ. Nhiều tài khoản qua nhiều IP vẫn lách được | Xác minh email khi đăng ký, dùng CAPTCHA khi mở bán |
@@ -253,6 +253,6 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 6. ~~**#108:** Không kiểm tra tài khoản nhận tiền.~~ Đã sửa.
 7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.
 
-**Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), ~~#121 (báo khách khi đơn có vấn đề)~~ đã sửa, #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
+**Trải nghiệm người dùng:** ~~#80 (đổi ghế sau khi checkout)~~ đã sửa, ~~#121 (báo khách khi đơn có vấn đề)~~ đã sửa, ~~#24 (đổi role làm mất quyền xem vé)~~ đã sửa, #140 và #143 (email và worker không có giám sát).
 
 **Bảo mật và vận hành:** ~~#17 (thu hồi token)~~ đã sửa, #83 (bot giữ chỗ, Phase F), #43 (giới hạn kích thước body).

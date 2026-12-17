@@ -109,6 +109,7 @@ Every error uses the same body:
 | DELETE | `/holds/{hold_id}` | Owning customer | US-12 |
 | POST | `/orders` | Customer | US-20 |
 | GET | `/orders/{order_id}` | The buyer, whatever their role now | US-20, US-21 |
+| POST | `/orders/{order_id}/cancel` | The buyer | |
 | GET | `/me/orders` | Any user, their own | US-25 |
 | GET | `/me/tickets` | Any user, their own | US-25 |
 | POST | `/payments/sepay/webhook` | SePay (signed) | US-21, US-22 |
@@ -540,6 +541,12 @@ The client polls this every few seconds after showing the QR code.
 ```
 
 Tickets are created by a background worker. For a few seconds after `PAID`, `tickets` can be empty. Clients keep polling until it is not.
+
+### `POST /orders/{order_id}/cancel`
+
+For a customer who checked out and wants other seats. Only a `PENDING` order can be cancelled. Its seats go back on sale at once, and the customer can hold others right away.
+
+`200` with the order, as `GET /orders/{order_id}` returns it: `EXPIRED`, or `NEEDS_REVIEW` if part of the money already arrived (that part is refunded by hand, and the customer gets an email). A transfer that arrives later is handled as a late transfer: if the seats are still free, the order is sold after all. `404 NOT_FOUND` for someone else's order. `409 INVALID_STATE` once the order is no longer `PENDING`.
 
 ### `GET /me/orders` and `GET /me/tickets` (US-25)
 

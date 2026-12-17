@@ -201,6 +201,7 @@ async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
 # Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
 MONEY_REASONS = {
     "EXPIRED_SHORT": "đơn đã hết hạn trước khi nhận đủ tiền",
+    "CANCELLED_SHORT": "bạn đã huỷ đơn trước khi chuyển đủ tiền",
     "AMOUNT_MISMATCH": "tiền đến sau khi đơn hết hạn và không đủ tổng tiền của đơn",
     "NEEDS_REFUND": "tiền đến sau khi đơn hết hạn, lúc ghế đã không còn giữ được cho bạn",
     "DUPLICATE_PAYMENT": "đơn này đã được thanh toán hoặc đã đóng trước đó",

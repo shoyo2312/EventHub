@@ -263,6 +263,33 @@ async def get_order(
     return await _order_out(session, order)
 
 
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(
+    order_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> OrderOut:
+    """The buyer gives up an unpaid order, and its seats go back on sale at once (#80). Money
+    that arrives later goes through the usual late-transfer path."""
+    # The same row lock as confirm_payment: a transfer and a cancel never interleave.
+    order = await session.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if order is None or order.user_id != user.id:
+        raise not_found("Order")
+    if order.status != "PENDING":
+        raise invalid_state("Only an order still waiting for payment can be cancelled.")
+    received = await _received(session, order.id)
+    await _release(session, order, "NEEDS_REVIEW" if received else "EXPIRED")
+    if received:
+        money_to_return(session, order.id, received, "CANCELLED_SHORT")
+    await session.commit()
+    return await _order_out(session, order)
+
+
 # ---------- confirming payments ----------
 
 

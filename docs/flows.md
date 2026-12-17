@@ -75,8 +75,8 @@ Notes:
 stateDiagram-v2
     [*] --> PENDING: checkout
     PENDING --> PAID: transfers reach the total
-    PENDING --> NEEDS_REVIEW: part paid, 3 extensions pass
-    PENDING --> EXPIRED: no transfer after 3 extensions
+    PENDING --> NEEDS_REVIEW: part paid, 3 extensions pass or the buyer cancels
+    PENDING --> EXPIRED: no transfer after 3 extensions, or the buyer cancels
     EXPIRED --> PAID: late transfer before the show, seats free, within limit
     EXPIRED --> NEEDS_REFUND: late transfer, show started, seats gone or over limit
     EXPIRED --> NEEDS_REVIEW: late transfer, short of the total
@@ -94,6 +94,8 @@ stateDiagram-v2
 | `PENDING` | `PAID` | `confirm_payment`, once the transfers for the order reach its total. A surplus is flagged as `OVERPAID` on the transfer that crossed it. An admin applying an `UNMATCHED` transfer to the order goes through the same function | US-21, US-22, US-23 |
 | `PENDING` | `NEEDS_REVIEW` | Reconciliation expires the order after 3 extensions with only part of the total received | US-22, US-23 |
 | `PENDING` | `EXPIRED` | Reconciliation finds no transfer after 3 extensions | US-23 |
+| `PENDING` | `EXPIRED` | The buyer cancels with `POST /orders/{id}/cancel` before any transfer arrived. The seats go back on sale at once. A transfer that comes after takes the late-transfer path below | |
+| `PENDING` | `NEEDS_REVIEW` | The buyer cancels after part of the total arrived. That part is refunded by hand (`MoneyToReturn`, reason `CANCELLED_SHORT`) | |
 | `EXPIRED` | `PAID` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 | `EXPIRED` | `NEEDS_REFUND` | Late transfer, but the show has started, the seats are sold or the limit would be exceeded | US-22 |
 | `EXPIRED` | `NEEDS_REVIEW` | Late transfer short of the order total | US-22 |

@@ -850,3 +850,58 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
     assert await db(select(PaymentEvent.outcome)) == "LATE_CONFIRMED"
+
+
+async def seat_status(show_id, seat_id) -> str:
+    return await db(
+        select(ShowSeat.status).where(ShowSeat.show_id == show_id, ShowSeat.seat_id == seat_id)
+    )
+
+
+async def test_cancelled_order_gives_the_seats_back_at_once(client, make_user, show):
+    _, h = await make_user()
+    _, stranger_h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:2])
+
+    # Someone else's order: as if it did not exist.
+    r = await client.post(f"/orders/{order['id']}/cancel", headers=stranger_h)
+    assert r.status_code == 404
+    r = await client.post(f"/orders/{order['id']}/cancel", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "EXPIRED"
+    assert [await seat_status(show, s) for s in seats[:2]] == ["AVAILABLE"] * 2
+    # No waiting for the hold to expire before choosing other seats.
+    assert (await hold(client, h, show, seats[2:4])).status_code == 201
+
+    r = await client.post(f"/orders/{order['id']}/cancel", headers=h)
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "INVALID_STATE"
+
+
+async def test_cancelling_a_partly_paid_order_asks_for_a_refund(client, make_user, show):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    await webhook(client, order["total"] // 2, f"{order['payment']['reference']} chuyen tien")
+
+    r = await client.post(f"/orders/{order['id']}/cancel", headers=h)
+    assert r.json()["status"] == "NEEDS_REVIEW"
+    payload = await db(select(Outbox.payload).where(Outbox.event_type == "MoneyToReturn"))
+    assert payload["amount"] == order["total"] // 2
+    assert payload["reason"] == "CANCELLED_SHORT"
+
+
+async def test_cancel_and_payment_at_the_same_moment(client, make_user, show):
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    for seat in seats[:5]:
+        _, h = await make_user()
+        order = await checkout(client, h, show, [seat])
+        content = f"{order['payment']['reference']} chuyen tien"
+        await asyncio.gather(
+            client.post(f"/orders/{order['id']}/cancel", headers=h),
+            webhook(client, order["total"], content),
+        )
+        # Whichever came first, the seat was still free, so the money buys it.
+        assert await db(select(Order.status).where(Order.id == order["id"])) == "PAID"
+        assert await seat_status(show, seat) == "SOLD"

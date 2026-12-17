@@ -166,7 +166,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
-- [ ] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
+- [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
@@ -1083,9 +1083,9 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 3. Tiền tới sau khi huỷ đi theo luồng chuyển khoản muộn có sẵn, không cần code mới.
 
 **Kiểm tra.**
-- [ ] `test_cancelled_order_gives_the_seats_back_at_once`: ghế trống lại ngay, khách giữ được ghế khác ngay.
-- [ ] `test_cancelling_a_partly_paid_order_asks_for_a_refund`: đơn thành `NEEDS_REVIEW`.
-- [ ] `test_cancel_and_payment_at_the_same_moment`: huỷ và thanh toán cùng lúc, 5 lần. Ghế còn trống nên đơn luôn kết thúc ở `PAID`, và ghế luôn là `SOLD`.
+- [x] `test_cancelled_order_gives_the_seats_back_at_once`: ghế trống lại ngay, khách giữ được ghế khác ngay.
+- [x] `test_cancelling_a_partly_paid_order_asks_for_a_refund`: đơn thành `NEEDS_REVIEW`.
+- [x] `test_cancel_and_payment_at_the_same_moment`: huỷ và thanh toán cùng lúc, 5 lần. Ghế còn trống nên đơn luôn kết thúc ở `PAID`, và ghế luôn là `SOLD`.
 
 **Đạt khi** test đạt, `flows.md` mục 3 và `api.md` đã cập nhật.
 
