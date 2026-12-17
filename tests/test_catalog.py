@@ -433,3 +433,36 @@ async def test_show_with_sales_cannot_be_deleted_and_revenue_keeps_paid_price(cl
         assert revenue["total_tickets_sold"] == 1
         assert revenue["total_revenue"] == 2_500_000
         assert sorted(c["tickets_sold"] for c in revenue["categories"]) == [0, 1]
+
+
+async def test_browsers_may_call_the_api_from_any_origin(client):
+    preflight = {
+        "Origin": "https://frontend.example",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Authorization, Content-Type, Idempotency-Key",
+    }
+    r = await client.options("/holds", headers=preflight)
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "*"
+    # The API takes tokens, never cookies: credentials must stay off with a wildcard origin.
+    assert "access-control-allow-credentials" not in r.headers
+
+    r = await client.get("/shows", headers={"Origin": "https://frontend.example"})
+    assert r.headers["access-control-allow-origin"] == "*"
+
+
+async def test_seat_map_has_a_documented_response_model(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, [show] = await make_event(client, org_h, venue["id"])
+    await publish(client, event_id, org_h, admin_h)
+
+    from app.main import app
+
+    doc = app.openapi()["paths"]["/api/v1/shows/{show_id}/seats"]["get"]
+    schema = doc["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/SeatMapOut"}
+    # The documented model must match what the endpoint really returns.
+    seat_map = (await client.get(f"/shows/{show['id']}/seats")).json()
+    assert catalog.SeatMapOut.model_validate(seat_map).model_dump(mode="json") == seat_map

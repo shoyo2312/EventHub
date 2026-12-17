@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app import errors, health
 from app.admin.router import router as admin_router
@@ -21,6 +22,22 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="EventHub", lifespan=lifespan)
+# "*" on purpose: the API takes bearer tokens, never cookies, so a foreign page without the
+# customer's token gets only what curl gets. Switching to cookie auth must revisit this.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "Admission-Token",
+        "Captcha-Token",
+    ],
+    expose_headers=["Retry-After", "X-Request-ID"],
+    max_age=7200,
+)
 errors.install(app)
 
 api = APIRouter(prefix="/api/v1")

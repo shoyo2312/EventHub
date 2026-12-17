@@ -349,7 +349,32 @@ async def get_event(
     return await cache_put(f"event:{event_id}", detail) if event.status == "PUBLISHED" else detail
 
 
-@router.get("/shows/{show_id}/seats")
+class SeatOut(BaseModel):
+    seat_id: uuid.UUID
+    number: int
+    category_id: uuid.UUID
+    status: str
+
+
+class SeatRowOut(BaseModel):
+    row_label: str
+    seats: list[SeatOut]
+
+
+class SeatSectionOut(BaseModel):
+    section: str
+    rows: list[SeatRowOut]
+
+
+class SeatMapOut(BaseModel):
+    show_id: uuid.UUID
+    categories: list[CategoryOut]
+    sections: list[SeatSectionOut]
+    as_of: datetime
+
+
+# Documented only: the handler still returns its cached dict, unvalidated, so it stays fast.
+@router.get("/shows/{show_id}/seats", response_model=None, responses={200: {"model": SeatMapOut}})
 async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
     # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
     return await cached(f"seats:{show_id}", lambda: _seat_map(session, show_id))

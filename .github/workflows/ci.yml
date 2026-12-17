@@ -48,6 +48,12 @@ jobs:
           uv run alembic upgrade head
       - name: Known vulnerabilities in dependencies
         run: uv audit --no-dev --preview-features audit-command
+      - name: OpenAPI schema, for the frontend to generate its client from
+        run: uv run python -c "import json; from app.main import app; print(json.dumps(app.openapi(), indent=2))" > openapi.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openapi
+          path: openapi.json
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
