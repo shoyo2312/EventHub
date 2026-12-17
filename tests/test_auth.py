@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import jwt
@@ -517,3 +518,75 @@ async def test_staff_sessions_are_shorter_than_customers(client, make_user, role
     assert r.json()["expires_in"] == seconds
     claims = jwt.decode(r.json()["access_token"], options={"verify_signature": False})
     assert seconds - 1 < claims["exp"] - claims["iat"] <= seconds  # exp is whole seconds
+
+
+def capture_verify_links(monkeypatch) -> list[str]:
+    """Verification tokens from the emails the worker sends, after checking the link."""
+    tokens = []
+
+    def send(to, mail, *rest, **kwargs):
+        prefix = re.escape(f"{settings.frontend_url}/verify-email?token=")
+        for body in (mail.text, mail.html):
+            assert re.search(prefix + r"[\w.-]+", body), body
+        tokens.append(re.search(prefix + r"([\w.-]+)", mail.text).group(1))
+
+    monkeypatch.setattr(auth_router, "send_email", send)
+    return tokens
+
+
+async def test_new_customer_verifies_email_before_holding_seats(client, show, monkeypatch):
+    from tests.test_booking import hold, seat_map
+
+    sent = capture_verify_links(monkeypatch)
+    body = {"email": "lan@example.com", "password": PASSWORD, "full_name": "Lan"}
+    assert (await client.post("/auth/register", json=body)).status_code == 201
+    r = await _login(client, "lan@example.com", PASSWORD)
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.get("/me", headers=h)).json()["email_verified"] is False
+
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    r = await hold(client, h, show, [seat])
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+    r = await client.post(f"/shows/{show}/queue", headers=h)
+    assert r.json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+
+    assert await worker.send_emails() == 1
+    [token] = sent
+    assert (await client.post("/auth/verify-email", json={"token": token})).status_code == 204
+    # The token from before verifying keeps working.
+    assert (await client.get("/me", headers=h)).json()["email_verified"] is True
+    assert (await hold(client, h, show, [seat])).status_code == 201
+
+
+async def test_verification_link_can_be_sent_again(client, make_user, monkeypatch):
+    sent = capture_verify_links(monkeypatch)
+    user, h = await make_user()
+    async with SessionLocal() as session:
+        await session.execute(
+            update(auth_router.User)
+            .where(auth_router.User.id == user.id)
+            .values(email_verified_at=None)
+        )
+        await session.commit()
+    for _ in range(3):
+        r = await client.post("/auth/verify-email/resend", headers=h)
+        assert r.status_code == 202
+    assert (await client.post("/auth/verify-email/resend", headers=h)).status_code == 429
+    assert await worker.send_emails() == 3
+    assert len(sent) == 3
+
+
+async def test_wrong_verification_tokens_are_refused(client, make_user):
+    user, h = await make_user()
+    other, _ = await make_user()
+    bad = [
+        "garbage",
+        h["Authorization"].removeprefix("Bearer "),  # a login token is not a verification token
+        auth_router.verification_token(user.id, other.email),  # someone else's address
+        auth_router.verification_token(user.id, user.email, timedelta(seconds=-1)),  # expired
+    ]
+    for token in bad:
+        r = await client.post("/auth/verify-email", json={"token": token})
+        assert r.status_code == 422, token
+        assert r.json()["error"]["code"] == "INVALID_VERIFICATION_TOKEN"

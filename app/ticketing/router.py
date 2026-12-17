@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.router import email_password_reset
+from app.auth.router import email_password_reset, email_verification
 from app.auth.security import get_current_user, require_role
 from app.db import SessionLocal, get_session
 from app.errors import forbidden, not_found
@@ -244,6 +244,7 @@ HANDLERS = {
     "MoneyToReturn": _email_money_to_return,
     "OrderRefunded": _email_refunded,
     "PasswordResetRequested": email_password_reset,
+    "EmailVerificationRequested": email_verification,
 }
 
 

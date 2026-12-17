@@ -1,0 +1,7 @@
+{% set subject = "Xác minh email EventHub" %}
+Chào {{ name }},
+
+Mở link dưới đây trong vòng 24 giờ để xác minh email. Vé của bạn sẽ được gửi tới địa chỉ này:
+{{ link }}
+
+Nếu bạn không tạo tài khoản EventHub, hãy bỏ qua email này.

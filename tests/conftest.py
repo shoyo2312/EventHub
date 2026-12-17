@@ -31,7 +31,7 @@ import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy import make_url, text  # noqa: E402
+from sqlalchemy import func, make_url, text  # noqa: E402
 
 from app.auth.security import create_access_token, hash_password  # noqa: E402
 from app.config import settings  # noqa: E402
@@ -89,6 +89,7 @@ def make_user():
                 password_hash=_PASSWORD_HASH,
                 full_name="Test User",
                 role=role,
+                email_verified_at=func.now(),  # tests that check verifying unset it
             )
             session.add(user)
             await session.commit()

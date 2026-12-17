@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address
 
+import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.security import OAuth2PasswordRequestForm
@@ -46,6 +47,9 @@ LOGIN_FAILURES_PER_ACCOUNT = 50  # from all IPs together
 RESET_WINDOW = REGISTER_WINDOW = 60 * 60
 RESETS_PER_EMAIL = 3
 RESETS_PER_IP = 30
+VERIFY_TOKEN_TTL = timedelta(hours=24)
+VERIFY_WINDOW = 60 * 60
+VERIFY_RESENDS = 3
 PASSWORD_CHANGE_WINDOW = 15 * 60
 PASSWORD_CHANGES = 10
 REGISTRATIONS_PER_IP = 30
@@ -67,6 +71,7 @@ class UserOut(BaseModel):
     # Emails to this address bounce: the frontend asks for another one, and points to the
     # tickets in the app.
     email_undeliverable: bool
+    email_verified: bool  # needed to queue or hold seats
 
 
 class TokenOut(BaseModel):
@@ -82,6 +87,10 @@ class ResetRequestIn(BaseModel):
 class ResetConfirmIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
     new_password: str = Password
+
+
+class VerifyEmailIn(BaseModel):
+    token: str = Field(min_length=1, max_length=1000)
 
 
 class PasswordChangeIn(BaseModel):
@@ -131,10 +140,79 @@ async def register(
     )
     session.add(user)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         raise AppError(409, "EMAIL_TAKEN", "This email is already registered.") from exc
+    # Same transaction: no account is left without its verification email.
+    session.add(_verification_requested(user))
+    await session.commit()
     return user
+
+
+# ---------- email verification (3.3) ----------
+
+
+def _verify_key() -> str:
+    # Its own key, so a login token can never pass as a verification token, nor the reverse.
+    return settings.jwt_secret + ":verify-email"
+
+
+def verification_token(user_id: uuid.UUID, email: str, ttl: timedelta = VERIFY_TOKEN_TTL) -> str:
+    """No table: verifying twice does no harm. The email is in it, so a link sent to an address
+    the account no longer has does not verify the new one."""
+    claims = {"sub": str(user_id), "email": email, "exp": datetime.now(UTC) + ttl}
+    return jwt.encode(claims, _verify_key(), algorithm="HS256")
+
+
+def _verification_requested(user: User) -> Outbox:
+    payload = {"user_id": str(user.id)}
+    return Outbox(event_type="EmailVerificationRequested", aggregate_id=user.id, payload=payload)
+
+
+async def email_verification(session: AsyncSession, event: Outbox) -> None:
+    """Outbox handler for EmailVerificationRequested."""
+    user = await session.get(User, uuid.UUID(event.payload["user_id"]))
+    if user.email_verified_at is not None:
+        return
+    link = f"{settings.frontend_url}/verify-email?token={verification_token(user.id, user.email)}"
+    mail = render("verify_email", name=user.full_name, link=link)
+    # Each attempt has other content (a new token), so it needs its own key (#141).
+    key = f"outbox-{event.id}-{event.attempts}"
+    await asyncio.to_thread(send_email, user.email, mail, idempotency_key=key)
+
+
+@router.post("/auth/verify-email", status_code=204)
+async def verify_email(
+    body: VerifyEmailIn, session: AsyncSession = Depends(get_session)
+) -> Response:
+    try:
+        claims = jwt.decode(body.token, _verify_key(), algorithms=["HS256"])
+        user_id, email = uuid.UUID(claims["sub"]), str(claims["email"])
+    except (jwt.PyJWTError, KeyError, ValueError):
+        user_id = email = None
+    verified = user_id and await session.scalar(
+        update(User)
+        .where(User.id == user_id, func.lower(User.email) == email.lower())
+        .values(email_verified_at=func.coalesce(User.email_verified_at, func.now()))
+        .returning(User.id)
+    )
+    if not verified:
+        raise AppError(
+            422, "INVALID_VERIFICATION_TOKEN", "Verification link is wrong, expired or outdated."
+        )
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.post("/auth/verify-email/resend", status_code=202)
+async def resend_verification(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> Response:
+    await rate_limit(f"verify-resend:{user.id}", VERIFY_RESENDS, VERIFY_WINDOW)
+    if user.email_verified_at is None:
+        session.add(_verification_requested(user))
+        await session.commit()
+    return Response(status_code=202)
 
 
 @router.post("/auth/token", response_model=TokenOut)

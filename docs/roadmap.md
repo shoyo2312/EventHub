@@ -162,7 +162,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
 - [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); còn tên miền và DNS trong Resend, rồi các mục kiểm tra trên staging
-- [ ] [3.3](#33-xác-minh-email) Xác minh email 🔴
+- [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
@@ -984,9 +984,9 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 5. `GET /me` trả thêm `email_verified`.
 
 **Kiểm tra.**
-- [ ] Test: đăng ký xong, giữ ghế bị 403; xác minh xong thì giữ được, dùng ngay token đăng nhập cũ.
-- [ ] Test: token của người khác, token hết hạn, token đăng nhập dùng làm token xác minh đều bị từ chối.
-- [ ] `make_user` trong `conftest.py` tạo user đã xác minh, để test cũ không phải sửa.
+- [x] Test: đăng ký xong, giữ ghế bị 403; xác minh xong thì giữ được, dùng ngay token đăng nhập cũ.
+- [x] Test: token của người khác, token hết hạn, token đăng nhập dùng làm token xác minh đều bị từ chối.
+- [x] `make_user` trong `conftest.py` tạo user đã xác minh, để test cũ không phải sửa.
 
 **Đạt khi** test đạt, và `api.md` có ba endpoint cùng hai mã lỗi mới.
 

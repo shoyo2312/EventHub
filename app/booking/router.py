@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import get_current_user, require_role
+from app.auth.security import get_current_user, verified_customer
 from app.db import get_session, rate_limit
 from app.errors import (
     AppError,
@@ -150,7 +150,7 @@ async def create_hold(
     body: HoldIn,
     idempotency_key: str = Header(min_length=1, max_length=64),
     admission_token: str | None = Header(default=None),
-    user: User = Depends(require_role("customer")),
+    user: User = Depends(verified_customer),
     _: None = Depends(_hold_rate_limit),
     session: AsyncSession = Depends(get_session),
 ) -> HoldOut:

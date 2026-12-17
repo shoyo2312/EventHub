@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import require_role
+from app.auth.security import require_role, verified_customer
 from app.config import settings
 from app.db import get_session, redis_client
 from app.errors import AppError, invalid_state, not_found
@@ -189,7 +189,7 @@ def _clamp_ms(ms: float) -> int:
 @router.post("/shows/{show_id}/queue")
 async def join_queue(
     show_id: uuid.UUID,
-    user: User = Depends(customer),
+    user: User = Depends(verified_customer),  # before the wait, not after it
     session: AsyncSession = Depends(get_session),
 ) -> JoinOut:
     show = await _published_show(session, show_id)

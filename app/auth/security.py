@@ -94,3 +94,15 @@ def require_role(*roles: str):
         return user
 
     return dependency
+
+
+_customer = require_role("customer")
+
+
+async def verified_customer(user: User = Depends(_customer)) -> User:
+    """A customer whose email is verified: tickets go to that address (3.3)."""
+    if user.email_verified_at is None:
+        raise AppError(
+            403, "EMAIL_NOT_VERIFIED", "Verify your email first, with the link we sent to it."
+        )
+    return user

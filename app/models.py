@@ -73,6 +73,7 @@ class User(Base):
     email_undeliverable_at: Mapped[datetime | None] = _ts(nullable=True)
     # Tokens issued before this are refused: set by a password change or logout-all (#17).
     tokens_valid_after: Mapped[datetime | None] = _ts(nullable=True)
+    email_verified_at: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -81,6 +82,10 @@ class User(Base):
     @property
     def email_undeliverable(self) -> bool:
         return self.email_undeliverable_at is not None
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
 
 
 Index("uq_users_email_lower", func.lower(User.email), unique=True)
