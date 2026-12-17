@@ -232,7 +232,7 @@ Every target is measured with a script or test kept in the repo. Results go in t
 - Offline check-in
 - Refresh tokens, social login, 2FA, session management
 - Discount codes, ticket transfer, CSV export, organizer payouts
-- CAPTCHA, Elasticsearch, real-time seat maps over WebSocket, feature flags
+- Elasticsearch, real-time seat maps over WebSocket, feature flags
 - Legal compliance such as e-invoices
 
 ---

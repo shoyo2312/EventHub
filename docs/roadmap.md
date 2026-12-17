@@ -155,7 +155,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
-- [ ] [2.2](#22-ci) CI 🔴 · workflow đã viết, actionlint sạch; còn push lên `dev` để thấy CI xanh và thử một pull request có test hỏng
+- [ ] [2.2](#22-ci) CI 🔴 · CI trên `dev` đã xanh; còn thử một pull request có test hỏng
 - [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · `.gitignore` và `dependabot.yml` xong; còn ruleset cho `main` và Advanced Security trên GitHub
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
@@ -163,7 +163,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); còn tên miền và DNS trong Resend, rồi các mục kiểm tra trên staging
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
-- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴
+- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong; còn tạo widget Turnstile và thử ở staging
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
@@ -1002,17 +1002,18 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 1. File mới `app/captcha.py`:
 
 ```python
-async def verify_captcha(token: str, ip: str, action: str) -> None:
+async def verify_captcha(token: str, ip: str | None, action: str) -> None:
     """Raises 403 CAPTCHA_FAILED unless Cloudflare accepts the token for this action, or
-    503 CAPTCHA_UNAVAILABLE when Cloudflare cannot be asked."""
+    503 CAPTCHA_UNAVAILABLE when Cloudflare cannot tell."""
 ```
 
    - Gọi `POST https://challenges.cloudflare.com/turnstile/v0/siteverify` với `secret`, `response`, `remoteip` và một `idempotency_key` (UUID). Hết giờ sau 3 giây, thử lại một lần với **cùng** `idempotency_key`.
    - Token rỗng hoặc dài hơn 2.048 ký tự: từ chối ngay, không gọi Cloudflare.
    - Kiểm tra cả ba: `success`, `action` đúng với thao tác, `hostname` đúng tên miền của `FRONTEND_URL`. Thiếu hai cái sau thì token lấy từ trang khác vẫn dùng được.
-2. Gọi trong `register` và `request_password_reset`, **sau** `rate_limit`. Giới hạn tần suất rẻ hơn một lần gọi mạng.
+   - Chỉ ba mã lỗi là do khách: `missing-input-response`, `invalid-input-response`, `timeout-or-duplicate`. Mã khác là lỗi của Cloudflare hoặc của mình, ví dụ khoá bí mật sai trả HTTP 400 `invalid-input-secret`: ghi log mức `ERROR` và trả 503, không báo khách là CAPTCHA sai.
+2. Gọi trong `register` và `request_password_reset`, **sau** `rate_limit`. Giới hạn tần suất rẻ hơn một lần gọi mạng. Riêng giới hạn theo email của `request_password_reset` đặt **sau** CAPTCHA, để bot không dùng hết lượt của chủ tài khoản. Widget ở frontend đặt `action` là `register` và `password-reset`.
 3. Frontend gửi token trong header `Captcha-Token`. Thêm header này vào danh sách CORS.
-4. `TURNSTILE_SECRET_KEY` trống thì bỏ qua kiểm tra, chỉ dùng ở dev. Ở production thì biến này bắt buộc, **và** phải từ chối giá trị bắt đầu bằng `1x`, `2x`, `3x`: đó là khoá thử của Cloudflare, khoá `1x...` luôn chấp nhận mọi token.
+4. `TURNSTILE_SECRET_KEY` trống thì bỏ qua kiểm tra, chỉ dùng ở dev. Ở production thì biến này bắt buộc, **và** phải từ chối giá trị bắt đầu bằng `1x`, `2x`, `3x`: đó là khoá thử của Cloudflare, khoá `1x...` luôn chấp nhận mọi token. Ở dev cũng để trống chứ không dùng khoá thử: chúng trả `hostname` là `example.com` và không có `action`, nên luôn bị từ chối.
 5. Cloudflare không trả lời thì **từ chối đăng ký** (503). Người đã có tài khoản vẫn mua vé bình thường, nên chặn tạm là an toàn hơn mở cửa cho bot.
 
 **Kiểm tra.** Ba khoá thử đã được gọi thật và cho đúng kết quả này:
@@ -1023,8 +1024,8 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 # [true,[]]   [false,["invalid-input-response"]]   [false,["timeout-or-duplicate"]]
 ```
 
-- [ ] Test với `_siteverify` giả: thành công, thất bại, sai `action`, sai `hostname`, hết giờ.
-- [ ] Test cấu hình: `APP_ENV=production` với khoá `1x...` không khởi động được.
+- [x] Test với `_siteverify` giả: thành công, thất bại, sai `action`, sai `hostname`, hết giờ.
+- [x] Test cấu hình: `APP_ENV=production` với khoá `1x...` không khởi động được.
 - [ ] Ở staging: `curl` đăng ký không có token nhận 403; đăng ký từ frontend thành công.
 
 **Đạt khi** mọi mục trên đúng.

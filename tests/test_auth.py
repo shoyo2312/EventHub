@@ -301,31 +301,38 @@ def test_env_example_lists_every_setting():
     assert s.mail_from == "EventHub <no-reply@eventhub.local>"
 
 
+PRODUCTION_REQUIRED = {
+    "sepay_webhook_secret": "s",
+    "sepay_api_token": "t",
+    "bank_account_number": "1",
+    "smtp_host": "smtp.example.com",
+    "mail_from": "EventHub <ve@mail.eventhub.example>",
+    "frontend_url": "https://eventhub.example",
+    "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
+    "s3_access_key_id": "k",
+    "s3_secret_access_key": "s",
+    "s3_bucket": "eventhub-media",
+    "media_base_url": "https://media.eventhub.example",
+    "resend_webhook_secret": "whsec_x",
+    "turnstile_secret_key": "0x4AAA",
+}
+PRODUCTION = {
+    "jwt_secret": "x" * 32,
+    "app_env": "production",
+    "_env_file": None,
+} | PRODUCTION_REQUIRED
+
+
 def test_production_requires_real_settings():
-    base = {"jwt_secret": "x" * 32, "app_env": "production", "_env_file": None}
-    real = {
-        "sepay_webhook_secret": "s",
-        "sepay_api_token": "t",
-        "bank_account_number": "1",
-        "smtp_host": "smtp.example.com",
-        "mail_from": "EventHub <ve@mail.eventhub.example>",
-        "frontend_url": "https://eventhub.example",
-        "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
-        "s3_access_key_id": "k",
-        "s3_secret_access_key": "s",
-        "s3_bucket": "eventhub-media",
-        "media_base_url": "https://media.eventhub.example",
-        "resend_webhook_secret": "whsec_x",
-    }
-    Settings(**base, **real)
-    for name in real:
+    Settings(**PRODUCTION)
+    for name in PRODUCTION_REQUIRED:
         with pytest.raises(ValidationError, match=name.upper()):
-            Settings(**base, **{**real, name: ""})
+            Settings(**PRODUCTION | {name: ""})
     with pytest.raises(ValidationError, match="FRONTEND_URL"):
-        Settings(**base, **{**real, "frontend_url": "http://eventhub.example"})
-    without_sender = {k: v for k, v in real.items() if k != "mail_from"}
+        Settings(**PRODUCTION | {"frontend_url": "http://eventhub.example"})
+    without_sender = {k: v for k, v in PRODUCTION.items() if k != "mail_from"}
     with pytest.raises(ValidationError, match="MAIL_FROM"):
-        Settings(**base, **without_sender)
+        Settings(**without_sender)
 
 
 def _from_ip(ip: str) -> AsyncClient:

@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Address, ip_address
 
 import jwt
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -27,6 +27,7 @@ from app.auth.security import (
     token_seconds,
     verify_password,
 )
+from app.captcha import verify_captcha
 from app.config import settings
 from app.db import get_session, rate_limit, rate_limit_undo
 from app.errors import AppError
@@ -123,15 +124,24 @@ def _client_ip(request: Request) -> str:
     return str(ip)
 
 
+async def _check_captcha(request: Request, token: str, action: str) -> None:
+    # The full address, not _client_ip's /64: Cloudflare compares it with who solved it.
+    await verify_captcha(token, request.client and request.client.host, action)
+
+
 async def _find_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(func.lower(User.email) == email.lower()))
 
 
 @router.post("/auth/register", status_code=201, response_model=UserOut)
 async def register(
-    body: RegisterIn, request: Request, session: AsyncSession = Depends(get_session)
+    body: RegisterIn,
+    request: Request,
+    captcha_token: str = Header(default=""),
+    session: AsyncSession = Depends(get_session),
 ) -> User:
     await rate_limit(f"register:ip:{_client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
+    await _check_captcha(request, captcha_token, "register")
     user = User(
         email=body.email,
         password_hash=await in_hash_thread(hash_password, body.password),
@@ -248,10 +258,15 @@ def _token_out(user: User) -> TokenOut:
 
 @router.post("/auth/password-reset/request", status_code=202)
 async def request_password_reset(
-    body: ResetRequestIn, request: Request, session: AsyncSession = Depends(get_session)
+    body: ResetRequestIn,
+    request: Request,
+    captcha_token: str = Header(default=""),
+    session: AsyncSession = Depends(get_session),
 ) -> Response:
     # Counted whether or not the email exists, so a 429 does not reveal accounts either.
     await rate_limit(f"reset:ip:{_client_ip(request)}", RESETS_PER_IP, RESET_WINDOW)
+    # Before the limit per address, which a script could otherwise use up for its owner.
+    await _check_captcha(request, captcha_token, "password-reset")
     await rate_limit(f"reset:email:{_email_key(body.email)}", RESETS_PER_EMAIL, RESET_WINDOW)
     # Same response whether or not the email exists, so accounts cannot be discovered.
     user = await _find_by_email(session, body.email)

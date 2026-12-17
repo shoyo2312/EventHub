@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # Empty rejects every one.
     resend_webhook_secret: str = ""
 
+    # Cloudflare Turnstile (app/captcha.py). Empty: registering needs no CAPTCHA, dev only.
+    turnstile_secret_key: str = ""
+
     # Waiting room (US-31): customers let in per second, per show. Tune to what holds can absorb.
     queue_admit_per_second: int = Field(default=20, gt=0)
     # How long public pages (show list, event page, seat map) are served from Redis. 0 disables.
@@ -80,12 +83,15 @@ class Settings(BaseSettings):
             "s3_secret_access_key",
             "s3_bucket",
             "media_base_url",
+            "turnstile_secret_key",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
         if not self.frontend_url.startswith("https://"):  # email links must not go to localhost
             missing.append("FRONTEND_URL (https://...)")
         if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender
             missing.append("MAIL_FROM (a sender on your verified domain)")
+        if self.turnstile_secret_key.startswith(("1x", "2x", "3x")):  # 1x... accepts any token
+            missing.append("TURNSTILE_SECRET_KEY (not one of Cloudflare's test keys)")
         if self.app_env == "production" and missing:
             raise ValueError(f"APP_ENV=production requires {', '.join(missing)}")
         return self

@@ -44,6 +44,7 @@ Every error uses the same body:
 | 401 | `INVALID_CREDENTIALS` | Wrong email or password at login |
 | 401 | `INVALID_SIGNATURE` | Webhook signature check failed |
 | 403 | `FORBIDDEN` | Wrong role, or acting on another user's resource |
+| 403 | `CAPTCHA_FAILED` | Registering or asking for a password reset without a `Captcha-Token` that Cloudflare accepts for that form. Solve a new one and retry |
 | 403 | `EMAIL_NOT_VERIFIED` | Joining a waiting room or holding seats before verifying the email |
 | 403 | `NOT_ADMITTED` | Show has the waiting room on and the admission token is missing or invalid |
 | 404 | `NOT_FOUND` | Resource does not exist, or the caller may not see it |
@@ -65,6 +66,7 @@ Every error uses the same body:
 | 422 | `WRONG_PASSWORD` | `POST /me/password` with a wrong current password |
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
+| 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2` |
 
 **403 or 404:** reading another user's private resource (an order, a hold, a ticket) returns 404, so the API does not confirm that it exists. Changing a resource the caller can see but does not own (for example another organizer's published event) returns 403.
@@ -162,6 +164,7 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 ```
 
 - Password: at least 10 characters.
+- Header `Captcha-Token`: the token of a Cloudflare Turnstile widget with action `register`, on a page of `FRONTEND_URL`'s host. Without it: `403 CAPTCHA_FAILED`. When Cloudflare cannot be asked: `503 CAPTCHA_UNAVAILABLE`, and nobody can register until it answers. Not checked while `TURNSTILE_SECRET_KEY` is empty, which only development allows.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
 - In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email?token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
 - `429 RATE_LIMITED` after 30 registrations per hour from one IP, whatever the outcome.
@@ -195,6 +198,8 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 ```
 
 `202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password?token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
+
+Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-reset`. A refused token does not count against the email's limit.
 
 `429 RATE_LIMITED` after 3 requests per hour for one email, or 30 per hour from one IP. Requests for unknown emails count too, so the limit does not reveal accounts.
 

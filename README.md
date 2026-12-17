@@ -107,7 +107,7 @@ Each one ships with a test or script in this repo that proves it works.
 
 <br>
 
-Social login, 2FA, session management, discount codes, ticket transfer, CSV export, organizer payouts, CAPTCHA, full-text search with Elasticsearch, real-time seat maps over WebSocket, feature flags, chaos engineering, sale phases and legal compliance.
+Social login, 2FA, session management, discount codes, ticket transfer, CSV export, organizer payouts, full-text search with Elasticsearch, real-time seat maps over WebSocket, feature flags, chaos engineering, sale phases and legal compliance.
 
 The [reference design](docs/reference-design-cticket.md) covers how these would work at scale.
 
