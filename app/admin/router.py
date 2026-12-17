@@ -124,17 +124,20 @@ async def review_queue(
     )
 
 
-async def _review(session: AsyncSession, event_id: uuid.UUID, **values) -> Event:
+async def _review(session: AsyncSession, event_id: uuid.UUID, *where, **values) -> Event:
     event = await session.scalar(
         update(Event)
-        .where(Event.id == event_id, Event.status == "PENDING_REVIEW")
+        .where(Event.id == event_id, Event.status == "PENDING_REVIEW", *where)
         .values(**values)
         .returning(Event)
     )
     if event is None:
         if await session.get(Event, event_id) is None:
             raise not_found("Event")
-        raise invalid_state("Only PENDING_REVIEW events can be approved or rejected.")
+        raise invalid_state(
+            "Only PENDING_REVIEW events can be approved or rejected, and approved only while"
+            " a show is still to come."
+        )
     return event  # the caller audits and commits
 
 
@@ -142,8 +145,10 @@ async def _review(session: AsyncSession, event_id: uuid.UUID, **values) -> Event
 async def approve(
     event_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
 ) -> Event:
+    # Its shows may have started while it waited: there would be nothing to sell (#62).
+    to_come = exists().where(Show.event_id == Event.id, Show.starts_at > func.now())
     event = await _review(
-        session, event_id, status="PUBLISHED", published_at=func.now(), reject_reason=None
+        session, event_id, to_come, status="PUBLISHED", published_at=func.now(), reject_reason=None
     )
     audit("approve_event", event_id)
     await session.commit()

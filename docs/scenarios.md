@@ -91,7 +91,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 59 | Venue nhập sai, hoặc tạo trùng do gửi lại | ✅ (đã sửa) `DELETE /admin/venues/{id}` xoá venue chưa có show nào dùng, rồi tạo lại cho đúng. Venue đã có show thì 409 | — |
 | 60 | Duyệt hoặc từ chối sự kiện | ✅ Chỉ khi đang `PENDING_REVIEW`, nếu không thì 409. Từ chối bắt buộc có lý do | — |
 | 61 | Hai admin cùng duyệt một sự kiện | ✅ UPDATE có điều kiện nên chỉ một người thành công | — |
-| 62 | ⚠️ Duyệt sự kiện có show đã qua giờ diễn trong lúc chờ duyệt | Vẫn publish được. Show đó tự ẩn và không giữ ghế được | Cảnh báo khi duyệt |
+| 62 | Duyệt sự kiện có show đã qua giờ diễn trong lúc chờ duyệt | ✅ Mọi show đều đã qua thì 409, admin từ chối để organizer sửa. Còn show ở tương lai thì duyệt được, show đã qua tự ẩn | — |
 
 ## 6. Giữ ghế (`POST /holds`)
 

@@ -601,7 +601,7 @@ Called by Resend about emails already sent. Not called by clients.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
-| `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED` |
+| `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED`. `409 INVALID_STATE` when every show has already started |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |

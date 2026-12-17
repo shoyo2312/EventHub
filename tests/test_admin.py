@@ -444,3 +444,20 @@ async def test_customer_is_emailed_the_money_to_return_then_its_refund(
     r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
     [action] = r.json()["items"]
     assert (action["action"], action["details"]) == ("refund_order", {"note": note})
+
+
+# ---------- small rules (roadmap 3.14) ----------
+
+
+async def test_event_whose_shows_have_all_started_is_not_approved(client, make_user):
+    org_h, event_id, show, venue = await _draft_with_one_show(client, make_user)
+    _, admin_h = await make_user("admin")
+    assert (await client.post(f"/events/{event_id}/submit", headers=org_h)).is_success
+    await start_show(show["id"])  # while it waited for review
+
+    r = await client.post(f"/admin/events/{event_id}/approve", headers=admin_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    r = await client.post(
+        f"/admin/events/{event_id}/reject", json={"reason": "Too late"}, headers=admin_h
+    )
+    assert r.json()["status"] == "REJECTED"  # the way out
