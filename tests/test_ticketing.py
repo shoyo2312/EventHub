@@ -70,3 +70,19 @@ async def test_customer_made_organizer_still_sees_their_orders_and_tickets(
     assert len((await client.get("/me/tickets", headers=h)).json()["items"]) == 1
     assert len((await client.get("/me/orders", headers=h)).json()["items"]) == 1
     assert (await client.get(f"/orders/{order['id']}", headers=h)).status_code == 200
+
+
+async def test_buyer_can_have_the_tickets_emailed_again(client, make_user, show, monkeypatch):
+    sent = capture_emails(monkeypatch)
+    _, h = await make_user()
+    _, stranger_h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    url = f"/orders/{order['id']}/resend-tickets"
+    assert (await client.post(url, headers=h)).status_code == 409  # not paid yet
+    await pay(client, order)
+    await ticketing.process_outbox()
+
+    assert (await client.post(url, headers=stranger_h)).status_code == 404
+    assert [(await client.post(url, headers=h)).status_code for _ in range(4)] == [202] * 3 + [429]
+    await ticketing.process_outbox()
+    assert len(sent) == 4

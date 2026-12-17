@@ -5,12 +5,13 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
 from app.models import Event, Outbox, Seat, Show, User
 from app.payments import router as payments
+from app.ticketing import router as ticketing
 from tests.test_booking import seat_map
 from tests.test_catalog import CATEGORIES, VENUE, in_days, make_event, make_venue
 from tests.test_payments import (
@@ -222,6 +223,129 @@ async def test_admin_finds_a_user_by_email(client, make_user):
     assert r.json() == []
 
 
+async def test_admin_finds_users_by_the_start_of_their_email(client, make_user):
+    _, admin_h = await make_user("admin")
+    for email in ("Lan.Nguyen@example.com", "lan.tran@example.com", "minh@example.com"):
+        await make_user(email=email)
+
+    async def found(email):
+        r = await client.get("/admin/users", params={"email": email}, headers=admin_h)
+        return [u["email"] for u in r.json()]
+
+    assert await found("LAN.") == ["Lan.Nguyen@example.com", "lan.tran@example.com"]
+    assert await found("lan_") == []  # typed characters, not LIKE wildcards
+    assert await found("%") == []
+
+
+# ---------- one order, resending tickets, dead letters (roadmap 3.9) ----------
+
+
+async def test_admin_order_detail_tells_where_an_order_is(client, make_user, published):
+    show, admin_h = published["show_id"], published["admin"]
+    user, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:2])
+    url = f"/admin/orders/{order['id']}"
+
+    r = await client.get(url, headers=admin_h)
+    assert r.status_code == 200, r.text
+    detail = r.json()
+    assert (detail["status"], detail["customer"]["email"]) == ("PENDING", user.email)
+    assert detail["pay_by"] == order["payment"]["expires_at"]
+    assert [(s["section"], s["number"], s["price"]) for s in detail["seats"]] == [
+        ("A", 1, 2_500_000),
+        ("A", 2, 2_500_000),
+    ]
+    assert (detail["payments"], detail["tickets"], detail["events"]) == ([], [], [])
+
+    await pay(client, order)
+    await pay(client, order)  # a second transfer, flagged on its own
+    await worker.issue_tickets()
+    detail = (await client.get(url, headers=admin_h)).json()
+    assert (detail["status"], detail["pay_by"]) == ("PAID", None)
+    assert [p["outcome"] for p in detail["payments"]] == ["CONFIRMED", "DUPLICATE_PAYMENT"]
+    assert len(detail["tickets"]) == 2
+    events = {e["event_type"]: e for e in detail["events"]}
+    assert events.keys() == {"OrderPaid", "MoneyToReturn", "TicketsIssued"}
+    assert events["OrderPaid"]["processed_at"] and not events["TicketsIssued"]["processed_at"]
+
+    r = await client.get(f"/admin/orders/{uuid.uuid4()}", headers=admin_h)
+    assert r.status_code == 404
+
+
+async def test_admin_resends_the_tickets_of_a_paid_order(client, make_user, published, monkeypatch):
+    sent = capture_emails(monkeypatch)
+    show, admin_h = published["show_id"], published["admin"]
+    user, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    url = f"/admin/orders/{order['id']}/resend-tickets"
+
+    assert (await client.post(url, headers=admin_h)).status_code == 409  # not paid
+    await pay(client, order)
+    # Paid, but the worker has not issued the tickets yet: the email would have none in it.
+    assert (await client.post(url, headers=admin_h)).status_code == 409
+    await worker.issue_tickets()
+    assert await worker.send_emails() == 1
+
+    assert (await client.post(url, headers=admin_h)).status_code == 202
+    assert await worker.send_emails() == 1
+    assert [to for to, *_ in sent] == [user.email] * 2
+    assert sent[1][1].text == sent[0][1].text  # the same tickets
+    r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
+    assert [a["action"] for a in r.json()["items"]] == ["resend_tickets"]
+    r = await client.post(f"/admin/orders/{uuid.uuid4()}/resend-tickets", headers=admin_h)
+    assert r.status_code == 404
+
+
+async def test_admin_retries_an_email_the_worker_gave_up_on(
+    client, make_user, published, monkeypatch
+):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await pay(client, order)
+    await worker.issue_tickets()
+
+    def down(*_, **__):
+        raise OSError("mail quota reached")
+
+    monkeypatch.setattr(ticketing, "send_email", down)
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(attempts=ticketing.MAX_ATTEMPTS - 1))
+        await session.commit()
+    await worker.send_emails()
+
+    [failed] = (await client.get("/admin/outbox?failed=true", headers=admin_h)).json()["items"]
+    assert (failed["event_type"], failed["aggregate_id"]) == ("TicketsIssued", order["id"])
+    assert "mail quota reached" in failed["last_error"]
+
+    sent = capture_emails(monkeypatch)
+    url = f"/admin/outbox/{failed['id']}/retry"
+    r = await client.post(url, headers=admin_h)
+    assert (r.status_code, r.json()["attempts"], r.json()["failed_at"]) == (200, 0, None)
+    assert (await client.post(url, headers=admin_h)).status_code == 409  # no longer failed
+    r = await client.post(f"/admin/outbox/{uuid.uuid4()}/retry", headers=admin_h)
+    assert r.status_code == 404
+    assert (await client.get("/admin/outbox", headers=admin_h)).json()["items"] == []
+    assert await worker.send_emails() == 1
+    assert len(sent) == 1
+    r = await client.get("/admin/actions", params={"target_id": failed["id"]}, headers=admin_h)
+    assert [a["action"] for a in r.json()["items"]] == ["retry_event"]
+
+
+async def test_support_tools_are_for_admins_only(client, make_user):
+    _, h = await make_user()
+    some = uuid.uuid4()
+    for method, path in [
+        ("GET", f"/admin/orders/{some}"),
+        ("POST", f"/admin/orders/{some}/resend-tickets"),
+        ("GET", "/admin/outbox"),
+        ("POST", f"/admin/outbox/{some}/retry"),
+    ]:
+        r = await client.request(method, path, headers=h)
+        assert r.status_code == 403, path
+
+
 # ---------- audit log ----------
 
 
@@ -244,7 +368,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 9
+    assert len(writes) == 11
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 

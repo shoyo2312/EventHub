@@ -9,16 +9,16 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import segno
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func, select, tuple_, update
+from sqlalchemy import and_, exists, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import email_password_reset, email_verification
 from app.auth.security import get_current_user, require_role
-from app.db import SessionLocal, get_session
-from app.errors import forbidden, not_found
+from app.db import SessionLocal, get_session, rate_limit
+from app.errors import forbidden, invalid_state, not_found
 from app.mailer import render, send_email
 from app.models import (
     Event,
@@ -38,6 +38,8 @@ from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 # Then the event stays in the outbox with failed_at set (dead letter). With the backoff below,
 # 15 attempts span about 4 hours: long enough to ride out a mail provider's outage.
 MAX_ATTEMPTS = 15
+RESEND_WINDOW = 60 * 60
+RESENDS_PER_ORDER = 3
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ticketing"])
@@ -149,11 +151,20 @@ async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
         .on_conflict_do_nothing(index_elements=["show_id", "seat_id"])
     )
     # The email is its own event, so a crash after sending can repeat it but never lose it.
-    session.add(
-        Outbox(
-            event_type="TicketsIssued", aggregate_id=order.id, payload={"order_id": str(order.id)}
-        )
-    )
+    session.add(_tickets_issued(order.id))
+
+
+def _tickets_issued(order_id: uuid.UUID) -> Outbox:
+    payload = {"order_id": str(order_id)}
+    return Outbox(event_type="TicketsIssued", aggregate_id=order_id, payload=payload)
+
+
+async def email_tickets_again(session: AsyncSession, order: Order) -> None:
+    """Queues the ticket email once more (#140). The caller commits."""
+    issued = select(exists().where(Ticket.order_id == order.id))
+    if order.status != "PAID" or not await session.scalar(issued):
+        raise invalid_state("Only an order that is paid and has its tickets can be emailed again.")
+    session.add(_tickets_issued(order.id))
 
 
 def _key(event: Outbox) -> str:
@@ -352,6 +363,21 @@ async def my_tickets(
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
     return Page(items=items, next_cursor=last and encode_cursor(last.created_at, last.id))
+
+
+@router.post("/orders/{order_id}/resend-tickets", status_code=202)
+async def resend_my_tickets(
+    order_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    order = await session.get(Order, order_id)
+    if order is None or order.user_id != user.id:
+        raise not_found("Order")
+    await email_tickets_again(session, order)
+    await rate_limit(f"tickets-resend:{order_id}", RESENDS_PER_ORDER, RESEND_WINDOW)
+    await session.commit()
+    return Response(status_code=202)
 
 
 # ---------- gate ----------

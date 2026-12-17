@@ -110,6 +110,7 @@ Every error uses the same body:
 | POST | `/orders` | Customer | US-20 |
 | GET | `/orders/{order_id}` | The buyer, whatever their role now | US-20, US-21 |
 | POST | `/orders/{order_id}/cancel` | The buyer | |
+| POST | `/orders/{order_id}/resend-tickets` | The buyer | US-24 |
 | GET | `/me/orders` | Any user, their own | US-25 |
 | GET | `/me/tickets` | Any user, their own | US-25 |
 | POST | `/payments/sepay/webhook` | SePay (signed) | US-21, US-22 |
@@ -118,6 +119,8 @@ Every error uses the same body:
 | POST | `/admin/events/{event_id}/approve` | Admin | US-04 |
 | POST | `/admin/events/{event_id}/reject` | Admin | US-04 |
 | GET | `/admin/orders` | Admin | US-22 |
+| GET | `/admin/orders/{order_id}` | Admin | US-22 |
+| POST | `/admin/orders/{order_id}/resend-tickets` | Admin | US-24 |
 | POST | `/admin/orders/{order_id}/refund` | Admin | US-22 |
 | POST | `/admin/orders/{order_id}/resolve` | Admin | US-22 |
 | GET | `/admin/payments` | Admin | US-22 |
@@ -127,6 +130,8 @@ Every error uses the same body:
 | DELETE | `/admin/venues/{venue_id}` | Admin | US-03 |
 | GET | `/admin/users` | Admin | US-06 |
 | PATCH | `/admin/users/{user_id}` | Admin | US-06 |
+| GET | `/admin/outbox` | Admin | US-24 |
+| POST | `/admin/outbox/{event_id}/retry` | Admin | US-24 |
 | GET | `/admin/actions` | Admin | US-22 |
 
 ---
@@ -548,6 +553,10 @@ For a customer who checked out and wants other seats. Only a `PENDING` order can
 
 `200` with the order, as `GET /orders/{order_id}` returns it: `EXPIRED`, or `NEEDS_REVIEW` if part of the money already arrived (that part is refunded by hand, and the customer gets an email). A transfer that arrives later is handled as a late transfer: if the seats are still free, the order is sold after all. `404 NOT_FOUND` for someone else's order. `409 INVALID_STATE` once the order is no longer `PENDING`.
 
+### `POST /orders/{order_id}/resend-tickets`
+
+`202`. Emails the tickets again. `409 INVALID_STATE` unless the order is `PAID` and its tickets have been issued, which takes a few seconds after the payment. `429 RATE_LIMITED` after 3 in an hour for the same order. `404 NOT_FOUND` for someone else's order.
+
 ### `GET /me/orders` and `GET /me/tickets` (US-25)
 
 Newest first, with pagination. `/me/tickets` returns only tickets of `PAID` orders, each with its show, seat and `code` for the QR code.
@@ -590,6 +599,8 @@ Called by Resend about emails already sent. Not called by clients.
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED` |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
+| `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
+| `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
 | `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
@@ -597,9 +608,11 @@ Called by Resend about emails already sent. Not called by clients.
 | `POST /admin/payments/{payment_id}/apply` | Applies an unresolved `UNMATCHED` payment to the order the admin identified, for a customer who mistyped the reference. Body `{ "order_id": "...", "note": "..." }`. Processed exactly like a webhook for that order, and the new `outcome` is returned. `409 INVALID_STATE` if the payment is not an unresolved `UNMATCHED` one |
 | `POST /admin/venues` | Creates a venue and its seat map. At most 100,000 seats in total, otherwise `422` |
 | `DELETE /admin/venues/{venue_id}` | Deletes a venue and its seats. A venue entered wrong is fixed by deleting it and creating it again. `204`; `409 INVALID_STATE` while a show uses it |
-| `GET /admin/users?email=` | The user with that email, case ignored, as a list of zero or one: `id`, `email`, `full_name`, `role` |
+| `GET /admin/users?email=` | The first 20 users whose email starts with this, case ignored. Each item has the same fields as `GET /me` |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
-| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event or venue, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
+| `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`. The payload is not shown |
+| `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
+| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
 Any transition not allowed by the state machines returns `409 INVALID_STATE`.
 

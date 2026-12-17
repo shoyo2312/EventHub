@@ -1,11 +1,12 @@
-"""Admin: event review (US-04), venues (US-03), roles (US-06), flagged payments (US-22)."""
+"""Admin: event review (US-04), venues (US-03), roles (US-06), flagged payments (US-22), and
+finding out what happened to an order (roadmap 3.9)."""
 
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import BigInteger, delete, exists, func, insert, select, tuple_, update
+from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
@@ -17,16 +18,21 @@ from app.models import (
     ORDER_STATUSES,
     AdminAction,
     Event,
+    Hold,
+    HoldSeat,
     Order,
     Outbox,
     PaymentEvent,
     Seat,
     Show,
+    ShowSeat,
+    TicketCategory,
     User,
     Venue,
 )
 from app.payments.router import confirm_payment, money_to_return
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.ticketing.router import SeatLabel, TicketOut, email_tickets_again, order_tickets
 
 # One object, so an endpoint that also asks for the admin reuses the router's check.
 admin_only = require_role("admin")
@@ -234,9 +240,13 @@ async def set_role(
 async def find_users(
     email: str = Query(min_length=1, max_length=320), session: AsyncSession = Depends(get_session)
 ) -> list[User]:
-    """By email, case ignored: the id and role that PATCH /admin/users/{id} needs."""
-    stmt = select(User).where(func.lower(User.email) == email.strip().lower())
-    return list(await session.scalars(stmt))
+    """The first 20 whose email starts with this, case ignored: a whole address finds its one
+    user, with the id and role that PATCH /admin/users/{id} needs."""
+    starts = func.lower(User.email).startswith(email.strip().lower(), autoescape=True)
+    # ~<~ is the order of ix_users_email_prefix; a plain ORDER BY makes Postgres walk the
+    # other email index and test every user.
+    by_email = text("lower(users.email) USING ~<~")
+    return list(await session.scalars(select(User).where(starts).order_by(by_email).limit(20)))
 
 
 # ---------- flagged orders and payments (US-22) ----------
@@ -361,6 +371,106 @@ async def search_orders(
         items=await _orders_out(session, orders[:limit]),
         next_cursor=last and encode_cursor(last.created_at, last.id),
     )
+
+
+class OrderSeatOut(SeatLabel):
+    category: str
+    price: int
+
+
+class OutboxOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    event_type: str
+    aggregate_id: uuid.UUID
+    attempts: int
+    next_attempt_at: LocalDatetime
+    last_error: str | None
+    processed_at: LocalDatetime | None
+    failed_at: LocalDatetime | None
+    created_at: LocalDatetime
+
+
+class AdminOrderDetailOut(AdminOrderOut):
+    pay_by: LocalDatetime | None  # only while PENDING
+    event_title: str
+    starts_at: LocalDatetime
+    customer: UserOut
+    seats: list[OrderSeatOut]
+    tickets: list[TicketOut]
+    payments: list[AdminPaymentOut]  # every transfer, oldest first
+    events: list[OutboxOut]  # issuing tickets and sending emails, oldest first
+
+
+@router.get("/orders/{order_id}", response_model=AdminOrderDetailOut)
+async def order_detail(
+    order_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> AdminOrderDetailOut:
+    """Everything about one order, to answer "I paid, where are my tickets?"."""
+    found = (
+        await session.execute(
+            select(Order, User, Hold.expires_at, Event.title, Show.starts_at)
+            .join(User, User.id == Order.user_id)
+            .join(Hold, Hold.id == Order.hold_id)
+            .join(Show, Show.id == Order.show_id)
+            .join(Event, Event.id == Show.event_id)
+            .where(Order.id == order_id)
+        )
+    ).first()
+    if found is None:
+        raise not_found("Order")
+    order, customer, pay_by, title, starts_at = found
+    seats = await session.execute(
+        select(
+            Seat.section,
+            Seat.row_label,
+            Seat.number,
+            TicketCategory.name.label("category"),
+            HoldSeat.price,
+        )
+        .join(Seat, Seat.id == HoldSeat.seat_id)
+        .join(
+            ShowSeat,
+            and_(ShowSeat.show_id == HoldSeat.show_id, ShowSeat.seat_id == HoldSeat.seat_id),
+        )
+        .join(TicketCategory, TicketCategory.id == ShowSeat.category_id)
+        .where(HoldSeat.hold_id == order.hold_id)
+        .order_by(Seat.id)
+    )
+    payments = await session.scalars(
+        select(PaymentEvent)
+        .where(PaymentEvent.order_id == order_id)
+        .order_by(PaymentEvent.received_at, PaymentEvent.id)
+    )
+    events = await session.scalars(
+        select(Outbox).where(Outbox.aggregate_id == order_id).order_by(Outbox.created_at, Outbox.id)
+    )
+    [summary] = await _orders_out(session, [order])
+    return AdminOrderDetailOut(
+        **summary.model_dump(),
+        pay_by=pay_by if order.status == "PENDING" else None,
+        event_title=title,
+        starts_at=starts_at,
+        customer=UserOut.model_validate(customer),
+        seats=[OrderSeatOut(**row) for row in seats.mappings()],
+        tickets=await order_tickets(session, order_id),
+        payments=await _payments_out(session, list(payments)),
+        events=[OutboxOut.model_validate(e) for e in events],
+    )
+
+
+@router.post("/orders/{order_id}/resend-tickets", status_code=202)
+async def resend_tickets(
+    order_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
+) -> Response:
+    order = await session.get(Order, order_id)
+    if order is None:
+        raise not_found("Order")
+    await email_tickets_again(session, order)
+    audit("resend_tickets", order_id)
+    await session.commit()
+    return Response(status_code=202)
 
 
 async def _close_order(
@@ -504,6 +614,51 @@ async def apply_payment(
     audit("apply_payment", payment_id, order_id=str(body.order_id), note=body.note)
     await session.commit()
     return out
+
+
+# ---------- dead letters (#140) ----------
+
+
+@router.get("/outbox", response_model=Page[OutboxOut])
+async def failed_events(
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Page[OutboxOut]:
+    """Emails and ticket issues the worker gave up on, oldest first."""
+    stmt = (
+        select(Outbox)
+        .where(Outbox.failed_at.is_not(None))
+        .order_by(Outbox.failed_at, Outbox.id)
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        stmt = stmt.where(tuple_(Outbox.failed_at, Outbox.id) > tuple_(*decode_cursor(cursor)))
+    rows = (await session.scalars(stmt)).all()
+    last = rows[limit - 1] if len(rows) > limit else None
+    return Page(
+        items=[OutboxOut.model_validate(e) for e in rows[:limit]],
+        next_cursor=last and encode_cursor(last.failed_at, last.id),
+    )
+
+
+@router.post("/outbox/{event_id}/retry", response_model=OutboxOut)
+async def retry_event(
+    event_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
+) -> Outbox:
+    event = await session.scalar(
+        update(Outbox)
+        .where(Outbox.id == event_id, Outbox.failed_at.is_not(None))
+        .values(attempts=0, failed_at=None, next_attempt_at=func.now())
+        .returning(Outbox)
+    )
+    if event is None:
+        if await session.get(Outbox, event_id) is None:
+            raise not_found("Outbox event")
+        raise invalid_state("Only an event the worker gave up on can be retried.")
+    audit("retry_event", event_id)
+    await session.commit()
+    return event
 
 
 # ---------- audit log (roadmap 1.8) ----------

@@ -89,6 +89,12 @@ class User(Base):
 
 
 Index("uq_users_email_lower", func.lower(User.email), unique=True)
+# For LIKE 'lan%': the unique index above sorts by the database's collation, so it cannot help.
+Index(
+    "ix_users_email_prefix",
+    func.lower(User.email).label("email_lower"),
+    postgresql_ops={"email_lower": "text_pattern_ops"},
+)
 
 
 class PasswordResetToken(Base):
@@ -388,6 +394,10 @@ class Outbox(Base):
             "next_attempt_at",
             postgresql_where=text("processed_at IS NULL AND failed_at IS NULL"),
         ),
+        Index("ix_outbox_aggregate", "aggregate_id"),
+        Index(
+            "ix_outbox_failed", "failed_at", "id", postgresql_where=text("failed_at IS NOT NULL")
+        ),
     )
 
 
@@ -399,7 +409,7 @@ class AdminAction(Base):
     id: Mapped[uuid.UUID] = _pk()
     admin_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
     action: Mapped[str] = mapped_column(Text)
-    target_id: Mapped[uuid.UUID]  # an order, payment, user, event or venue
+    target_id: Mapped[uuid.UUID]  # an order, payment, user, event, venue or outbox row
     details: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
 

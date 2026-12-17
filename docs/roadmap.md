@@ -168,7 +168,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
-- [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm
+- [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm · code và test xong; còn diễn thử với người đóng vai khách
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
@@ -1120,28 +1120,28 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 
 🔴 · 1,5 ngày · sau 1.8
 
-**Vì sao.** Câu hỏi phổ biến nhất sẽ là "tôi chuyển tiền rồi mà chưa có vé". Hiện admin **không tìm được** đơn theo mã hay email, vì `GET /admin/orders` chỉ liệt kê đơn bị gắn cờ. Cũng không tìm được ID của một user để cấp quyền organizer, và không gửi lại được email thất bại (#140).
+**Vì sao.** Câu hỏi phổ biến nhất sẽ là "tôi chuyển tiền rồi mà chưa có vé". Trước đây admin **không tìm được** đơn theo mã hay email, vì `GET /admin/orders` chỉ liệt kê đơn bị gắn cờ. Cũng không tìm được ID của một user để cấp quyền organizer, và không gửi lại được email thất bại (#140).
 
 **Cách làm.**
 
 | Endpoint | Việc |
 | --- | --- |
-| `GET /admin/users?email=` | Tìm theo phần đầu email, không phân biệt hoa thường. **Đã có** bản so khớp cả email, qua `uq_users_email_lower`. Bản này trả danh sách 0 hoặc 1 user và đủ để cấp quyền. Còn thiếu phần tìm theo phần đầu email |
+| `GET /admin/users?email=` | Tìm theo phần đầu email, không phân biệt hoa thường. **Đã làm**, trả tối đa 20 user |
 | `GET /admin/orders?reference=&email=&status=` | **Đã làm.** Mở rộng endpoint đã có. Có `reference` hoặc `email` thì trả đơn ở mọi trạng thái, và `status` lọc thêm. Không truyền gì thì vẫn trả đơn bị gắn cờ như cũ. Truyền một `status` khác hai trạng thái gắn cờ mà không kèm `reference` hay `email` thì trả 422, vì truy vấn đó phải đọc cả bảng |
-| `GET /admin/orders/{id}` | Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
-| `POST /admin/orders/{id}/resend-tickets` | Tạo lại sự kiện `TicketsIssued` |
-| `POST /orders/{id}/resend-tickets` | Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ |
-| `GET /admin/outbox?failed=true` | Sự kiện đã bỏ cuộc, kèm `last_error` |
-| `POST /admin/outbox/{id}/retry` | Đặt lại `attempts = 0`, `failed_at = NULL` |
+| `GET /admin/orders/{id}` | **Đã làm.** Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
+| `POST /admin/orders/{id}/resend-tickets` | **Đã làm.** Tạo lại sự kiện `TicketsIssued`. Vé chưa phát xong thì 409, nếu không email sẽ không có vé nào |
+| `POST /orders/{id}/resend-tickets` | **Đã làm.** Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ cho mỗi đơn |
+| `GET /admin/outbox?failed=true` | **Đã làm.** Sự kiện đã bỏ cuộc, kèm `last_error`. Luôn chỉ trả sự kiện đã bỏ cuộc, nên không cần truyền `failed` |
+| `POST /admin/outbox/{id}/retry` | **Đã làm.** Đặt lại `attempts = 0`, `failed_at = NULL` |
 
-Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo phần đầu: `CREATE INDEX ix_users_email_prefix ON users (lower(email) text_pattern_ops)`.
+Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo phần đầu: `CREATE INDEX ix_users_email_prefix ON users (lower(email) text_pattern_ops)`. Câu tìm phải sắp xếp bằng `USING ~<~`; với `ORDER BY` thường, Postgres bỏ qua index này và duyệt cả bảng user (17 ms so với 0,03 ms trên 100.000 user). Thêm hai index cho `outbox`: theo `aggregate_id`, và theo `failed_at` của các sự kiện đã bỏ cuộc.
 
 **Kiểm tra.**
-- [ ] Test từng endpoint: đúng kết quả, khách thường nhận 403. Hai endpoint tìm kiếm đã có test trong `tests/test_admin.py`.
-- [ ] `EXPLAIN` câu tìm user dùng `ix_users_email_prefix`.
+- [x] Test từng endpoint: đúng kết quả, khách thường nhận 403. Hai endpoint tìm kiếm đã có test trong `tests/test_admin.py`.
+- [x] `EXPLAIN` câu tìm user dùng `ix_users_email_prefix`.
 - [ ] Diễn thử: cho một người khác đóng vai khách gọi tới, chỉ đọc mã `EVH...`. Bạn trả lời được "đơn đang ở đâu" trong 30 giây mà không mở `psql`.
 
-**Đạt khi** phép diễn thử đạt. Đổi #140 thành ✅.
+**Đạt khi** phép diễn thử đạt. #140 thành ✅ khi có thêm cảnh báo ([5.5](#55-cảnh-báo)).
 
 ### 3.10 CORS và OpenAPI cho frontend
 

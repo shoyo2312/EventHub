@@ -46,7 +46,7 @@ erDiagram
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event or a venue.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue or an outbox row.
 
 ---
 
@@ -62,6 +62,8 @@ erDiagram
 | `full_name` | `text` | NOT NULL | |
 | `role` | `text` | NOT NULL, CHECK in (`customer`, `organizer`, `admin`) | US-06 |
 | `email_undeliverable_at` | `timestamptz` | NULL | Set by the Resend webhook on a hard bounce, a spam complaint or a suppressed address (#142). `GET /me` shows it as `email_undeliverable` |
+| `tokens_valid_after` | `timestamptz` | NULL | Access tokens issued before this are refused. Set by a password change, a password reset and `POST /auth/logout-all` (#17) |
+| `email_verified_at` | `timestamptz` | NULL | NULL until the customer opens the link in the verification email. Needed to queue or hold seats. Accounts older than the column count as verified |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | `updated_at` changes when the password is reset |
 
 Organizers are users with the `organizer` role. There is no separate `organizers` table.
@@ -269,14 +271,14 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) or `PasswordResetRequested` (email a reset link: `{user_id}`) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) `PasswordResetRequested` (email a reset link: `{user_id}`) or `EmailVerificationRequested` (email a verification link: `{user_id}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
 | `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries |
 | `last_error` | `text` | NULL | |
 | `processed_at` | `timestamptz` | NULL | Set when done |
-| `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue |
+| `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue: `GET /admin/outbox` lists them, and a retry sets this back to NULL |
 | `created_at` | `timestamptz` | NOT NULL | |
 
 ### 3.15 `admin_actions`
@@ -301,6 +303,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | Index | Purpose | Story |
 | --- | --- | --- |
 | `UNIQUE ON users (lower(email))` | One account per email, regardless of letter case | US-06 |
+| `ON users (lower(email) text_pattern_ops)` | Admin finds users by the start of their email. The unique index above sorts by the database's collation, so it cannot serve `LIKE 'lan%'`. The query sorts with `USING ~<~`, this index's own order | US-06 |
 | `UNIQUE ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` | At most one active hold per customer per show. A second one returns 409 `ACTIVE_HOLD_EXISTS` | US-10, Decision 2 |
 | `ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING', 'CONFIRMED')` | Counting seats toward the 8-ticket limit | US-11 |
 | `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job finds expired holds | US-13 |
@@ -312,7 +315,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON events (created_at) WHERE status = 'PENDING_REVIEW'` | Admin review queue, oldest first. A plain index on `status` is too coarse to help | US-04 |
 | `ON shows (starts_at, id)` | Date filter and keyset pagination with cursor `(starts_at, id)` | US-01 |
 | `ON shows (event_id)` | Shows of an event | US-02 |
-| `ON venues (city)` | City filter | US-01 |
+| `ON venues (lower(city))` | City filter, any letter case (#28) | US-01 |
 | `ON orders (user_id, created_at, id)` | A customer's orders and tickets, newest first, with cursor `(created_at, id)` | US-25 |
 | `ON orders (status) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders | US-22 |
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show, and the `SHOW_HAS_SALES` check | US-03, US-08 |
@@ -321,6 +324,8 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |
 | `ON payment_events (received_at) WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL` | Admin list of flagged payments that have no order to flag | US-22 |
 | `ON outbox (next_attempt_at) WHERE processed_at IS NULL AND failed_at IS NULL` | Worker picks the next due events | US-24 |
+| `ON outbox (aggregate_id)` | What was sent for one order, in the admin's order detail | US-22 |
+| `ON outbox (failed_at, id) WHERE failed_at IS NOT NULL` | Admin list of events the worker gave up on, oldest first | US-24 |
 | `ON admin_actions (target_id, created_at, id)` | What admins did to one row, newest first | US-22 |
 
 ---
