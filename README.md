@@ -121,7 +121,7 @@ Every claim above is backed by something you can run.
 | --- | --- | --- |
 | ✅ Concurrent seat booking | `test_only_one_of_100_concurrent_holds_wins` in [tests/test_booking.py](tests/test_booking.py) | 100 customers try to hold the same seat at once, 50 rounds. Every round, exactly one wins and the other 99 get `SEAT_UNAVAILABLE`. |
 | ✅ Exactly-once payment | `test_checkout_then_webhook_replayed_20_times_pays_once` and `test_reconciliation_recovers_50_dropped_webhooks` in [tests/test_payments.py](tests/test_payments.py) | The same webhook sent 20 times at once records one payment and issues tickets once. 50 orders whose webhooks never arrived are all paid by reconciliation. |
-| ⏳ Flash-sale traffic | k6 script coming ([roadmap 6.1](docs/roadmap.md#61-kịch-bản-mở-bán-bằng-k6)) | _To be measured_ |
+| ⏳ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | _To be measured_ |
 | ✅ Production readiness | [CI workflow](.github/workflows/ci.yml) | Every push runs lint, the tests with at least 90% coverage, a full migration downgrade and upgrade, a dependency audit, and starts the Docker image. |
 
 ## 🏗️ Architecture
