@@ -5,7 +5,7 @@
 {% for t in tickets %}
 <div style="margin:16px 0;padding:16px;border:1px solid #e4e4e7;border-radius:8px;text-align:center">
 <p style="margin:0;font-size:18px;font-weight:bold">Ghế {{ t.seat }}</p>
-<p style="margin:4px 0 12px;color:#52525b">{{ t.category }} · {{ t.price | vnd }}</p>
+<p style="margin:4px 0 12px;color:#52525b">{{ t.category }} · {{ t.price | vnd if t.price else "vé mời" }}</p>
 <img src="cid:{{ t.file }}" width="240" height="240" alt="Mã QR vé {{ loop.index }}, ghế {{ t.seat }}" style="display:block;margin:0 auto;max-width:100%;height:auto">
 <p style="margin:12px 0 0;color:#52525b;font-family:monospace;font-size:12px;word-break:break-all">{{ t.code }}</p>
 </div>

@@ -19,7 +19,11 @@ stateDiagram-v2
     HELD --> AVAILABLE: hold released or expired
     HELD --> SOLD: payment confirmed
     AVAILABLE --> SOLD: late transfer, seat still free
+    AVAILABLE --> BLOCKED: organizer blocks
+    BLOCKED --> AVAILABLE: organizer unblocks
+    BLOCKED --> INVITED: organizer gives an invitation
     SOLD --> [*]
+    INVITED --> [*]
 ```
 
 | From | To | Triggered by | Story |
@@ -29,7 +33,11 @@ stateDiagram-v2
 | `HELD` | `SOLD` | `confirm_payment` | US-21, US-23 |
 | `AVAILABLE` | `SOLD` | `confirm_payment` for a late transfer while the seat is still free. The seats to sell come from `hold_seats`, because `show_seats.hold_id` was cleared when the hold expired | US-22 |
 
-`SOLD` is final. A sold seat never returns to sale, because cancelling paid orders is out of scope.
+| `AVAILABLE` | `BLOCKED` | Organizer takes the seat off sale: behind a pillar, for a camera, for a sponsor. All the seats asked for, or `409` and none: a seat someone holds is never taken from them | 3.15 |
+| `BLOCKED` | `AVAILABLE` | Organizer puts it back on sale | 3.15 |
+| `BLOCKED` | `INVITED` | Organizer issues an invitation: a ticket at price 0 with no order, emailed to the guest | 3.15 |
+
+`SOLD` and `INVITED` are final. A sold seat never returns to sale, because cancelling paid orders is out of scope, and an invited seat is not `BLOCKED`, so unblocking cannot sell it a second time.
 
 ---
 

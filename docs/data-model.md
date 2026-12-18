@@ -146,7 +146,7 @@ A show with any `PAID` order cannot be deleted. The application returns 409 `SHO
 | `id` | `uuid` | PK | |
 | `show_id` | `uuid` | NOT NULL, FK → `shows` | |
 | `name` | `text` | NOT NULL | For example `VIP` |
-| `price` | `bigint` | NOT NULL, CHECK `price > 0` | VND. Free tickets are out of scope. Can change, so tickets keep their own copy |
+| `price` | `bigint` | NOT NULL, CHECK `price > 0` | VND. A category is never free: an invitation (3.15) is a ticket at 0, not a category. Can change, so tickets keep their own copy |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 
 UNIQUE (`show_id`, `name`). UNIQUE (`id`, `show_id`), used by the composite foreign key from `show_seats`.
@@ -160,13 +160,13 @@ The state of each seat for one show. This table is the source of truth for wheth
 | `show_id` | `uuid` | NOT NULL, FK → `shows` | Part of the primary key |
 | `seat_id` | `uuid` | NOT NULL, FK → `seats` | Part of the primary key |
 | `category_id` | `uuid` | NOT NULL | |
-| `status` | `text` | NOT NULL, CHECK in (`AVAILABLE`, `HELD`, `SOLD`) | Seat state machine in flows.md |
+| `status` | `text` | NOT NULL, CHECK in (`AVAILABLE`, `HELD`, `SOLD`, `BLOCKED`, `INVITED`) | Seat state machine in flows.md. `BLOCKED`: kept off sale by the organizer. `INVITED`: a blocked seat given as an invitation (3.15) |
 | `hold_id` | `uuid` | NULL, FK → `holds` | The hold that reserved or bought the seat |
 | `updated_at` | `timestamptz` | NOT NULL | |
 
 - PRIMARY KEY (`show_id`, `seat_id`). A seat exists once per show, which already prevents two rows for the same seat.
 - FOREIGN KEY (`category_id`, `show_id`) → `ticket_categories (id, show_id)`. A seat can only be priced by a category of the same show.
-- CHECK (`(status = 'AVAILABLE') = (hold_id IS NULL)`). An available seat never points to a hold, and a held or sold seat always does.
+- CHECK (`(status IN ('AVAILABLE', 'BLOCKED', 'INVITED')) = (hold_id IS NULL)`). Only a held or sold seat points to a hold, and it always does.
 
 This table has no `id` column. The natural key `(show_id, seat_id)` is what every query uses.
 
@@ -254,15 +254,17 @@ Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that l
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | |
-| `order_id` | `uuid` | NOT NULL, FK → `orders` | |
+| `order_id` | `uuid` | NULL, FK → `orders` | NULL for an invitation (3.15) |
 | `show_id` | `uuid` | NOT NULL | |
 | `seat_id` | `uuid` | NOT NULL | Every ticket has a seat. General admission is out of scope |
 | `category_id` | `uuid` | NOT NULL, FK → `ticket_categories` | Category at the time of purchase |
-| `price` | `bigint` | NOT NULL, CHECK `price > 0` | Price paid, copied at checkout. Revenue (US-08) sums this column, so later price changes do not rewrite history |
+| `price` | `bigint` | NOT NULL | Price paid, copied at checkout; 0 for an invitation. Revenue (US-08) sums this column, so later price changes do not rewrite history |
 | `code` | `text` | NOT NULL, UNIQUE | Random 128-bit value encoded in the QR code (US-24) |
 | `checked_in_at` | `timestamptz` | NULL | Set once at the gate (US-26) |
+| `guest_email`, `guest_name` | `text` | NULL | Who an invitation was given to. The guest needs no account |
 | `created_at` | `timestamptz` | NOT NULL | |
 
+- CHECK `price`: with an order, `price > 0` and no guest; without one, `price = 0` and `guest_email` set. A sold ticket is never free, and an invitation is never paid for.
 - UNIQUE (`show_id`, `seat_id`). The last line of defense: even with a bug elsewhere, the database cannot issue two tickets for the same seat.
 - FOREIGN KEY (`show_id`, `seat_id`) → `show_seats`.
 
@@ -273,7 +275,7 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) `PasswordResetRequested` (email a reset link: `{user_id}`) or `EmailVerificationRequested` (email a verification link: `{user_id}`) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `InvitationIssued` (email an invitation to its guest: `{ticket_id}`), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) `PasswordResetRequested` (email a reset link: `{user_id}`) or `EmailVerificationRequested` (email a verification link: `{user_id}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |

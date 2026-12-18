@@ -1,5 +1,6 @@
 """My orders and my tickets (US-25), and who may work the gate (US-26, roadmap 3.11)."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -7,7 +8,7 @@ from sqlalchemy import func, select, update
 from app.db import SessionLocal
 from app.models import Order, Show, Ticket, User
 from app.ticketing import router as ticketing
-from tests.test_booking import seat_map
+from tests.test_booking import hold, seat_map
 from tests.test_payments import capture_emails, checkout, db, pay
 
 
@@ -201,3 +202,85 @@ async def test_gate_shows_and_how_many_are_in(client, make_user, published, monk
         ("Standard", 0, 1),
     ]
     assert (await client.get(url, headers=stranger_h)).status_code == 404
+
+
+# ---------- blocked seats and invitations (roadmap 3.15) ----------
+
+
+async def test_blocked_seats_are_not_sold_and_held_seats_cannot_be_blocked(
+    client, make_user, published
+):
+    show, org_h = published["show_id"], published["organizer"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    _, buyer_h = await make_user()
+    block, unblock = f"/shows/{show}/seats/block", f"/shows/{show}/seats/unblock"
+
+    r = await client.post(block, json={"seat_ids": seats[:2]}, headers=org_h)
+    assert r.status_code == 204, r.text
+    assert (await hold(client, buyer_h, show, [seats[0]])).status_code == 409
+
+    # All or nothing: a seat someone holds stops the whole request, and says which one.
+    assert (await hold(client, buyer_h, show, [seats[2]])).status_code == 201
+    r = await client.post(block, json={"seat_ids": seats[2:4]}, headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SEAT_UNAVAILABLE")
+    assert r.json()["error"]["details"] == {"seat_ids": [seats[2]]}
+    _, second_h = await make_user()  # one hold per customer and show
+    assert (await hold(client, second_h, show, [seats[3]])).status_code == 201
+
+    first = {"seat_ids": [seats[0]]}
+    assert (await client.post(unblock, json=first, headers=org_h)).status_code == 204
+    assert (await client.post(unblock, json=first, headers=org_h)).status_code == 409
+    _, third_h = await make_user()
+    assert (await hold(client, third_h, show, [seats[0]])).status_code == 201
+
+    _, other_org_h = await make_user("organizer")
+    for headers in (other_org_h, buyer_h):
+        r = await client.post(block, json={"seat_ids": [seats[5]]}, headers=headers)
+        assert r.status_code == 403
+    r = await client.post(block, json={"seat_ids": [str(uuid.uuid4())]}, headers=org_h)
+    assert r.status_code == 422
+
+
+async def test_invitation_is_issued_from_a_blocked_seat_and_scans_at_the_gate(
+    client, make_user, published, monkeypatch
+):
+    sent = capture_emails(monkeypatch)
+    show, org_h = published["show_id"], published["organizer"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]  # 0-4 VIP, 5-8 Standard
+    _, buyer_h = await make_user()
+    await pay(client, await checkout(client, buyer_h, show, [seats[5]]))
+    await ticketing.process_outbox()
+    before = (await client.get(f"/shows/{show}/revenue", headers=org_h)).json()
+
+    url = f"/shows/{show}/invitations"
+    guest = {"seat_id": seats[0], "email": "guest@example.com", "full_name": "Khách Mời"}
+    r = await client.post(url, json=guest, headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SEAT_NOT_BLOCKED")  # still on sale
+    await client.post(f"/shows/{show}/seats/block", json={"seat_ids": [seats[0]]}, headers=org_h)
+    r = await client.post(url, json=guest, headers=org_h)
+    assert r.status_code == 201, r.text
+    invitation = r.json()
+    assert (invitation["price"], invitation["category"]) == (0, "VIP")
+    assert (await client.post(url, json=guest, headers=org_h)).status_code == 409  # one per seat
+    r = await client.post(
+        f"/shows/{show}/seats/unblock", json={"seat_ids": [seats[0]]}, headers=org_h
+    )
+    assert r.status_code == 409  # an invited seat never goes back on sale
+
+    await ticketing.process_outbox()
+    assert sent[-1][0] == "guest@example.com"
+    assert invitation["code"] in sent[-1][1].text and "vé mời" in sent[-1][1].text
+
+    scan = {"code": invitation["code"], "show_id": show}
+    assert (await client.post("/check-ins", json=scan, headers=org_h)).json()["valid"]
+
+    after = (await client.get(f"/shows/{show}/revenue", headers=org_h)).json()
+    assert (after["total_revenue"], after["total_tickets_sold"]) == (
+        before["total_revenue"],
+        before["total_tickets_sold"],
+    )
+    assert (before["total_invitations"], after["total_invitations"]) == (0, 1)
+    assert [(c["name"], c["invitations"]) for c in after["categories"]] == [
+        ("VIP", 1),
+        ("Standard", 0),
+    ]

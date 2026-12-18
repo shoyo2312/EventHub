@@ -201,17 +201,41 @@ def _qr_png(code: str) -> bytes:
 
 
 async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
-    payload = event.payload
-    order_id = uuid.UUID(payload["order_id"])
-    email, name, title, starts_at, venue = (
+    order_id = uuid.UUID(event.payload["order_id"])
+    email, name, show_id = (
         await session.execute(
-            select(User.email, User.full_name, Event.title, Show.starts_at, Venue.name)
-            .select_from(Order)
+            select(User.email, User.full_name, Order.show_id)
             .join(User, User.id == Order.user_id)
-            .join(Show, Show.id == Order.show_id)
+            .where(Order.id == order_id)
+        )
+    ).one()
+    tickets = await order_tickets(session, order_id)
+    await _send_tickets(session, event, email, name, show_id, tickets)
+
+
+async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
+    ticket_id = uuid.UUID(event.payload["ticket_id"])
+    ticket, seat, category = (await session.execute(_tickets().where(Ticket.id == ticket_id))).one()
+    tickets = [TicketOut(**_ticket_fields(ticket, seat, category))]
+    await _send_tickets(
+        session, event, ticket.guest_email, ticket.guest_name, ticket.show_id, tickets
+    )
+
+
+async def _send_tickets(
+    session: AsyncSession,
+    event: Outbox,
+    email: str,
+    name: str,
+    show_id: uuid.UUID,
+    tickets: list[TicketOut],
+) -> None:
+    title, starts_at, venue = (
+        await session.execute(
+            select(Event.title, Show.starts_at, Venue.name)
             .join(Event, Event.id == Show.event_id)
             .join(Venue, Venue.id == Show.venue_id)
-            .where(Order.id == order_id)
+            .where(Show.id == show_id)
         )
     ).one()
     tickets = [
@@ -222,7 +246,7 @@ async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
             "price": t.price,
             "code": t.code,
         }
-        for i, t in enumerate(await order_tickets(session, order_id), start=1)
+        for i, t in enumerate(tickets, start=1)
     ]
     mail = render(
         "tickets_issued", name=name, title=title, starts_at=starts_at, venue=venue, tickets=tickets
@@ -275,6 +299,7 @@ async def _email_refunded(session: AsyncSession, event: Outbox) -> None:
 HANDLERS = {
     "OrderPaid": _issue_tickets,
     "TicketsIssued": _email_tickets,
+    "InvitationIssued": _email_invitation,
     "MoneyToReturn": _email_money_to_return,
     "OrderRefunded": _email_refunded,
     "PasswordResetRequested": email_password_reset,

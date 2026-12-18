@@ -26,7 +26,8 @@ from app.db import Base
 
 ROLES = ("customer", "organizer", "admin")
 EVENT_STATUSES = ("DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED")
-SEAT_STATUSES = ("AVAILABLE", "HELD", "SOLD")
+# BLOCKED: kept off sale by the organizer. INVITED: a BLOCKED seat given away as an invitation.
+SEAT_STATUSES = ("AVAILABLE", "HELD", "SOLD", "BLOCKED", "INVITED")
 HOLD_STATUSES = ("HELD", "PAYING", "CONFIRMED", "EXPIRED", "RELEASED")
 ORDER_STATUSES = (
     "PENDING", "PAID", "EXPIRED", "NEEDS_REVIEW", "NEEDS_REFUND", "REFUNDED", "RESOLVED",
@@ -222,7 +223,10 @@ class ShowSeat(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(_in("status", SEAT_STATUSES), name="status"),
-        CheckConstraint("(status = 'AVAILABLE') = (hold_id IS NULL)", name="hold_matches_status"),
+        CheckConstraint(
+            "(status IN ('AVAILABLE', 'BLOCKED', 'INVITED')) = (hold_id IS NULL)",
+            name="hold_matches_status",
+        ),
         Index("ix_show_seats_available", "show_id", postgresql_where=text("status = 'AVAILABLE'")),
     )
 
@@ -362,17 +366,24 @@ class Ticket(Base):
     __tablename__ = "tickets"
 
     id: Mapped[uuid.UUID] = _pk()
-    order_id: Mapped[uuid.UUID] = mapped_column(_fk("orders.id"), index=True)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(_fk("orders.id"), index=True)
     show_id: Mapped[uuid.UUID]
     seat_id: Mapped[uuid.UUID]
     category_id: Mapped[uuid.UUID] = mapped_column(_fk("ticket_categories.id"))
     price: Mapped[int] = mapped_column(BigInteger)
     code: Mapped[str] = mapped_column(Text, unique=True)
     checked_in_at: Mapped[datetime | None] = _ts(nullable=True)
+    # An invitation (3.15) has no order: who it was given to is kept on the ticket itself.
+    guest_email: Mapped[str | None] = mapped_column(Text)
+    guest_name: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
 
     __table_args__ = (
-        CheckConstraint("price > 0", name="price"),
+        CheckConstraint(
+            "CASE WHEN order_id IS NULL THEN price = 0 AND guest_email IS NOT NULL"
+            " ELSE price > 0 AND guest_email IS NULL END",
+            name="price",
+        ),
         UniqueConstraint("show_id", "seat_id"),
         ForeignKeyConstraint(
             ["show_id", "seat_id"],

@@ -174,7 +174,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡 · code và test xong; ZaloPay và Techcombank đã chuyển đúng, còn một ngân hàng nữa
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
-- [ ] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
+- [x] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴
@@ -1322,6 +1322,8 @@ Mỗi dòng là một commit kèm một test.
 **Kiểm tra.** Test: ghế khoá không giữ được; khoá ghế đang có người giữ thì 409; vé mời soát được ở cổng; doanh thu không đổi.
 
 **Đạt khi** test đạt, và `data-model.md`, `flows.md` mục 1 đã cập nhật.
+
+**Kết quả (18/12/2026).** Xong, khác kế hoạch một chỗ: ghế đã phát vé mời chuyển sang trạng thái thứ năm, `INVITED`, thay vì ở lại `BLOCKED`. Nếu vẫn là `BLOCKED`, lệnh mở khoá phải kiểm tra "chưa có vé" bằng một truy vấn phụ, mà truy vấn phụ không thấy vé vừa phát ở giao dịch chạy song song, nên ghế có thể bị bán lần hai. Với `INVITED`, mọi điều kiện nằm ngay trên dòng ghế. Ràng buộc `price` của `tickets`: có đơn thì giá > 0 và không có khách mời, không có đơn thì giá 0 và có `guest_email`. Chưa làm huỷ vé mời; thêm khi có người cần.
 
 ### Cổng 3
 

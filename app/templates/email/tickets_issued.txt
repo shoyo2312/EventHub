@@ -5,7 +5,7 @@ Chào {{ name }},
 Ở cổng, đưa mã QR của từng ghế cho nhân viên soát vé. Mỗi mã chỉ dùng được một lần.
 
 {% for t in tickets %}
-Vé {{ loop.index }}: ghế {{ t.seat }}, {{ t.category }}, {{ t.price | vnd }}
+Vé {{ loop.index }}: ghế {{ t.seat }}, {{ t.category }}, {{ t.price | vnd if t.price else "vé mời" }}
 Mã vé: {{ t.code }}
 
 {% endfor %}

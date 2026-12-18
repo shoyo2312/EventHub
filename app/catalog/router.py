@@ -1,10 +1,11 @@
 """Catalog (public browsing) and organizer endpoints: US-01, US-02, US-03, US-04, US-05, US-08."""
 
+import secrets
 import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import (
     Text,
     and_,
@@ -30,6 +31,7 @@ from app.models import (
     Event,
     EventStaff,
     Order,
+    Outbox,
     Seat,
     Show,
     ShowSeat,
@@ -171,6 +173,7 @@ class CategoryRevenue(BaseModel):
     name: str
     tickets_sold: int
     revenue: int
+    invitations: int
 
 
 class RevenueOut(BaseModel):
@@ -178,6 +181,27 @@ class RevenueOut(BaseModel):
     categories: list[CategoryRevenue]
     total_tickets_sold: int
     total_revenue: int
+    total_invitations: int
+
+
+class SeatIdsIn(BaseModel):
+    seat_ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+
+
+class InvitationIn(BaseModel):
+    seat_id: uuid.UUID
+    email: EmailStr
+    full_name: str = Field(min_length=1, max_length=200)
+
+
+class InvitationOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    seat_id: uuid.UUID
+    category: str
+    price: int
+    guest_email: str
+    guest_name: str
 
 
 # ---------- shared helpers ----------
@@ -780,6 +804,125 @@ async def remove_staff(
     return Response(status_code=204)
 
 
+async def _move_seats(
+    session: AsyncSession, show_id: uuid.UUID, seat_ids: list[uuid.UUID], old: str, new: str
+) -> Response:
+    """All of `seat_ids` from `old` to `new`, or none of them."""
+    wanted = set(seat_ids)
+    # Locked in seat_id order, as holds lock them, so the two cannot deadlock.
+    free = (
+        select(ShowSeat.seat_id)
+        .where(ShowSeat.show_id == show_id, ShowSeat.seat_id.in_(wanted), ShowSeat.status == old)
+        .order_by(ShowSeat.seat_id)
+        .with_for_update()
+    )
+    moved = set(
+        await session.scalars(
+            update(ShowSeat)
+            .where(ShowSeat.show_id == show_id, ShowSeat.seat_id.in_(free))
+            .values(status=new)
+            .returning(ShowSeat.seat_id)
+            .execution_options(synchronize_session=False)
+        )
+    )
+    if moved != wanted:
+        in_show = await session.scalars(
+            select(ShowSeat.seat_id).where(
+                ShowSeat.show_id == show_id, ShowSeat.seat_id.in_(wanted)
+            )
+        )
+        if set(in_show) != wanted:
+            raise validation_error(
+                "Some seats do not belong to this show.",
+                [{"loc": ["body", "seat_ids"], "message": "not in this show"}],
+            )
+        raise AppError(  # raising rolls back the seats already moved
+            409,
+            "SEAT_UNAVAILABLE",
+            f"Some seats are not {old}.",
+            {"seat_ids": [str(s) for s in seat_ids if s not in moved]},
+        )
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.post("/shows/{show_id}/seats/block", status_code=204)
+async def block_seats(
+    show_id: uuid.UUID,
+    body: SeatIdsIn,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """Takes seats off sale: behind a pillar, for a camera, for a sponsor (3.15). Only seats
+    nobody holds: a customer's hold is never broken."""
+    await _owned_show(session, show_id, user)
+    return await _move_seats(session, show_id, body.seat_ids, "AVAILABLE", "BLOCKED")
+
+
+@router.post("/shows/{show_id}/seats/unblock", status_code=204)
+async def unblock_seats(
+    show_id: uuid.UUID,
+    body: SeatIdsIn,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    await _owned_show(session, show_id, user)
+    # An INVITED seat is not BLOCKED, so its invitation can never be sold a second time.
+    return await _move_seats(session, show_id, body.seat_ids, "BLOCKED", "AVAILABLE")
+
+
+@router.post("/shows/{show_id}/invitations", status_code=201)
+async def invite(
+    show_id: uuid.UUID,
+    body: InvitationIn,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> InvitationOut:
+    """A free ticket for a blocked seat, emailed to the guest, who needs no account."""
+    await _owned_show(session, show_id, user)
+    category_id = await session.scalar(
+        update(ShowSeat)
+        .where(
+            ShowSeat.show_id == show_id,
+            ShowSeat.seat_id == body.seat_id,
+            ShowSeat.status == "BLOCKED",
+        )
+        .values(status="INVITED")
+        .returning(ShowSeat.category_id)
+        .execution_options(synchronize_session=False)
+    )
+    if category_id is None:
+        raise AppError(
+            409, "SEAT_NOT_BLOCKED", "Only a seat blocked in this show can be an invitation."
+        )
+    ticket = Ticket(
+        show_id=show_id,
+        seat_id=body.seat_id,
+        category_id=category_id,
+        price=0,
+        code=secrets.token_urlsafe(16),  # 128 random bits, like a sold ticket
+        guest_email=body.email,
+        guest_name=body.full_name,
+    )
+    session.add(ticket)
+    await session.flush()
+    payload = {"ticket_id": str(ticket.id)}
+    session.add(Outbox(event_type="InvitationIssued", aggregate_id=ticket.id, payload=payload))
+    out = InvitationOut(
+        id=ticket.id,
+        code=ticket.code,
+        seat_id=body.seat_id,
+        category=await session.scalar(
+            select(TicketCategory.name).where(TicketCategory.id == category_id)
+        ),
+        price=0,
+        guest_email=body.email,
+        guest_name=body.full_name,
+    )
+    await session.commit()
+    return out
+
+
 @router.get("/shows/{show_id}/revenue", response_model=RevenueOut)
 async def show_revenue(
     show_id: uuid.UUID,
@@ -797,24 +940,31 @@ async def show_revenue(
         select(
             TicketCategory.id,
             TicketCategory.name,
-            func.count(Ticket.id),
-            func.coalesce(func.sum(Ticket.price), 0),
+            func.count(Ticket.id).filter(Ticket.order_id.is_not(None)),
+            func.coalesce(func.sum(Ticket.price), 0),  # invitations are free
+            func.count(Ticket.id).filter(Ticket.order_id.is_(None)),
         )
         .outerjoin(
             Ticket,
-            and_(Ticket.category_id == TicketCategory.id, Ticket.order_id.in_(paid_order_ids)),
+            and_(
+                Ticket.category_id == TicketCategory.id,
+                Ticket.order_id.in_(paid_order_ids) | Ticket.order_id.is_(None),
+            ),
         )
         .where(TicketCategory.show_id == show_id)
         .group_by(TicketCategory.id, TicketCategory.name)
         .order_by(TicketCategory.id)
     )
     categories = [
-        CategoryRevenue(category_id=cid, name=name, tickets_sold=sold, revenue=revenue)
-        for cid, name, sold, revenue in rows
+        CategoryRevenue(
+            category_id=cid, name=name, tickets_sold=sold, revenue=revenue, invitations=invited
+        )
+        for cid, name, sold, revenue, invited in rows
     ]
     return RevenueOut(
         show_id=show_id,
         categories=categories,
         total_tickets_sold=sum(c.tickets_sold for c in categories),
         total_revenue=sum(c.revenue for c in categories),
+        total_invitations=sum(c.invitations for c in categories),
     )

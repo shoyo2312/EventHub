@@ -104,6 +104,8 @@ Every error uses the same body:
 | DELETE | `/shows/{show_id}` | Owning organizer | US-03 |
 | PATCH | `/ticket-categories/{category_id}` | Owning organizer | US-03 |
 | GET | `/shows/{show_id}/revenue` | Owning organizer, admin | US-08 |
+| POST | `/shows/{show_id}/seats/block`, `/shows/{show_id}/seats/unblock` | Owning organizer | 3.15 |
+| POST | `/shows/{show_id}/invitations` | Owning organizer | 3.15 |
 | GET, POST | `/events/{event_id}/staff` | Owning organizer | US-26 |
 | DELETE | `/events/{event_id}/staff/{user_id}` | Owning organizer | US-26 |
 | GET | `/me/gate-shows` | Any user | US-26 |
@@ -301,7 +303,7 @@ An event with its shows and each show's ticket categories. Returns `404` unless 
 
 ### `GET /shows/{show_id}/seats` (US-02)
 
-The seat map, grouped by section and row.
+The seat map, grouped by section and row. Only `AVAILABLE` seats can be held; the others are `HELD`, `SOLD`, `BLOCKED` or `INVITED`.
 
 ```json
 {
@@ -391,18 +393,27 @@ Updates `name` or `price`. The price can change only while the event is `DRAFT` 
 
 ### `GET /shows/{show_id}/revenue` (US-08)
 
-Counts only `PAID` orders. Uses the price stored on each ticket.
+Counts only `PAID` orders. Uses the price stored on each ticket. Invitations are counted apart and add nothing to revenue.
 
 ```json
 {
   "show_id": "0193f2c1-...",
   "categories": [
-    { "category_id": "0193f2c2-...", "name": "VIP", "tickets_sold": 120, "revenue": 300000000 }
+    { "category_id": "0193f2c2-...", "name": "VIP", "tickets_sold": 120, "revenue": 300000000, "invitations": 4 }
   ],
   "total_tickets_sold": 120,
-  "total_revenue": 300000000
+  "total_revenue": 300000000,
+  "total_invitations": 4
 }
 ```
+
+### `POST /shows/{show_id}/seats/block` and `/unblock` (3.15)
+
+`{ "seat_ids": [...] }`, 1 to 1000. Block moves seats from `AVAILABLE` to `BLOCKED`, which takes them off sale; unblock moves them back. All or nothing: `204`, or `409 SEAT_UNAVAILABLE` with `details.seat_ids`, the seats not in the state required (held, sold, already blocked, or invited), and nothing changes. `422` if a seat is not in this show. The public seat map shows the new status within `CACHE_TTL_SECONDS`.
+
+### `POST /shows/{show_id}/invitations` (3.15)
+
+`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "category", "price": 0, "guest_email", "guest_name" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat.
 
 ### `/events/{event_id}/staff` (US-26)
 
