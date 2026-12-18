@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     # The commit the image was built from (Dockerfile ARG RELEASE), shown by /health/live.
     release: str = "dev"
 
+    # Error reports (app/observability.py). Empty: none are sent, dev only. The environment
+    # tells staging from production, which both run with APP_ENV=production.
+    sentry_dsn: str = ""
+    sentry_environment: str = "development"
+    sentry_traces_sample_rate: float = Field(default=0.0, ge=0, le=1)
+
     # No default: a secret published in the repo would let anyone sign admin tokens.
     jwt_secret: str = Field(min_length=32)
     jwt_expires_seconds: int = 7 * 86400  # customers: long enough to queue and pay (#22)
@@ -88,6 +94,7 @@ class Settings(BaseSettings):
             "s3_bucket",
             "media_base_url",
             "turnstile_secret_key",
+            "sentry_dsn",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
         if not self.frontend_url.startswith("https://"):  # email links must not go to localhost

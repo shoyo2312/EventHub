@@ -301,6 +301,7 @@ PRODUCTION_REQUIRED = {
     "media_base_url": "https://media.eventhub.example",
     "resend_webhook_secret": "whsec_x",
     "turnstile_secret_key": "0x4AAA",
+    "sentry_dsn": "https://key@o1.ingest.sentry.io/1",
 }
 PRODUCTION = {
     "jwt_secret": "x" * 32,

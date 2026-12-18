@@ -2,8 +2,12 @@
 
 import json
 import logging
+import uuid
 
+import pytest
+import sentry_sdk
 from httpx import ASGITransport, AsyncClient
+from sentry_sdk.transport import Transport
 
 from app import mailer, observability
 from app.catalog import router as catalog_router
@@ -69,3 +73,71 @@ def test_email_bodies_are_logged_only_in_development(monkeypatch, caplog):
     monkeypatch.setattr(mailer.settings, "app_env", "development")
     mailer.send_email("customer@example.com", mail)
     assert "SECRET" in caplog.text
+
+
+# ---------- Sentry (roadmap 5.2) ----------
+
+
+class _Captured(Transport):
+    """Keeps the events Sentry would send."""
+
+    def __init__(self, options=None):
+        super().__init__(options)
+        self.events = []
+
+    def capture_envelope(self, envelope):
+        self.events += [i.payload.json for i in envelope.items if i.type == "event"]
+
+
+@pytest.fixture
+def sentry(monkeypatch):
+    monkeypatch.setattr(observability.settings, "sentry_dsn", "http://key@127.0.0.1:9/1")
+    transport = _Captured()
+    observability.start_sentry(transport=transport)
+    yield transport.events
+    sentry_sdk.init()  # no DSN: nothing is sent again
+
+
+def test_logged_errors_reach_sentry_without_local_values(sentry):
+    secret = "hunter" + "2" * 3  # a local variable, as a password or a token would be
+    try:
+        raise RuntimeError("job exploded")
+    except RuntimeError:
+        logging.getLogger("eventhub.worker").exception("job failed")  # how the worker reports
+    sentry_sdk.flush()
+    [event] = sentry
+    assert event["exception"]["values"][-1]["value"] == "job exploded"
+    assert secret not in json.dumps(event)
+
+
+async def test_a_500_reaches_sentry_without_customer_data(sentry, make_user, monkeypatch):
+    async def broken(*args):
+        raise RuntimeError("database exploded")
+
+    monkeypatch.setattr(catalog_router, "venues_out", broken)
+    _, org_h = await make_user("organizer")
+    # Built here, so the source lines Sentry sends with each frame do not hold them.
+    ip, email = ".".join(["203", "0", "113", "9"]), "@".join(["someone", "example.com"])
+    transport = ASGITransport(app=app, raise_app_exceptions=False, client=(ip, 1))
+    async with AsyncClient(transport=transport, base_url="http://test/api/v1") as client:
+        r = await client.get(
+            "/venues",
+            params={"email": email},
+            headers=org_h | {"X-Request-ID": "req-sentry"},
+        )
+    assert r.status_code == 500
+    sentry_sdk.flush()
+    [event] = sentry
+    assert event["tags"]["request_id"] == "req-sentry"  # leads to the log lines
+    assert event["release"] == observability.settings.release
+    sent = json.dumps(event)
+    token = org_h["Authorization"].removeprefix("Bearer ")
+    for private in (ip, email, token):
+        assert private not in sent, private
+
+
+async def test_customer_mistakes_are_not_sent(sentry, client):
+    assert (await client.get(f"/shows/{uuid.uuid4()}/seats")).status_code == 404
+    assert (await client.post("/auth/token", json={})).status_code == 422
+    sentry_sdk.flush()
+    assert sentry == []

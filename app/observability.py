@@ -13,9 +13,13 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
+import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.config import settings
 
 request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 _FIT_FOR_LOG = re.compile(r"[A-Za-z0-9._-]{1,64}")  # what nginx's $request_id looks like
@@ -60,6 +64,33 @@ def configure() -> None:
     # every request instead. httpx logs every URL it calls.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if settings.sentry_dsn:
+        start_sentry()
+
+
+def start_sentry(**options) -> None:
+    """Reports every log line at ERROR or above, with its traceback (roadmap 5.2). Customer
+    mistakes (4xx) are not errors, so they never use up the monthly quota."""
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        environment=settings.sentry_environment,
+        release=settings.release,
+        traces_sample_rate=settings.sentry_traces_sample_rate,
+        # SDK 3 reports log.exception() only if asked, and the worker reports errors that way.
+        integrations=[LoggingIntegration(event_level=logging.ERROR)],
+        # The defaults send client addresses, request headers, bodies and query strings, SQL
+        # parameters and local variables: here passwords, tokens, emails and names.
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "database_query_data": False,
+            "stack_frame_variables": False,
+        },
+        **options,
+    )
 
 
 class RequestMiddleware:
@@ -77,6 +108,7 @@ class RequestMiddleware:
         given = dict(scope["headers"]).get(b"x-request-id", b"").decode("latin-1")
         rid = given if _FIT_FOR_LOG.fullmatch(given) else uuid.uuid4().hex
         token = request_id.set(rid)
+        sentry_sdk.set_tag("request_id", rid)  # from an error report to its log lines
         started, status, answered = time.perf_counter(), 500, False
 
         async def send_tagged(message: Message) -> None:

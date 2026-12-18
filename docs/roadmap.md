@@ -189,7 +189,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
-- [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪
+- [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong; còn tạo project Sentry và thử ở staging
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡
 - [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴
@@ -1815,6 +1815,12 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 - [ ] Mở từng báo cáo, xem mục Request và Stack: không có email, IP, token, mật khẩu.
 
 **Đạt khi** ba điều trên đúng, và báo cáo tới email hoặc điện thoại của bạn trong 2 phút.
+
+**Kết quả (18/12/2026).** Code và test xong (`tests/test_observability.py`, với một transport giả giữ lại báo cáo). `SENTRY_DSN` bắt buộc khi `APP_ENV=production`; trống ở dev thì không gửi gì. Thêm so với kế hoạch:
+- `data_collection` tắt thêm cookie, query string (`?email=`) và tham số SQL.
+- Engine đặt `hide_parameters=True`: thông báo lỗi SQL, nên cả log, Sentry và `outbox.last_error`, không còn chứa giá trị của câu lệnh, như email hay hash mật khẩu.
+- Mỗi báo cáo có tag `request_id`, nối sang dòng log của request đó.
+- Đã thử ngược: bỏ `data_collection` thì IP khách và biến cục bộ lọt vào báo cáo, test hỏng; bỏ `event_level` thì lỗi của worker không được báo, test hỏng.
 
 ### 5.3 Kiểm tra từ bên ngoài
 

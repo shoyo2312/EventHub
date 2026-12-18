@@ -21,6 +21,9 @@ engine = create_async_engine(
     pool_size=settings.db_pool_size,
     max_overflow=0,
     pool_timeout=3,  # fail fast with a 503 rather than pile up requests for 30 seconds
+    # Error messages, so logs, Sentry and outbox.last_error, never show the values of a
+    # query: emails, password hashes, tokens.
+    hide_parameters=True,
 )
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 # Calls beyond max_connections wait for a free one. The default pool raises instead, and the
