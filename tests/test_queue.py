@@ -6,10 +6,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import update
+from sqlalchemy import event, update
 
 from app.config import settings
-from app.db import SessionLocal, rate_limit, redis_client
+from app.db import SessionLocal, engine, rate_limit, redis_client
 from app.errors import AppError
 from app.models import Show
 from app.queue.router import _sign, check_admission
@@ -249,3 +249,26 @@ async def test_redis_outage_degrades_only_the_waiting_room(client, make_user, sh
     r = await client.post(f"/shows/{show}/queue", headers=h)
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+
+async def test_polling_does_not_read_postgresql(client, make_user, queued, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    _, h = await make_user()
+    token = (await _join(client, h, queued))["queue_token"]
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        # Twenty polls at once and nothing remembered yet: one of them reads the show.
+        polls = [client.get(f"/queue/{token}", headers=h) for _ in range(20)]
+        assert {r.status_code for r in await asyncio.gather(*polls)} == {200}
+        assert len(statements) == 1, statements
+        statements.clear()
+        for _ in range(5):
+            await _status(client, h, token)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert statements == []

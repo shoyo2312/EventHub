@@ -62,18 +62,31 @@ def _unauthenticated() -> AppError:
     return AppError(401, "UNAUTHENTICATED", "Missing, invalid or expired access token.")
 
 
+def _claims(token: str | None) -> tuple[uuid.UUID, float] | None:
+    """The user id and issue time of a validly signed, unexpired access token."""
+    try:
+        claims = jwt.decode(token or "", settings.jwt_secret, algorithms=["HS256"])
+        return uuid.UUID(claims["sub"]), float(claims["iat"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        return None
+
+
+def token_user_id(token: str | None = Depends(oauth2_scheme)) -> uuid.UUID:
+    """The caller's id from the token's signature alone. Reads nothing, so a sign-out or a role
+    change applies only when the token expires: for the queue poll, not for anything it buys."""
+    if (claims := _claims(token)) is None:
+        raise _unauthenticated()
+    return claims[0]
+
+
 async def get_optional_user(
     token: str | None = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)
 ) -> User | None:
     """The caller, or None when there is no usable token. Public endpoints treat a stale
     token as anonymous; get_current_user turns None into 401."""
-    if token is None:
+    if (claims := _claims(token)) is None:
         return None
-    try:
-        claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
-        user_id, issued = uuid.UUID(claims["sub"]), float(claims["iat"])
-    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
-        return None
+    user_id, issued = claims
     # Read from the database on every request, so a role change or a sign-out applies at once.
     user = await session.get(User, user_id)
     if user is None or (user.tokens_valid_after and issued < user.tokens_valid_after.timestamp()):

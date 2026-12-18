@@ -198,7 +198,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [ ] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · code xong, chạy thử 20 khách trên máy dev; còn chạy 100 khách ở staging
 - [ ] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴
-- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪
+- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; còn đo `poll.js` trên staging trước và sau
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
@@ -2034,10 +2034,16 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 3. Chấp nhận: người vừa bị đăng xuất vẫn poll được tới khi token hết hạn. Họ bị chặn ở `POST /holds`.
 
 **Kiểm tra.**
-- [ ] `test_polling_does_not_read_postgresql`: đếm câu SQL trong 5 lượt poll, mong đợi danh sách rỗng.
+- [x] `test_polling_does_not_read_postgresql`: đếm câu SQL trong 5 lượt poll, mong đợi danh sách rỗng.
 - [ ] `poll.js` trên staging trước và sau: ghi cả hai vào `scaling.md`.
 
 **Đạt khi** test đạt, và số lượt poll mỗi giây tăng ít nhất gấp đôi trên staging.
+
+**Kết quả (18/12/2026).** Code và test xong. Thêm so với kế hoạch:
+- Test bắn thêm 20 lượt poll cùng lúc khi chưa có gì trong bộ nhớ, và đòi đúng 1 câu SQL. Đã thử ngược: bỏ khoá, hoặc bỏ bước kiểm tra lại bên trong khoá, thì có 20 câu và test hỏng.
+- Show đã huỷ hay bị gỡ vẫn được poll thêm tối đa `CACHE_TTL_SECONDS` (2 giây), vì `POST /holds` đọc Postgres và từ chối nó.
+- Lượt poll không còn kiểm tra vai trò: queue token chỉ được cấp cho khách đã xác minh email, và token đó ghi tên họ.
+- Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
 
 ### 6.4 Tách trạng thái ghế khỏi sơ đồ ghế
 

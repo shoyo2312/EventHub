@@ -6,7 +6,9 @@ reads a few keys instead of ranking a list. Everything lives in Redis: losing it
 positions, never seats, because holds are decided by PostgreSQL.
 """
 
+import asyncio
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -16,9 +18,9 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import require_role, verified_customer
+from app.auth.security import token_user_id, verified_customer
 from app.config import settings
-from app.db import get_session, redis_client
+from app.db import SessionLocal, get_session, redis_client
 from app.errors import AppError, invalid_state, not_found, show_cancelled
 from app.models import Event, Show, User
 from app.schemas import LocalDatetime
@@ -28,7 +30,6 @@ ADMISSION_MINUTES = 10
 _KEY = settings.jwt_secret + ":waiting-room"
 
 router = APIRouter(tags=["queue"])
-customer = require_role("customer")
 
 # KEYS: num (hash user -> number), pre (set of users who joined before on-sale), seq (last
 # number given out; exists once the sale is open), serving (float), last (time serving was
@@ -139,13 +140,13 @@ def _keys(show_id: uuid.UUID) -> list[str]:
     return [f"queue:{show_id}:{name}" for name in names]
 
 
-def _args(show: Show, user: User) -> list:
+def _args(show: Show, user_id: uuid.UUID) -> list:
     due = show.sale_starts_at is None or show.sale_starts_at <= datetime.now(UTC)
     return [
         settings.queue_admit_per_second,
         "1" if due else "0",
         secrets.randbits(31),
-        str(user.id),
+        str(user_id),
         ADMISSION_MINUTES * 60,
         # A day after the show starts, kept for support questions.
         int((show.starts_at + timedelta(days=1)).timestamp()),
@@ -174,9 +175,34 @@ def check_admission(token: str | None, user_id: uuid.UUID, show_id: uuid.UUID) -
 
 
 async def _published_show(session: AsyncSession, show_id: uuid.UUID) -> Show:
-    show = await session.scalar(
+    return _open(await _find_published(session, show_id))
+
+
+async def _find_published(session: AsyncSession, show_id: uuid.UUID) -> Show | None:
+    return await session.scalar(
         select(Show).join(Event).where(Show.id == show_id, Event.status == "PUBLISHED")
     )
+
+
+# Polls are the one load that grows with the number of people waiting, so they read neither
+# the user nor the show from PostgreSQL. Each process keeps the show CACHE_TTL_SECONDS, and
+# one request refreshes it while the others wait. A show cancelled or unpublished meanwhile
+# keeps answering polls that long; POST /holds reads PostgreSQL and refuses it.
+_polled: dict[uuid.UUID, tuple[float, Show | None]] = {}
+_polled_lock = asyncio.Lock()
+
+
+async def _polled_show(show_id: uuid.UUID) -> Show:
+    if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
+        async with _polled_lock:
+            if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
+                async with SessionLocal() as session:
+                    show = await _find_published(session, show_id)
+                hit = _polled[show_id] = (time.monotonic() + settings.cache_ttl_seconds, show)
+    return _open(hit[1])
+
+
+def _open(show: Show | None) -> Show:
     if show is None:
         raise not_found("Show")
     if show.cancelled_at is not None:
@@ -199,22 +225,19 @@ async def join_queue(
         raise AppError(409, "QUEUE_DISABLED", "This show does not use a waiting room.")
     if show.starts_at <= datetime.now(UTC):
         raise invalid_state("This show has already started.")
-    number = await _JOIN(keys=_keys(show.id), args=_args(show, user))
+    number = await _JOIN(keys=_keys(show.id), args=_args(show, user.id))
     token = _sign({"typ": "queue", "sub": str(user.id), "show": str(show.id)})
     return JoinOut(queue_token=token, number=number)
 
 
 @router.get("/queue/{queue_token}", response_model_exclude_none=True)
-async def queue_status(
-    queue_token: str,
-    user: User = Depends(customer),
-    session: AsyncSession = Depends(get_session),
-) -> StatusOut:
+async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user_id)) -> StatusOut:
+    # Only a verified customer could join, and the queue token names them.
     claims = _verify(queue_token, "queue")
-    if claims is None or claims.get("sub") != str(user.id):
+    if claims is None or claims.get("sub") != str(user_id):
         raise not_found("Queue entry")
-    show = await _published_show(session, uuid.UUID(claims["show"]))
-    result = await _STATUS(keys=_keys(show.id), args=_args(show, user))
+    show = await _polled_show(uuid.UUID(claims["show"]))
+    result = await _STATUS(keys=_keys(show.id), args=_args(show, user_id))
     if not result:  # Redis lost the queue, or it expired with the show: join again.
         raise not_found("Queue entry")
     if len(result) == 1:  # joined early, numbers are drawn at on-sale time
@@ -228,5 +251,5 @@ async def queue_status(
     expires = datetime.fromtimestamp(float(result[2]), UTC) + timedelta(minutes=ADMISSION_MINUTES)
     if expires <= datetime.now(UTC):
         return StatusOut(status="EXPIRED")
-    token = _sign({"typ": "admission", "sub": str(user.id), "show": str(show.id), "exp": expires})
+    token = _sign({"typ": "admission", "sub": str(user_id), "show": str(show.id), "exp": expires})
     return StatusOut(status="ADMITTED", admission_token=token, admission_expires_at=expires)

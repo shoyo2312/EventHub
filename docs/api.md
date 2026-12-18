@@ -191,7 +191,7 @@ Logs in. Uses the OAuth2 password form (`application/x-www-form-urlencoded`, fie
 { "access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 604800 }
 ```
 
-A customer token lasts 7 days (`JWT_EXPIRES_SECONDS`), an organizer or admin token 12 hours (`JWT_STAFF_EXPIRES_SECONDS`). Every token is refused at once after a password change, a password reset or `POST /auth/logout-all`.
+A customer token lasts 7 days (`JWT_EXPIRES_SECONDS`), an organizer or admin token 12 hours (`JWT_STAFF_EXPIRES_SECONDS`). Every token is refused at once after a password change, a password reset or `POST /auth/logout-all`, except by the queue poll below, which checks only the signature.
 
 `401 INVALID_CREDENTIALS` for a wrong email or password, with the same message for both.
 
@@ -496,6 +496,8 @@ Before on-sale time `position` is left out, since numbers are not drawn yet. `po
 Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
 
 `404` if the token is not the caller's, or the queue was lost (join again).
+
+Polling reads nothing from PostgreSQL. It checks the access token's signature only, so a signed-out customer can keep polling until the token expires; `POST /holds` refuses them at once. A cancelled show keeps answering polls for up to `CACHE_TTL_SECONDS`, then returns `409 SHOW_CANCELLED`.
 
 ---
 
