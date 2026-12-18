@@ -19,12 +19,13 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, require_role
-from app.config import LOCAL_TZ
+from app.config import LOCAL_TZ, settings
 from app.db import cache_get, cache_put, cached, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
@@ -468,6 +469,39 @@ async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
         ],
         "as_of": datetime.now(LOCAL_TZ).isoformat(),
     }
+
+
+class SeatStatusOut(BaseModel):
+    # One letter per seat, the first of its status in /seats (A, H, S, B or I), in /seats order.
+    status: str
+    as_of: datetime
+
+
+@router.get(
+    "/shows/{show_id}/seats/status",
+    response_model=None,
+    responses={200: {"model": SeatStatusOut}},
+)
+async def seat_status(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Response:
+    """Only what changes while customers pick seats: 20 KB for 20,000 seats, against 2.7 MB for
+    the full map, which a page loads once."""
+    response = await cached(f"seat-status:{show_id}", lambda: _seat_status(session, show_id))
+    response.headers["Cache-Control"] = f"public, max-age={settings.cache_ttl_seconds}"
+    return response
+
+
+async def _seat_status(session: AsyncSession, show_id: uuid.UUID) -> dict:
+    # Seat ids follow the order the venue declared its seats in, which /seats keeps.
+    letters = func.left(ShowSeat.status, 1)
+    status = await session.scalar(
+        select(func.string_agg(letters, aggregate_order_by(literal(""), ShowSeat.seat_id)))
+        .join(Show, Show.id == ShowSeat.show_id)
+        .join(Event, Event.id == Show.event_id)
+        .where(ShowSeat.show_id == show_id, Event.status == "PUBLISHED")
+    )
+    if status is None:
+        raise not_found("Show")
+    return {"status": status, "as_of": datetime.now(LOCAL_TZ).isoformat()}
 
 
 # ---------- organizer ----------

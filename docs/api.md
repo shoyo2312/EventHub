@@ -95,6 +95,7 @@ Every error uses the same body:
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
 | GET | `/shows/{show_id}/seats` | Public | US-02 |
+| GET | `/shows/{show_id}/seats/status` | Public | US-02 |
 | GET | `/venues` | Organizer, admin | US-03 |
 | POST | `/events` | Organizer | US-03 |
 | GET | `/me/events` | Organizer | US-03 |
@@ -333,6 +334,16 @@ The seat map, grouped by section and row. Only `AVAILABLE` seats can be held; th
   "as_of": "2026-12-20T19:55:03+07:00"
 }
 ```
+
+### `GET /shows/{show_id}/seats/status` (US-02)
+
+Only the seat statuses, for refreshing the map while a customer picks seats: load `/seats` once, then poll this. 20 KB for 20,000 seats, against 2.7 MB for `/seats`.
+
+```json
+{ "status": "AAHSSAB...", "as_of": "2026-12-20T19:55:03+07:00" }
+```
+
+One letter per seat, in the order of the seats in `/seats` (section by section, row by row): the first letter of its status there, so `A` available, `H` held, `S` sold, `B` blocked, `I` invitation. Cached like `/seats`, and sent with `Cache-Control: public, max-age=<CACHE_TTL_SECONDS>`. `404` unless the show's event is `PUBLISHED`.
 
 Status may be up to 2 seconds old. `POST /holds` always re-checks the database.
 

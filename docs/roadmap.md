@@ -199,7 +199,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · code xong, chạy thử 20 khách trên máy dev; còn chạy 100 khách ở staging
 - [ ] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; còn đo `poll.js` trên staging trước và sau
-- [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡
+- [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
 **Giai đoạn 7: Ra mắt** (3 ngày, cộng thời gian chờ)
@@ -2062,10 +2062,17 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 3. `/seats` giữ nguyên để không phá frontend. Khi frontend đã chuyển, tăng `max-age` của nó lên 60 giây.
 
 **Kiểm tra.**
-- [ ] Test: giữ một ghế, ký tự ở đúng vị trí của ghế đó đổi từ `A` sang `H`; độ dài chuỗi bằng số ghế trong `/seats`.
-- [ ] Show 20.000 ghế: phản hồi dưới 25 KB.
+- [x] Test: giữ một ghế, ký tự ở đúng vị trí của ghế đó đổi từ `A` sang `H`; độ dài chuỗi bằng số ghế trong `/seats`.
+- [x] Show 20.000 ghế: phản hồi dưới 25 KB.
 
 **Đạt khi** test đạt, và frontend chỉ tải sơ đồ đầy đủ một lần.
+
+**Kết quả (18/12/2026).** Backend xong (`test_seat_status_is_one_letter_per_seat_in_seat_map_order`). Show 20.000 ghế đo trên máy dev: `/seats/status` 20.056 byte, 11 ms; `/seats` 2,75 MB, 142 ms. Khác kế hoạch:
+- Mỗi ký tự là chữ cái đầu của trạng thái trong `/seats`, nên có thêm `I` cho vé mời ([3.15](#315-khoá-ghế-không-bán-và-vé-mời)). `/seats` vốn đã công khai trạng thái này.
+- Cả chuỗi được ghép ngay trong Postgres (`string_agg` theo `seat_id`), nên chỉ trả về một dòng. Thứ tự đúng với `/seats` vì venue tạo mọi ghế trong một lệnh INSERT, theo thứ tự khai báo.
+- `max-age` lấy theo `CACHE_TTL_SECONDS` (mặc định 2), để khi tắt cache thì trình duyệt cũng không giữ.
+- Đã thử ngược: đảo thứ tự ghế, bỏ điều kiện show đã công bố, hoặc bỏ `Cache-Control`, thì test hỏng.
+- Bước 3, tăng `max-age` của `/seats` lên 60 giây, đợi frontend chuyển.
 
 ### 6.5 Các điểm chưa tối ưu còn lại
 

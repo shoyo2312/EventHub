@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import insert, select, update
 
+from app.config import settings
 from app.db import SessionLocal
 from app.models import Hold, HoldSeat, ShowSeat
 from app.worker import release_expired_holds
@@ -215,3 +216,27 @@ async def test_only_one_of_100_concurrent_holds_wins(client, make_user, show, mo
         winner = codes.index(201)
         r = await client.delete(f"/holds/{results[winner].json()['id']}", headers=users[winner])
         assert r.status_code == 204
+
+
+async def test_seat_status_is_one_letter_per_seat_in_seat_map_order(
+    client, make_user, published, monkeypatch
+):
+    from tests.test_catalog import make_event, make_venue
+
+    show = published["show_id"]
+    _, h = await make_user()
+    seats = await seat_map(client, show)
+    assert (await hold(client, h, show, [seats[3]["seat_id"]])).status_code == 201
+
+    r = await client.get(f"/shows/{show}/seats/status")
+    assert r.status_code == 200
+    assert set(r.json()) == {"as_of", "status"}
+    assert r.json()["status"] == "AAAHAAAAA"
+    assert r.json()["status"] == "".join(s[0] for s in await statuses(client, show))
+    venue = await make_venue(client, published["admin"], name="Small Hall")
+    _, [draft] = await make_event(client, published["organizer"], venue["id"])
+    assert (await client.get(f"/shows/{draft['id']}/seats/status")).status_code == 404
+
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    r = await client.get(f"/shows/{show}/seats/status")
+    assert r.headers["cache-control"] == "public, max-age=2"  # browsers ask again after that
