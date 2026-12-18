@@ -16,6 +16,7 @@ from sqlalchemy import (
     insert,
     literal,
     select,
+    text,
     tuple_,
     update,
 )
@@ -41,6 +42,7 @@ from app.models import (
     User,
     Venue,
 )
+from app.queue.router import queue_joined
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 from app.storage import delete_public, save_public
 
@@ -184,6 +186,20 @@ class RevenueOut(BaseModel):
     total_tickets_sold: int
     total_revenue: int
     total_invitations: int
+
+
+class FunnelOut(BaseModel):
+    show_id: uuid.UUID
+    queue_joined: int  # 0 when the show has no waiting room
+    customers: int  # who held seats
+    holds: int
+    checkouts: int  # holds that became an order
+    paid: int
+    hold_to_checkout_pct: float | None
+    checkout_to_paid_pct: float | None
+    median_choosing_seconds: float | None  # from holding seats to checking out
+    median_paying_seconds: float | None  # from checking out to the transfer arriving
+    waiting_for_admin: int  # NEEDS_REVIEW or NEEDS_REFUND
 
 
 class SeatIdsIn(BaseModel):
@@ -966,18 +982,22 @@ async def invite(
     return out
 
 
+async def _reported_show(session: AsyncSession, show_id: uuid.UUID, user: User) -> None:
+    """404 unless the show exists and the caller is an admin or the event's organizer."""
+    owner = await session.scalar(
+        select(Event.organizer_id).join(Show, Show.event_id == Event.id).where(Show.id == show_id)
+    )
+    if owner is None or (user.role != "admin" and owner != user.id):
+        raise not_found("Show")
+
+
 @router.get("/shows/{show_id}/revenue", response_model=RevenueOut)
 async def show_revenue(
     show_id: uuid.UUID,
     user: User = Depends(require_role("organizer", "admin")),
     session: AsyncSession = Depends(get_session),
 ) -> RevenueOut:
-    show = await session.get(Show, show_id)
-    owner = show and await session.scalar(
-        select(Event.organizer_id).where(Event.id == show.event_id)
-    )
-    if show is None or (user.role != "admin" and owner != user.id):
-        raise not_found("Show")
+    await _reported_show(session, show_id, user)
     paid_order_ids = select(Order.id).where(Order.show_id == show_id, Order.status == "PAID")
     rows = await session.execute(
         select(
@@ -1011,3 +1031,39 @@ async def show_revenue(
         total_revenue=sum(c.revenue for c in categories),
         total_invitations=sum(c.invitations for c in categories),
     )
+
+
+# How one show sells, from what the sale itself recorded: no tracking of customers' clicks.
+# ponytail: scans every hold, since holds.show_id has no index of its own to slow down holding
+# seats. Add one if this takes more than ~100 ms.
+_FUNNEL = text("""
+WITH h AS (
+  SELECT h.user_id, h.created_at, o.id AS order_id, o.status AS order_status,
+         o.created_at AS ordered_at, o.paid_at
+  FROM holds h LEFT JOIN orders o ON o.hold_id = h.id WHERE h.show_id = :show
+)
+SELECT count(DISTINCT user_id) AS customers,
+       count(*) AS holds,
+       count(order_id) AS checkouts,
+       count(*) FILTER (WHERE order_status = 'PAID') AS paid,
+       round(100.0 * count(order_id) / nullif(count(*), 0), 1) AS hold_to_checkout_pct,
+       round(100.0 * count(*) FILTER (WHERE order_status = 'PAID')
+             / nullif(count(order_id), 0), 1) AS checkout_to_paid_pct,
+       extract(epoch FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY ordered_at - created_at))
+         AS median_choosing_seconds,
+       extract(epoch FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY paid_at - ordered_at))
+         AS median_paying_seconds,
+       count(*) FILTER (WHERE order_status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')) AS waiting_for_admin
+FROM h
+""")
+
+
+@router.get("/shows/{show_id}/funnel", response_model=FunnelOut)
+async def show_funnel(
+    show_id: uuid.UUID,
+    user: User = Depends(require_role("organizer", "admin")),
+    session: AsyncSession = Depends(get_session),
+) -> FunnelOut:
+    await _reported_show(session, show_id, user)
+    row = (await session.execute(_FUNNEL, {"show": show_id})).mappings().one()
+    return FunnelOut(show_id=show_id, queue_joined=await queue_joined(show_id), **row)

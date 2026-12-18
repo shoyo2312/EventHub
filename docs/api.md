@@ -107,6 +107,7 @@ Every error uses the same body:
 | DELETE | `/shows/{show_id}` | Owning organizer | US-03 |
 | PATCH | `/ticket-categories/{category_id}` | Owning organizer | US-03 |
 | GET | `/shows/{show_id}/revenue` | Owning organizer, admin | US-08 |
+| GET | `/shows/{show_id}/funnel` | Owning organizer, admin | 5.6 |
 | POST | `/shows/{show_id}/seats/block`, `/shows/{show_id}/seats/unblock` | Owning organizer | 3.15 |
 | POST | `/shows/{show_id}/invitations` | Owning organizer | 3.15 |
 | GET, POST | `/events/{event_id}/staff` | Owning organizer | US-26 |
@@ -421,6 +422,28 @@ Counts only `PAID` orders. Uses the price stored on each ticket. Invitations are
   "total_invitations": 4
 }
 ```
+
+### `GET /shows/{show_id}/funnel` (5.6)
+
+How the show sells, from what the sale itself recorded (no tracking of what customers click). `queue_joined` comes from the waiting room and includes customers who joined before on-sale time; it is 0 without a waiting room, and a day after the show its count is gone. Percentages and medians are `null` until there is something to divide or measure.
+
+```json
+{
+  "show_id": "0193f2c1-...",
+  "queue_joined": 1800,
+  "customers": 950,
+  "holds": 1010,
+  "checkouts": 900,
+  "paid": 870,
+  "hold_to_checkout_pct": 89.1,
+  "checkout_to_paid_pct": 96.7,
+  "median_choosing_seconds": 74.5,
+  "median_paying_seconds": 132.0,
+  "waiting_for_admin": 3
+}
+```
+
+`customers` held seats at least once; `holds` counts every hold, so a customer whose hold expired and who held again counts twice. `median_choosing_seconds` runs from holding seats to checking out, `median_paying_seconds` from checking out to the transfer that paid the order. `waiting_for_admin` counts orders in `NEEDS_REVIEW` or `NEEDS_REFUND`.
 
 ### `POST /shows/{show_id}/seats/block` and `/unblock` (3.15)
 

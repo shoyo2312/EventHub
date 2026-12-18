@@ -1081,3 +1081,44 @@ async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
         await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
     ).json()["items"]
     assert action["action"] == "reschedule_show"
+
+
+async def test_funnel_counts_each_step_of_a_sale(client, make_user, published):
+    show = published["show_id"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    buyers = [(await make_user())[1] for _ in range(3)]
+    await pay(client, await checkout(client, buyers[0], show, seats[0:2]))
+    await checkout(client, buyers[1], show, seats[2:3])  # never pays
+    assert (await hold(client, buyers[2], show, seats[3:4])).status_code == 201  # never checks out
+    from tests.test_queue import _set_show
+
+    await _set_show(show, queue_enabled=True, sale_starts_at=datetime.now(UTC) + timedelta(hours=1))
+    for h in buyers[:2]:  # before on-sale time, so not numbered yet
+        assert (await client.post(f"/shows/{show}/queue", headers=h)).json()["number"] is None
+    r = await client.get(f"/shows/{show}/funnel", headers=published["organizer"])
+    assert r.json()["queue_joined"] == 2
+    await _set_show(show, sale_starts_at=None)
+    # Numbers are drawn for the first two as the third joins: each is counted once.
+    assert (await client.post(f"/shows/{show}/queue", headers=buyers[2])).json()["number"] == 3
+
+    for headers in (published["organizer"], published["admin"]):
+        r = await client.get(f"/shows/{show}/funnel", headers=headers)
+        assert r.status_code == 200, r.text
+        funnel = r.json()
+        medians = [funnel.pop("median_choosing_seconds"), funnel.pop("median_paying_seconds")]
+        assert funnel == {
+            "show_id": show,
+            "queue_joined": 3,
+            "customers": 3,
+            "holds": 3,
+            "checkouts": 2,
+            "paid": 1,
+            "hold_to_checkout_pct": 66.7,
+            "checkout_to_paid_pct": 50.0,
+            "waiting_for_admin": 0,
+        }
+        assert all(m is not None and m >= 0 for m in medians), medians
+
+    _, stranger = await make_user("organizer")
+    assert (await client.get(f"/shows/{show}/funnel", headers=stranger)).status_code == 404
+    assert (await client.get(f"/shows/{show}/funnel", headers=buyers[0])).status_code == 403

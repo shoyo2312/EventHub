@@ -140,6 +140,12 @@ def _keys(show_id: uuid.UUID) -> list[str]:
     return [f"queue:{show_id}:{name}" for name in names]
 
 
+async def queue_joined(show_id: uuid.UUID) -> int:
+    """Customers who joined the show's waiting room, until its keys expire a day after the show."""
+    num, pre = _keys(show_id)[:2]  # numbered, and waiting for on-sale time to be numbered
+    return await redis_client.hlen(num) + await redis_client.scard(pre)
+
+
 def _args(show: Show, user_id: uuid.UUID) -> list:
     due = show.sale_starts_at is None or show.sale_starts_at <= datetime.now(UTC)
     return [

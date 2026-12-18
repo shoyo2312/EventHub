@@ -193,7 +193,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡
 - [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴
-- [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡
+- [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [ ] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · code xong, chạy thử 20 khách trên máy dev; còn chạy 100 khách ở staging
@@ -1931,6 +1931,13 @@ async def reconcile_payments() -> int: ...
 
 **Đạt khi** hai điều trên đúng.
 
+**Kết quả (18/12/2026).** Code và test xong (`test_funnel_counts_each_step_of_a_sale`). Khác kế hoạch:
+- Không có `ops/reports/funnel.sql`. Câu SQL chỉ nằm trong endpoint, vì hai bản song song sẽ lệch nhau như các file ở phụ lục đã lệch trước bước 6.1. Admin gọi endpoint được với mọi show.
+- Thời gian trung vị trả về bằng giây (`median_choosing_seconds`, `median_paying_seconds`).
+- `queue_joined` đếm cả người vào trước giờ mở bán, khi họ chưa có số. Test kiểm tra lúc phát số, mỗi người chỉ được đếm một lần. Số này còn tới khi khoá Redis của hàng chờ hết hạn, một ngày sau giờ diễn.
+- `daily_money.sql` giữ nguyên như phụ lục: tám outcome thanh toán hiện có đều nằm ở cột `for_orders` hoặc `to_look_at`. Đã chạy trên DB dev: mỗi ngày, hai cột cộng lại bằng `received`.
+- Đã thử ngược: bỏ kiểm tra chủ show, hoặc bỏ một trong hai tập người chờ trong Redis, thì test hỏng.
+
 ### Cổng 5
 
 - [ ] Bạn đã tự gây ít nhất ba sự cố ở staging, và cả ba lần đều biết qua cảnh báo chứ không phải do tự mở ra xem.
@@ -2257,7 +2264,7 @@ Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
 | Trước 1 giờ | Nâng cấu hình VPS nếu cần. Kiểm tra: `/health/ready`, đĩa trống trên 40%, `outbox_pending` bằng 0, mua thử một vé 2.000đ từ điện thoại |
 | Giờ mở bán | Nhìn bảng "Đợt mở bán". Một người theo dõi hệ thống, một người trả lời khách |
 | Trong lúc bán | Chậm thì **giảm** tốc độ cho vào, không tăng ([D.3](#d3-hệ-thống-chậm-trong-lúc-bán)). Không sửa code |
-| Sau 2 giờ | `check.sql`, `funnel.sql`, xử lý mọi đơn bị gắn cờ |
+| Sau 2 giờ | `check.sql`, `GET /shows/{id}/funnel`, xử lý mọi đơn bị gắn cờ |
 | Sáng hôm sau | Đối chiếu tiền. Viết nửa trang: điều gì tốt, điều gì hỏng, sửa gì trước đợt sau |
 
 **Đạt khi** đợt bán kết thúc mà không ai phải sửa code hay dữ liệu, tiền khớp sao kê, và bản rút kinh nghiệm đã viết xong.
@@ -3179,37 +3186,7 @@ loki.write "cloud" {
 
 ### C.9 Báo cáo
 
-**`ops/reports/funnel.sql`**
-
-```sql
--- How one show sells. psql -v show="'<show id>'" -f ops/reports/funnel.sql
-WITH h AS (
-  SELECT h.*, o.id AS order_id, o.status AS order_status, o.created_at AS ordered_at, o.paid_at
-  FROM holds h LEFT JOIN orders o ON o.hold_id = h.id WHERE h.show_id = :show
-)
-SELECT count(DISTINCT user_id)                                                AS customers,
-       count(*)                                                               AS holds,
-       count(order_id)                                                        AS checkouts,
-       count(*) FILTER (WHERE order_status = 'PAID')                          AS paid,
-       round(100.0 * count(order_id) / nullif(count(*), 0), 1)                AS hold_to_checkout_pct,
-       round(100.0 * count(*) FILTER (WHERE order_status = 'PAID') / nullif(count(order_id), 0), 1) AS checkout_to_paid_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY ordered_at - created_at)   AS median_choosing,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY paid_at - ordered_at)      AS median_paying,
-       count(*) FILTER (WHERE order_status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')) AS waiting_for_admin
-FROM h;
-```
-
-**`ops/reports/daily_money.sql`**
-
-```sql
--- Money per day, to compare with the bank statement. psql -f ops/reports/daily_money.sql
-SELECT (received_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,
-       count(*) AS transfers, sum(amount) AS received,
-       coalesce(sum(amount) FILTER (WHERE outcome IN ('CONFIRMED', 'LATE_CONFIRMED', 'UNDERPAID', 'OVERPAID')), 0) AS for_orders,
-       coalesce(sum(amount) FILTER (WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'AMOUNT_MISMATCH', 'NEEDS_REFUND')), 0) AS to_look_at,
-       count(*) FILTER (WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL) AS unresolved
-FROM payment_events GROUP BY 1 ORDER BY 1 DESC LIMIT 31;
-```
+Phễu bán vé của một show là `GET /shows/{id}/funnel` ([5.6](#56-theo-dõi-việc-bán-vé)). Tiền theo ngày, để so với sao kê ngân hàng, ở [`ops/reports/daily_money.sql`](../ops/reports/daily_money.sql).
 
 ### C.10 Kịch bản k6
 
