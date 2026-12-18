@@ -1,0 +1,73 @@
+// Metrics and container logs to Grafana Cloud. Credentials come from .env.alloy.
+
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_METRICS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_METRICS_USER")
+      password = sys.env("GRAFANA_TOKEN")
+    }
+  }
+}
+
+prometheus.scrape "app" {
+  targets = [
+    {"__address__" = "api_a:8000", "instance" = "api_a"},
+    {"__address__" = "api_b:8000", "instance" = "api_b"},
+    {"__address__" = "worker:9100", "instance" = "worker"},
+  ]
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.exporter.unix "server" {
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+  rootfs_path = "/host/root"
+}
+
+prometheus.exporter.postgres "main" {
+  data_source_names = [sys.env("POSTGRES_MONITOR_URL")]
+}
+
+prometheus.exporter.redis "main" {
+  redis_addr = "redis:6379"
+}
+
+prometheus.scrape "infrastructure" {
+  targets = array.concat(
+    prometheus.exporter.unix.server.targets,
+    prometheus.exporter.postgres.main.targets,
+    prometheus.exporter.redis.main.targets,
+  )
+  scrape_interval = "60s"
+  forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_LOGS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_LOGS_USER")
+      password = sys.env("GRAFANA_TOKEN")
+    }
+  }
+}

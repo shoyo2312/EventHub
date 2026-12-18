@@ -1,5 +1,6 @@
 """Logs as one JSON object a line on stdout, each tagged with the request it belongs to, so a
-customer's complaint leads to its log lines (roadmap 5.1).
+customer's complaint leads to its log lines (roadmap 5.1). Error reports to Sentry (5.2), and
+the Prometheus series behind the dashboards (5.4).
 
 Never log emails, names, passwords, tokens, ticket codes or account numbers: IDs are enough.
 """
@@ -14,9 +15,10 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 
 import sentry_sdk
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from sentry_sdk.integrations.logging import LoggingIntegration
 from starlette.datastructures import MutableHeaders
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import settings
@@ -24,6 +26,36 @@ from app.config import settings
 request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 _FIT_FOR_LOG = re.compile(r"[A-Za-z0-9._-]{1,64}")  # what nginx's $request_id looks like
 log = logging.getLogger("eventhub.request")
+
+# Every label takes a few values only: a show id or a raw URL as a label would make a series per
+# show, and Grafana Cloud's free tier holds 10,000 series.
+REQUESTS = Histogram(
+    "http_request_seconds",
+    "Time to answer, by route template",
+    ["method", "route", "status"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+JOB_LAST_SUCCESS = Gauge(
+    "worker_job_last_success_timestamp_seconds", "When a job last ran without an error", ["job"]
+)
+PAYMENTS = Counter("payments_total", "Transfers recorded, by outcome", ["outcome"])
+HOLDS = Counter("holds_total", "Hold requests by result", ["result"])  # see _count_hold
+# The worker sets these every minute.
+ATTENTION = {
+    name: Gauge(name, doc)
+    for name, doc in (
+        ("outbox_pending", "Outbox events not processed yet"),
+        ("outbox_failed", "Outbox events given up on"),
+        ("orders_flagged", "Orders waiting for an admin: NEEDS_REVIEW or NEEDS_REFUND"),
+        ("payments_flagged", "Transfers waiting for an admin"),
+    )
+}
+INVARIANTS = Gauge("sales_invariant_violations", "Rows breaking ops/load/check.sql", ["check"])
+
+
+def metrics() -> Response:
+    """GET /metrics, for Alloy inside the cluster. nginx answers it 404 from outside."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 class JsonFormatter(logging.Formatter):
@@ -135,6 +167,7 @@ class RequestMiddleware:
             await JSONResponse(body, status_code=500)(scope, receive, send_tagged)
         finally:
             route = getattr(scope.get("route"), "path", None) or "(no route)"
-            ms = (time.perf_counter() - started) * 1000
-            log.info("%s %s %d %.0fms", scope["method"], route, status, ms)
+            seconds = time.perf_counter() - started
+            REQUESTS.labels(scope["method"], route, status).observe(seconds)
+            log.info("%s %s %d %.0fms", scope["method"], route, status, seconds * 1000)
             request_id.reset(token)

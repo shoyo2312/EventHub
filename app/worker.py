@@ -7,9 +7,14 @@ import asyncio
 import logging
 from pathlib import Path
 
+from prometheus_client import start_http_server
+from sqlalchemy import func, select, text
+
 from app import observability
+from app.admin.router import FLAGGED_ORDERS, FLAGGED_PAYMENTS
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
+from app.models import Order, Outbox, PaymentEvent
 from app.payments.router import reconcile_payments, sweep_transfers
 from app.ticketing.router import HANDLERS, process_outbox
 
@@ -20,6 +25,9 @@ EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler 
 # over the limit fails and the outbox retries it.
 EMAIL_SENDERS = 4
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
+METRICS_PORT = 9100  # reached by Alloy inside the cluster only
+# The same checks the load test runs: the Dockerfile copies this one file into the image.
+CHECKS = text((Path(__file__).resolve().parents[1] / "ops/load/check.sql").read_text())
 
 log = logging.getLogger("eventhub.worker")
 
@@ -44,6 +52,34 @@ async def send_emails() -> int:
     return await process_outbox(event_types=EMAIL_EVENTS)
 
 
+def _count(model, *where):
+    return select(func.count()).select_from(model).where(*where).scalar_subquery()
+
+
+_ATTENTION = select(
+    _count(Outbox, Outbox.processed_at.is_(None), Outbox.failed_at.is_(None)).label(
+        "outbox_pending"
+    ),
+    _count(Outbox, Outbox.failed_at.is_not(None)).label("outbox_failed"),
+    _count(Order, Order.status.in_(FLAGGED_ORDERS)).label("orders_flagged"),
+    _count(
+        PaymentEvent, PaymentEvent.outcome.in_(FLAGGED_PAYMENTS), PaymentEvent.resolved_at.is_(None)
+    ).label("payments_flagged"),
+)
+
+
+async def measure() -> int:
+    """Sets the gauges the dashboards and alerts read. Changes nothing, so it logs nothing."""
+    async with SessionLocal() as session:
+        counts = (await session.execute(_ATTENTION)).mappings().one()
+        checks = (await session.execute(CHECKS)).all()
+    for name, value in counts.items():
+        observability.ATTENTION[name].set(value)
+    for problem, value in checks:
+        observability.INVARIANTS.labels(problem).set(value)
+    return 0
+
+
 # (job, seconds between runs)
 JOBS = [
     # US-24: tickets a few seconds after payment, however slow the mail server is
@@ -52,6 +88,7 @@ JOBS = [
     (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
     (reconcile_payments, 60),  # US-23: every minute
     (sweep_transfers, 600),  # US-22: late transfers whose webhook was lost
+    (measure, 60),  # dashboards and alerts (roadmap 5.4)
 ]
 
 
@@ -63,6 +100,7 @@ async def run_every(job, every: float) -> None:
                 log.info("%s: %d", job.__name__, n)
             # Docker restarts the worker when this file gets old. One tiny syscall.
             ALIVE_FILE.touch()  # noqa: ASYNC240
+            observability.JOB_LAST_SUCCESS.labels(job.__name__).set_to_current_time()
         except Exception:
             # A database or SePay blip must not kill the loop; the next run retries.
             log.exception("%s failed", job.__name__)
@@ -75,4 +113,5 @@ async def main() -> None:
 
 if __name__ == "__main__":
     observability.configure()
+    start_http_server(METRICS_PORT)
     asyncio.run(main())

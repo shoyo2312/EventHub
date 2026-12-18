@@ -67,3 +67,5 @@ jobs:
           docker run -d --name app -p 8000:8000 -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci
           for _ in $(seq 20); do curl -fsS localhost:8000/health/live && exit 0; sleep 1; done
           docker logs app; exit 1
+      - name: The worker's code loads in the image, with the files it reads
+        run: docker run --rm -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci python -c "import app.worker"

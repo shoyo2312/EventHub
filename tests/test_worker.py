@@ -13,7 +13,8 @@ from app.db import SessionLocal
 from app.models import Hold, Outbox, Ticket
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
-from tests.test_payments import capture_emails, checkout, db, pay
+from tests.test_observability import metric
+from tests.test_payments import capture_emails, checkout, db, pay, webhook
 
 
 async def test_a_slow_job_does_not_hold_up_the_others():
@@ -119,3 +120,22 @@ async def test_only_a_successful_run_marks_the_worker_alive(tmp_path, monkeypatc
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(worker.run_every(fine, 0.01), 0.05)
     assert alive.exists()
+    assert metric("worker_job_last_success_timestamp_seconds", job="fine") > time.time() - 60
+    assert metric("worker_job_last_success_timestamp_seconds", job="broken") == 0
+
+
+async def test_worker_measures_what_needs_attention(client):
+    assert (await webhook(client, 50_000, "no order reference")).status_code == 200  # UNMATCHED
+    async with SessionLocal() as session:
+        session.add(
+            Outbox(event_type="X", aggregate_id=uuid.uuid4(), payload={}, failed_at=func.now())
+        )
+        await session.commit()
+
+    await worker.measure()
+
+    assert metric("outbox_failed") == 1
+    assert metric("payments_flagged") == 1
+    assert metric("orders_flagged") == 0
+    assert metric("sales_invariant_violations", check="outbox events given up on") == 1
+    assert metric("sales_invariant_violations", check="seats with two tickets") == 0

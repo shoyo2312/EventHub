@@ -10,7 +10,7 @@ FastAPI also generates an interactive OpenAPI page at `/docs`. This document is 
 
 | Topic | Rule |
 | --- | --- |
-| Base path | `/api/v1`. All paths below are relative to it, except health checks |
+| Base path | `/api/v1`. All paths below are relative to it, except health checks and `/metrics` |
 | Format | JSON request and response bodies, `snake_case` field names. File uploads use `multipart/form-data` |
 | Authentication | `Authorization: Bearer <JWT access token>`. Endpoints marked **Public** need no token |
 | IDs | UUID strings (UUIDv7) |
@@ -81,6 +81,7 @@ Every error uses the same body:
 | --- | --- | --- | --- |
 | GET | `/health/live` | Public | |
 | GET | `/health/ready` | Public | |
+| GET | `/metrics` | Inside the cluster only | 5.4 |
 | POST | `/auth/register` | Public | US-06 |
 | POST | `/auth/token` | Public | US-06 |
 | POST | `/auth/password-reset/request` | Public | US-07 |
@@ -161,6 +162,7 @@ Health checks live outside `/api/v1` so load balancers and Docker can call them 
 | Endpoint | Checks | Response |
 | --- | --- | --- |
 | `GET /health/live` | The process is running. Touches no dependency | `200 { "status": "ok", "release": "<commit>" }`. `release` is the commit the image was built from, `dev` outside an image |
+| `GET /metrics` | Nothing: Prometheus series for Alloy, inside the cluster only. nginx answers it `404` from outside, like `/docs` | Prometheus text format. The worker serves the same on port 9100 |
 | `GET /health/ready` | PostgreSQL answers within 1 second | `200` with each check and `"status": "ok"`, or `"degraded"` when Redis does not answer: tickets still sell, only the waiting room stops. `503` with `"status": "error"` when PostgreSQL does not answer |
 
 ```json

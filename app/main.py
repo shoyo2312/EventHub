@@ -55,3 +55,4 @@ for r in (
     api.include_router(r)
 app.include_router(api)
 app.include_router(health.router)
+app.add_api_route("/metrics", observability.metrics, include_in_schema=False)

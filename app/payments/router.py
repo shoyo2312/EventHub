@@ -38,6 +38,7 @@ from app.errors import (
     validation_error,
 )
 from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, Show, ShowSeat, User
+from app.observability import PAYMENTS
 from app.schemas import LocalDatetime
 from app.ticketing.router import TicketOut, order_tickets
 
@@ -588,6 +589,8 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
             ),
         )
         await session.commit()
+        if outcome:  # counted once committed: a rolled-back transfer was never recorded
+            PAYMENTS.labels(outcome).inc()
         if outcome not in (None, "CONFIRMED", "LATE_CONFIRMED", "UNDERPAID"):
             log.warning("SePay transaction %s flagged: %s", transfer.id, outcome)
     # SePay counts a delivery as done only on 2xx with this body.
@@ -692,6 +695,7 @@ async def _record_missing(since: datetime) -> int:
             continue
         if outcome is not None:
             recorded += 1
+            PAYMENTS.labels(outcome).inc()
             log.warning("SePay transaction %s had no webhook: %s", t.transaction_id, outcome)
     return recorded
 

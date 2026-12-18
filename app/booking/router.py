@@ -1,6 +1,7 @@
 """Seat holds: US-10 hold, US-11 ticket limit, US-12 release, US-13 expiry."""
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Response
@@ -20,6 +21,7 @@ from app.errors import (
     validation_error,
 )
 from app.models import Event, Hold, HoldSeat, Seat, Show, ShowSeat, TicketCategory, User
+from app.observability import HOLDS
 from app.queue.router import check_admission
 from app.schemas import LocalDatetime
 
@@ -146,6 +148,24 @@ async def _hold_rate_limit(user: User = Depends(get_current_user)) -> None:
     await rate_limit(f"holds:{user.id}", HOLDS_PER_MINUTE, 60)
 
 
+_HOLD_RESULTS = {
+    "SEAT_UNAVAILABLE": "seat_unavailable",
+    "PURCHASE_LIMIT_EXCEEDED": "limit",
+    "NOT_ADMITTED": "not_admitted",
+}
+
+
+async def _count_hold() -> AsyncIterator[None]:
+    """holds_total, for the on-sale dashboard: how often a seat was taken first."""
+    try:
+        yield
+    except AppError as exc:
+        if result := _HOLD_RESULTS.get(exc.code):
+            HOLDS.labels(result).inc()
+        raise
+    HOLDS.labels("ok").inc()
+
+
 @router.post("/holds", status_code=201)
 async def create_hold(
     body: HoldIn,
@@ -153,6 +173,7 @@ async def create_hold(
     admission_token: str | None = Header(default=None),
     user: User = Depends(verified_customer),
     _: None = Depends(_hold_rate_limit),
+    __: None = Depends(_count_hold),
     session: AsyncSession = Depends(get_session),
 ) -> HoldOut:
     # Taken before anything is read, so a retry or a second tab waits here and then sees

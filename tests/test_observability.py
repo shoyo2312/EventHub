@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import uuid
 
 import pytest
@@ -141,3 +142,41 @@ async def test_customer_mistakes_are_not_sent(sentry, client):
     assert (await client.post("/auth/token", json={})).status_code == 422
     sentry_sdk.flush()
     assert sentry == []
+
+
+def metric(name: str, **labels) -> float:
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+async def test_metrics_use_route_templates(client, show):
+    assert (await client.get(f"/shows/{show}/seats")).status_code == 200
+    r = await client.get("http://test/metrics")  # outside /api/v1, and nginx answers it 404
+    assert r.status_code == 200
+    assert 'route="/shows/{show_id}/seats"' in r.text
+    # A show id in a label would make one series per show.
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-", r.text)
+
+
+async def test_holds_and_payments_are_counted_by_result(client, make_user, show):
+    from tests.test_booking import hold, seat_map
+    from tests.test_payments import checkout, pay
+    from tests.test_queue import _set_show
+
+    results = ("ok", "seat_unavailable", "limit", "not_admitted")
+    before = {r: metric("holds_total", result=r) for r in results}
+    paid_before = metric("payments_total", outcome="CONFIRMED")
+    _, a = await make_user()
+    _, b = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+
+    await pay(client, await checkout(client, a, show, seats[:1]))
+    assert (await hold(client, b, show, seats[:1])).status_code == 409
+    assert (await hold(client, a, show, seats[1:9])).status_code == 422  # 1 + 8 is over 8
+    await _set_show(show, queue_enabled=True)
+    assert (await hold(client, b, show, seats[1:2])).status_code == 403
+
+    after = {r: metric("holds_total", result=r) - before[r] for r in results}
+    assert after == {"ok": 1, "seat_unavailable": 1, "limit": 1, "not_admitted": 1}
+    assert metric("payments_total", outcome="CONFIRMED") - paid_before == 1

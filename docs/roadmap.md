@@ -191,7 +191,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong; còn tạo project Sentry và thử ở staging
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴
-- [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡
+- [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
 - [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
 
@@ -1883,11 +1883,17 @@ async def reconcile_payments() -> int: ...
    - **Tiền:** giao dịch theo `outcome`, đơn cần xử lý, thời gian từ lúc tiền về tới lúc có vé.
 
 **Kiểm tra.**
-- [ ] `test_metrics_use_route_templates`: có `route="/shows/{show_id}/seats"`, không có UUID nào.
+- [x] `test_metrics_use_route_templates`: có `route="/shows/{show_id}/seats"`, không có UUID nào.
 - [ ] Chạy bài k6 ở staging: cả ba bảng thay đổi theo.
 - [ ] Trong Grafana, số chuỗi số liệu dưới 5.000.
 
 **Đạt khi** bạn trả lời được "hệ thống có ổn không" trong 10 giây khi nhìn bảng đầu tiên.
+
+**Kết quả (18/12/2026).** Bước 1 và 2 xong; file Alloy của bước 3 đã có và đã qua `alloy validate`. Phần còn lại cần tài khoản Grafana Cloud: tạo token, user `monitor` trong Postgres, và ba bảng theo dõi. Test: `test_metrics_use_route_templates`, `test_holds_and_payments_are_counted_by_result`, `test_worker_measures_what_needs_attention`, và thời điểm chạy thành công trong `test_only_a_successful_run_marks_the_worker_alive`. Chi tiết:
+- `holds_total` được đếm bằng một dependency có `yield` trên `POST /holds`: nó đọc mã lỗi của endpoint, nên không phải chèn dòng đếm vào trước từng chỗ `raise`.
+- `sales_invariant_violations` chạy chính file `ops/load/check.sql` mỗi phút, nên số liệu và bài đo tải luôn dùng cùng một bộ kiểm tra. Dockerfile chép file này vào image; CI có thêm bước nạp code worker trong image, để nếu sau này thiếu file thì CI đỏ, không đợi tới lúc worker chết khi deploy.
+- `/metrics` là route khai báo tường minh, không dùng `mount`, vì `mount` sẽ đổi đường dẫn thành `/metrics/`, mà luật nginx ở [C.4](#c4-nginx) chỉ chặn đúng `/metrics`.
+- Đã thử ngược: dùng URL thật làm nhãn, quên đếm lượt giữ thành công, quên đếm giao dịch từ webhook, ghi nhận một lần chạy lỗi là thành công. Lần nào test cũng hỏng.
 
 ### 5.5 Cảnh báo
 
@@ -3102,83 +3108,7 @@ main "$@"; exit # bash has read the whole file by now, so git may replace it
 
 ### C.7 Alloy
 
-**`ops/alloy/config.alloy`**
-
-```text
-// Metrics and container logs to Grafana Cloud. Credentials come from .env.alloy.
-
-prometheus.remote_write "cloud" {
-  endpoint {
-    url = sys.env("GRAFANA_METRICS_URL")
-    basic_auth {
-      username = sys.env("GRAFANA_METRICS_USER")
-      password = sys.env("GRAFANA_TOKEN")
-    }
-  }
-}
-
-prometheus.scrape "app" {
-  targets = [
-    {"__address__" = "api_a:8000", "instance" = "api_a"},
-    {"__address__" = "api_b:8000", "instance" = "api_b"},
-    {"__address__" = "worker:9100", "instance" = "worker"},
-  ]
-  scrape_interval = "30s"
-  forward_to      = [prometheus.remote_write.cloud.receiver]
-}
-
-prometheus.exporter.unix "server" {
-  procfs_path = "/host/proc"
-  sysfs_path  = "/host/sys"
-  rootfs_path = "/host/root"
-}
-
-prometheus.exporter.postgres "main" {
-  data_source_names = [sys.env("POSTGRES_MONITOR_URL")]
-}
-
-prometheus.exporter.redis "main" {
-  redis_addr = "redis:6379"
-}
-
-prometheus.scrape "infrastructure" {
-  targets = array.concat(
-    prometheus.exporter.unix.server.targets,
-    prometheus.exporter.postgres.main.targets,
-    prometheus.exporter.redis.main.targets,
-  )
-  scrape_interval = "60s"
-  forward_to      = [prometheus.remote_write.cloud.receiver]
-}
-
-discovery.docker "containers" {
-  host = "unix:///var/run/docker.sock"
-}
-
-discovery.relabel "containers" {
-  targets = discovery.docker.containers.targets
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    target_label  = "service"
-  }
-}
-
-loki.source.docker "containers" {
-  host       = "unix:///var/run/docker.sock"
-  targets    = discovery.relabel.containers.output
-  forward_to = [loki.write.cloud.receiver]
-}
-
-loki.write "cloud" {
-  endpoint {
-    url = sys.env("GRAFANA_LOGS_URL")
-    basic_auth {
-      username = sys.env("GRAFANA_LOGS_USER")
-      password = sys.env("GRAFANA_TOKEN")
-    }
-  }
-}
-```
+Ở [`ops/alloy/config.alloy`](../ops/alloy/config.alloy) (bước [5.4](#54-số-liệu-và-bảng-theo-dõi)), đã qua `alloy validate` với Alloy v1.22.1.
 
 ### C.8 Kiểm tra dữ liệu
 
@@ -3227,114 +3157,7 @@ File `userlist.txt` nằm cùng thư mục trên máy chủ, **không** vào git
 
 ### C.12 app/observability.py
 
-**`app/observability.py`**
-
-```python
-"""What you look at when something breaks: JSON logs, metrics and error reports."""
-
-import contextvars
-import json
-import logging
-import sys
-import time
-import uuid
-
-import sentry_sdk
-from prometheus_client import Counter, Gauge, Histogram
-from sentry_sdk.integrations.logging import LoggingIntegration
-from starlette.datastructures import Headers, MutableHeaders
-
-from app.config import settings
-
-request_id: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
-
-REQUESTS = Histogram(
-    "http_request_seconds",
-    "Time to answer, by route template",
-    ["method", "route", "status"],
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
-)
-JOB_LAST_SUCCESS = Gauge(
-    "worker_job_last_success_timestamp_seconds",
-    "When a job last ran without an error",
-    ["job"],
-)
-PAYMENTS = Counter("payments_total", "SePay transfers recorded, by outcome", ["outcome"])
-
-
-class _Json(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        line = {
-            "time": self.formatTime(record),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-            "request_id": request_id.get(),
-        }
-        if record.exc_info:
-            line["exception"] = self.formatException(record.exc_info)
-        return json.dumps(line, ensure_ascii=False)
-
-
-def configure() -> None:
-    """Call once per process, before anything logs."""
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(_Json())
-    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):  # through the same handler
-        logging.getLogger(name).handlers.clear()
-        logging.getLogger(name).propagate = True
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs every URL at INFO
-    if settings.sentry_dsn:
-        sentry_sdk.init(
-            dsn=settings.sentry_dsn,
-            environment=settings.sentry_environment,  # APP_ENV is production on staging too
-            release=settings.release,
-            traces_sample_rate=settings.sentry_traces_sample_rate,
-            # SDK 3 reports log.exception() only if asked, and the worker reports errors that way.
-            integrations=[LoggingIntegration(event_level=logging.ERROR)],
-            # The defaults send client addresses, request bodies and local variables, which here
-            # means passwords, tokens and customers' names.
-            data_collection={
-                "user_info": False,
-                "http_bodies": [],
-                "stack_frame_variables": False,
-                "http_headers": {"request": {"mode": "off"}},
-            },
-        )
-
-
-class RequestMiddleware:
-    """One request id in every log line and response, one timing per request, and no response
-    cached by accident: Cloudflare keeps a 404 without Cache-Control for three minutes."""
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        rid = Headers(scope=scope).get("x-request-id") or uuid.uuid4().hex
-        token = request_id.set(rid[:64])
-        status, started = 500, time.perf_counter()
-
-        async def send_with_headers(message):
-            nonlocal status
-            if message["type"] == "http.response.start":
-                status = message["status"]
-                headers = MutableHeaders(scope=message)
-                headers["X-Request-ID"] = request_id.get()
-                headers.setdefault("Cache-Control", "no-store")
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_with_headers)
-        finally:
-            route = getattr(scope.get("route"), "path", "unmatched")  # never the raw path
-            elapsed = time.perf_counter() - started
-            REQUESTS.labels(scope["method"], route, status).observe(elapsed)
-            request_id.reset(token)
-```
+Ở [`app/observability.py`](../app/observability.py): log JSON ([5.1](#51-log-có-cấu-trúc-và-mã-request)), Sentry ([5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách)) và số liệu Prometheus ([5.4](#54-số-liệu-và-bảng-theo-dõi)).
 
 ## Phụ lục D: Sổ tay xử lý sự cố
 

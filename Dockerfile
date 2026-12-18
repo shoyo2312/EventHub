@@ -13,6 +13,8 @@ COPY --from=build /srv/.venv .venv
 COPY alembic.ini ./
 COPY migrations migrations
 COPY app app
+# The worker reports these checks as metrics; the load test runs the same file.
+COPY ops/load/check.sql ops/load/check.sql
 ARG RELEASE=dev
 ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 RELEASE=$RELEASE
 USER app
