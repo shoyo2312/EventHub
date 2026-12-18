@@ -65,6 +65,7 @@ class MyTicketOut(TicketOut):
     order_id: uuid.UUID
     show_id: uuid.UUID
     starts_at: LocalDatetime
+    cancelled_at: LocalDatetime | None  # the show's: its money goes back (3.12)
     event_title: str
     venue_name: str
 
@@ -144,6 +145,8 @@ async def order_tickets(session: AsyncSession, order_id: uuid.UUID) -> list[Tick
 async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
     payload = event.payload
     order = await session.get(Order, uuid.UUID(payload["order_id"]))
+    if order.status != "PAID":  # its show was cancelled before the worker got here
+        return
     seats = (
         await session.execute(
             select(HoldSeat.show_id, HoldSeat.seat_id, HoldSeat.price, ShowSeat.category_id)
@@ -202,13 +205,15 @@ def _qr_png(code: str) -> bytes:
 
 async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
     order_id = uuid.UUID(event.payload["order_id"])
-    email, name, show_id = (
+    email, name, show_id, status = (
         await session.execute(
-            select(User.email, User.full_name, Order.show_id)
+            select(User.email, User.full_name, Order.show_id, Order.status)
             .join(User, User.id == Order.user_id)
             .where(Order.id == order_id)
         )
     ).one()
+    if status != "PAID":
+        return
     tickets = await order_tickets(session, order_id)
     await _send_tickets(session, event, email, name, show_id, tickets)
 
@@ -230,14 +235,7 @@ async def _send_tickets(
     show_id: uuid.UUID,
     tickets: list[TicketOut],
 ) -> None:
-    title, starts_at, venue = (
-        await session.execute(
-            select(Event.title, Show.starts_at, Venue.name)
-            .join(Event, Event.id == Show.event_id)
-            .join(Venue, Venue.id == Show.venue_id)
-            .where(Show.id == show_id)
-        )
-    ).one()
+    title, starts_at, venue = await _show_brief(session, show_id)
     tickets = [
         {
             "file": f"ve-{i}.png",  # also the cid; seat labels typed by organizers may not fit one
@@ -255,6 +253,35 @@ async def _send_tickets(
     await asyncio.to_thread(send_email, email, mail, images, idempotency_key=_key(event))
 
 
+async def _show_brief(session: AsyncSession, show_id: uuid.UUID):
+    """The event title, start time and venue name of a show."""
+    row = await session.execute(
+        select(Event.title, Show.starts_at, Venue.name)
+        .join(Event, Event.id == Show.event_id)
+        .join(Venue, Venue.id == Show.venue_id)
+        .where(Show.id == show_id)
+    )
+    return row.one()
+
+
+async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
+    """To a buyer (`order_id`) or an invited guest (`ticket_id`) of a show an admin moved."""
+    payload = event.payload
+    if "order_id" in payload:
+        who = select(User.email, User.full_name).join(Order, Order.user_id == User.id)
+        who = who.where(Order.id == uuid.UUID(payload["order_id"]))
+    else:
+        who = select(Ticket.guest_email, Ticket.guest_name)
+        who = who.where(Ticket.id == uuid.UUID(payload["ticket_id"]))
+    email, name = (await session.execute(who)).one()
+    title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
+    before = datetime.fromisoformat(payload["before"])
+    mail = render(
+        "show_changed", name=name, title=title, venue=venue, before=before, after=starts_at
+    )
+    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+
+
 # Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
 MONEY_REASONS = {
     "EXPIRED_SHORT": "đơn đã hết hạn trước khi nhận đủ tiền",
@@ -263,6 +290,7 @@ MONEY_REASONS = {
     "NEEDS_REFUND": "tiền đến sau khi đơn hết hạn, lúc ghế đã không còn giữ được cho bạn",
     "DUPLICATE_PAYMENT": "đơn này đã được thanh toán hoặc đã đóng trước đó",
     "OVERPAID": "số tiền nhiều hơn tổng tiền của đơn. Vé của bạn vẫn giữ nguyên",
+    "SHOW_CANCELLED": "suất diễn đã bị huỷ",
 }
 
 
@@ -300,6 +328,7 @@ HANDLERS = {
     "OrderPaid": _issue_tickets,
     "TicketsIssued": _email_tickets,
     "InvitationIssued": _email_invitation,
+    "ShowChanged": _email_show_changed,
     "MoneyToReturn": _email_money_to_return,
     "OrderRefunded": _email_refunded,
     "PasswordResetRequested": email_password_reset,
@@ -385,12 +414,16 @@ async def my_tickets(
 ) -> Page[MyTicketOut]:
     stmt = (
         _tickets()
-        .add_columns(Show.starts_at, Event.title, Venue.name)
+        .add_columns(Show.starts_at, Show.cancelled_at, Event.title, Venue.name)
         .join(Order, Order.id == Ticket.order_id)
         .join(Show, Show.id == Ticket.show_id)
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
-        .where(Order.user_id == user.id, Order.status == "PAID")
+        # A cancelled show's orders wait for a refund: their tickets stay, marked cancelled.
+        .where(
+            Order.user_id == user.id,
+            or_(Order.status == "PAID", Show.cancelled_at.is_not(None)),
+        )
         .order_by(Ticket.created_at.desc(), Ticket.id.desc())
         .limit(limit + 1)
     )
@@ -403,10 +436,11 @@ async def my_tickets(
             order_id=ticket.order_id,
             show_id=ticket.show_id,
             starts_at=starts_at,
+            cancelled_at=cancelled_at,
             event_title=title,
             venue_name=venue,
         )
-        for ticket, seat, category, starts_at, title, venue in rows[:limit]
+        for ticket, seat, category, starts_at, cancelled_at, title, venue in rows[:limit]
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
     return Page(items=items, next_cursor=last and encode_cursor(last.created_at, last.id))
@@ -458,6 +492,7 @@ async def gate_shows(
         .where(
             Show.starts_at.between(now - timedelta(hours=12), now + timedelta(hours=24)),
             Event.status == "PUBLISHED",
+            Show.cancelled_at.is_(None),
             _works_gate(user),
         )
         .order_by(Show.starts_at, Show.id)
@@ -503,7 +538,7 @@ async def check_in(
 ) -> CheckInOut:
     found = (
         await session.execute(
-            select(Ticket.id, Ticket.show_id, _works_gate(user).label("allowed"))
+            select(Ticket.id, Ticket.show_id, Show.cancelled_at, _works_gate(user).label("allowed"))
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
@@ -516,6 +551,8 @@ async def check_in(
     # Friday's ticket at Saturday's gate of the same event: refused, and left unused.
     if found.show_id != body.show_id:
         return CheckInOut(valid=False, reason="WRONG_SHOW")
+    if found.cancelled_at is not None:
+        return CheckInOut(valid=False, reason="SHOW_CANCELLED")
     # Two gates scanning at once: only one UPDATE finds checked_in_at still NULL.
     checked_in_at = await session.scalar(
         update(Ticket)

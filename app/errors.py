@@ -47,6 +47,10 @@ def invalid_state(message: str) -> AppError:
     return AppError(409, "INVALID_STATE", message)
 
 
+def show_cancelled() -> AppError:
+    return AppError(409, "SHOW_CANCELLED", "This show has been cancelled.")
+
+
 def validation_error(message: str, fields: list[dict[str, Any]] | None = None) -> AppError:
     return AppError(422, "VALIDATION_ERROR", message, {"fields": fields or []})
 

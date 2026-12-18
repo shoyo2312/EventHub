@@ -135,6 +135,7 @@ One night of an event.
 | `starts_at` | `timestamptz` | NOT NULL | Used by the date filter and cursor pagination (US-01) |
 | `queue_enabled` | `boolean` | NOT NULL, default `false` | When true, holding seats requires an admission token (US-30) |
 | `sale_starts_at` | `timestamptz` | NULL, CHECK `sale_starts_at < starts_at` | On-sale time. Holds are refused before it. Waiting-room joiners before it are numbered in random order at it (US-30). NULL: on sale once published |
+| `cancelled_at`, `cancel_reason` | `timestamptz`, `text` | NULL | Set once when an admin cancels the show (3.12), never cleared. A cancelled show is not listed, sells nothing and admits nobody at the gate |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 
 A show with any `PAID` order cannot be deleted. The application returns 409 `SHOW_HAS_SALES`, and `ON DELETE RESTRICT` from `orders` blocks it at the database level as well.
@@ -275,7 +276,7 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `InvitationIssued` (email an invitation to its guest: `{ticket_id}`), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) `PasswordResetRequested` (email a reset link: `{user_id}`) or `EmailVerificationRequested` (email a verification link: `{user_id}`) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `InvitationIssued` (email an invitation to its guest: `{ticket_id}`), `ShowChanged` (tell a ticket holder that an admin moved the show: `{order_id or ticket_id, show_id, before}`), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`) `PasswordResetRequested` (email a reset link: `{user_id}`) or `EmailVerificationRequested` (email a verification link: `{user_id}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |

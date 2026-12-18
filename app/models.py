@@ -180,6 +180,9 @@ class Show(Base):
     queue_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # NULL: on sale as soon as the event is published.
     sale_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set once by an admin (3.12), never cleared. A cancelled show sells and admits nobody.
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

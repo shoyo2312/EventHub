@@ -99,6 +99,7 @@ class ShowOut(BaseModel):
     starts_at: LocalDatetime
     queue_enabled: bool
     sale_starts_at: LocalDatetime | None
+    cancelled_at: LocalDatetime | None
     venue: VenueBrief
     categories: list[CategoryOut]
 
@@ -254,6 +255,7 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
             starts_at=show.starts_at,
             queue_enabled=show.queue_enabled,
             sale_starts_at=show.sale_starts_at,
+            cancelled_at=show.cancelled_at,
             venue=VenueBrief.model_validate(venue),
             categories=categories[show.id],
         )
@@ -340,7 +342,11 @@ async def list_shows(
         select(Show, Event, Venue, min_price, available)
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
-        .where(Event.status == "PUBLISHED", Show.starts_at >= (from_ or datetime.now(UTC)))
+        .where(
+            Event.status == "PUBLISHED",
+            Show.starts_at >= (from_ or datetime.now(UTC)),
+            Show.cancelled_at.is_(None),
+        )
         .order_by(Show.starts_at, Show.id)
         .limit(limit + 1)
     )
@@ -670,7 +676,10 @@ async def update_show(
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
     show = await _owned_show(session, show_id, user)
-    if body.starts_at is not None:
+    if body.starts_at not in (None, show.starts_at):
+        paid = exists().where(Order.show_id == show_id, Order.status == "PAID")
+        if await session.scalar(select(paid)):  # #49: the buyers must hear, see 3.12
+            raise invalid_state("This show has sold tickets: ask an admin to change its time.")
         _future(body.starts_at)
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:

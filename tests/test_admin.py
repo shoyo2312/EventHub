@@ -368,7 +368,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 14
+    assert len(writes) == 16
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 

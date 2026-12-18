@@ -5,7 +5,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,12 +17,16 @@ from app.catalog.router import (
     CategoryPatch,
     EventOut,
     EventPatch,
+    ShowOut,
     VenueOut,
+    _future,
+    _sale_before_show,
+    _shows_out,
     save_category,
     venues_out,
 )
 from app.db import get_session
-from app.errors import forbidden, invalid_state, not_found, validation_error
+from app.errors import forbidden, invalid_state, not_found, show_cancelled, validation_error
 from app.models import (
     ORDER_STATUSES,
     AdminAction,
@@ -104,6 +108,21 @@ class VenueIn(BaseModel):
         if sum(r.seats for s in self.sections for r in s.rows) > MAX_VENUE_SEATS:
             raise ValueError(f"a venue holds at most {MAX_VENUE_SEATS} seats")
         return self
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class CancelOut(BaseModel):
+    show_id: uuid.UUID
+    cancelled_at: LocalDatetime
+    orders_to_refund: int
+    orders_expired: int
+
+
+class RescheduleIn(BaseModel):
+    starts_at: AwareDatetime
 
 
 class RoleIn(BaseModel):
@@ -218,6 +237,121 @@ async def edit_category(
     before = {f: getattr(category, f) for f in after}
     audit("edit_category", category_id, before=before, after=after)
     return await save_category(session, category, body)
+
+
+# Every order with money in it waits for a refund, and its customer hears how much: what they
+# sent, up to the total, since a surplus was already announced when it came (OVERPAID).
+# One statement, so 5,000 orders take one round trip (3.12).
+_REFUND_ON_CANCEL = text("""
+    WITH refunded AS (
+        UPDATE orders o SET status = 'NEEDS_REFUND', updated_at = now()
+        WHERE o.show_id = :show_id
+          AND (o.status = 'PAID' OR (o.status = 'PENDING'
+               AND EXISTS (SELECT 1 FROM payment_events p WHERE p.order_id = o.id)))
+        RETURNING o.id, o.total
+    )
+    INSERT INTO outbox (event_type, aggregate_id, payload)
+    SELECT 'MoneyToReturn', r.id, jsonb_build_object(
+        'order_id', r.id,
+        'amount', least(r.total, coalesce(sum(p.amount), 0)),
+        'reason', 'SHOW_CANCELLED')
+    FROM refunded r LEFT JOIN payment_events p ON p.order_id = r.id
+    GROUP BY r.id, r.total
+""")
+
+# Buyers of a show and the guests it invited, told that it moved.
+_TELL_SHOW_CHANGED = text("""
+    INSERT INTO outbox (event_type, aggregate_id, payload)
+    SELECT 'ShowChanged', id, jsonb_build_object(
+        'order_id', id, 'show_id', show_id, 'before', CAST(:before AS text))
+    FROM orders WHERE show_id = :show_id AND status = 'PAID'
+    UNION ALL
+    SELECT 'ShowChanged', id, jsonb_build_object(
+        'ticket_id', id, 'show_id', show_id, 'before', CAST(:before AS text))
+    FROM tickets WHERE show_id = :show_id AND order_id IS NULL
+""")
+
+
+@router.post("/shows/{show_id}/cancel")
+async def cancel_show(
+    show_id: uuid.UUID,
+    body: CancelIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> CancelOut:
+    """The singer is ill (#53). One transaction: nothing is sold for the show after it, and
+    every order is left where it belongs. The show row it updates first is what a transfer
+    waits on (payments._lock_order)."""
+    cancelled_at = await session.scalar(
+        update(Show)
+        .where(Show.id == show_id, Show.cancelled_at.is_(None))
+        .values(cancelled_at=func.now(), cancel_reason=body.reason)
+        .returning(Show.cancelled_at)
+        .execution_options(synchronize_session=False)
+    )
+    if cancelled_at is None:
+        if await session.get(Show, show_id) is None:
+            raise not_found("Show")
+        raise invalid_state("This show is already cancelled.")
+    refunds = (await session.execute(_REFUND_ON_CANCEL, {"show_id": show_id})).rowcount
+    expired = await session.execute(
+        update(Order)
+        .where(Order.show_id == show_id, Order.status == "PENDING")  # nothing received
+        .values(status="EXPIRED")
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(Hold)
+        .where(Hold.show_id == show_id, Hold.status.in_(("HELD", "PAYING")))
+        .values(status="EXPIRED")
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(ShowSeat)
+        .where(ShowSeat.show_id == show_id, ShowSeat.status == "HELD")
+        .values(status="AVAILABLE", hold_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    out = CancelOut(
+        show_id=show_id,
+        cancelled_at=cancelled_at,
+        orders_to_refund=refunds,
+        orders_expired=expired.rowcount,
+    )
+    audit(
+        "cancel_show",
+        show_id,
+        reason=body.reason,
+        orders_to_refund=out.orders_to_refund,
+        orders_expired=out.orders_expired,
+    )
+    await session.commit()
+    return out
+
+
+@router.patch("/shows/{show_id}", response_model=ShowOut)
+async def reschedule_show(
+    show_id: uuid.UUID,
+    body: RescheduleIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> ShowOut:
+    """Moves a show that has sold tickets, which its organizer cannot (#49). Everyone with a
+    ticket gets an email."""
+    show = await session.get(Show, show_id, with_for_update=True)
+    if show is None:
+        raise not_found("Show")
+    if show.cancelled_at is not None:
+        raise show_cancelled()
+    _future(body.starts_at)
+    before = show.starts_at.isoformat()
+    show.starts_at = body.starts_at
+    _sale_before_show(show)
+    audit("reschedule_show", show_id, before=before, after=body.starts_at.isoformat())
+    await session.execute(_TELL_SHOW_CHANGED, {"show_id": show_id, "before": before})
+    await session.commit()
+    [out] = await _shows_out(session, Show.id == show_id)
+    return out
 
 
 @router.post("/venues", status_code=201, response_model=VenueOut)

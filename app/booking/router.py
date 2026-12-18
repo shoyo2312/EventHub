@@ -16,6 +16,7 @@ from app.errors import (
     idempotency_key_reused,
     invalid_state,
     not_found,
+    show_cancelled,
     validation_error,
 )
 from app.models import Event, Hold, HoldSeat, Seat, Show, ShowSeat, TicketCategory, User
@@ -173,6 +174,8 @@ async def create_hold(
     )
     if show is None:
         raise not_found("Show")
+    if show.cancelled_at is not None:
+        raise show_cancelled()
     if show.starts_at <= datetime.now(UTC):
         raise invalid_state("This show has already started.")
     if show.sale_starts_at is not None and show.sale_starts_at > datetime.now(UTC):

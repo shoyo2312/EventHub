@@ -34,6 +34,7 @@ from app.errors import (
     idempotency_key_reused,
     invalid_state,
     not_found,
+    show_cancelled,
     validation_error,
 )
 from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, Show, ShowSeat, User
@@ -151,6 +152,11 @@ async def _show_started(session: AsyncSession, show_id: uuid.UUID) -> bool:
     return starts_at <= datetime.now(UTC)
 
 
+async def _show_cancelled(session: AsyncSession, show_id: uuid.UUID) -> bool:
+    cancelled_at = await session.scalar(select(Show.cancelled_at).where(Show.id == show_id))
+    return cancelled_at is not None
+
+
 async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
     """Sum of every transfer recorded for an order."""
     total = select(func.coalesce(func.sum(PaymentEvent.amount), 0))
@@ -212,6 +218,8 @@ async def create_order(
     hold = await session.get(Hold, body.hold_id)
     if hold is None or hold.user_id != user.id:
         raise not_found("Hold")
+    if await _show_cancelled(session, hold.show_id):
+        raise show_cancelled()
     if await _show_started(session, hold.show_id):  # held before the start, paid after
         raise invalid_state("This show has already started.")
 
@@ -320,6 +328,13 @@ async def cancel_order(
 async def _lock_order(session: AsyncSession, order_id: uuid.UUID) -> Order | None:
     """A transfer, a buyer's cancel and an admin's accept take this lock first, so they never
     interleave."""
+    show_id = await session.scalar(select(Order.show_id).where(Order.id == order_id))
+    if show_id is None:
+        return None
+    # FOR SHARE on the show first, always before the order: an admin cancelling it (3.12)
+    # holds the show row, so a transfer waits for the cancel and then sees it, or the cancel
+    # waits for the transfer and then finds the order PAID. Never an order PAID after a cancel.
+    await session.execute(select(Show.id).where(Show.id == show_id).with_for_update(read=True))
     # populate_existing: a caller that already loaded the order would otherwise get its
     # stale copy back, and could sell an order another transfer has just paid.
     return await session.scalar(
@@ -390,6 +405,10 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         # Already paid or flagged: this is a second, separate transfer. Refunded by hand.
         return "DUPLICATE_PAYMENT"
     received = await _received(session, order.id)
+    if await _show_cancelled(session, order.show_id):  # read under the show lock
+        await _release(session, order, "NEEDS_REFUND")  # an order that slipped past the cancel
+        money_to_return(session, order.id, received, "SHOW_CANCELLED")
+        return "NEEDS_REFUND"
     if received < order.total:
         if order.status == "PENDING":
             # The seats stay held until the usual deadline, never longer: otherwise 1 VND
@@ -447,7 +466,7 @@ async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
     """For an order whose hold expired and released its seats: sells it those same seats if
     the show has not started, they are all still free and the customer stays within the limit.
     Otherwise changes nothing."""
-    if await _show_started(session, order.show_id):
+    if await _show_started(session, order.show_id) or await _show_cancelled(session, order.show_id):
         return False
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
@@ -498,8 +517,10 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
     """Stores one SePay transfer and applies it. Returns None for a transfer already stored."""
     reference = _find_reference(transfer.content)
     order_id = reference and await session.scalar(
-        select(Order.id).where(Order.payment_reference == reference).with_for_update(key_share=True)
+        select(Order.id).where(Order.payment_reference == reference)
     )
+    if order_id is not None:
+        await _lock_order(session, order_id)
     # Stored before processing, in the same transaction. A repeat of the same transfer, by
     # SePay ID or by bank reference, hits a unique index and changes nothing (US-21).
     event_id = await session.scalar(

@@ -1,0 +1,6 @@
+{% set subject = "Đổi giờ diễn: " ~ title %}
+Chào {{ name }},
+
+{{ title }} tại {{ venue }} đổi giờ diễn từ {{ before | when }} sang {{ after | when }}.
+
+Vé của bạn vẫn dùng được như cũ, không cần làm gì thêm. Nếu không thể đến vào giờ mới, hãy trả lời email này.

@@ -241,7 +241,7 @@ Every target is measured with a script or test kept in the repo. Results go in t
 
 | # | Question | Decision | Reason |
 | --- | --- | --- | --- |
-| 1 | Can an organizer cancel a show after tickets are sold? | No. A show with any `PAID` order returns 409 `SHOW_HAS_SALES` | Cancelling a sold show requires mass refunds, which is a separate feature |
+| 1 | Can an organizer cancel a show after tickets are sold? | No: deleting it returns 409 `SHOW_HAS_SALES`. An admin cancels it with `POST /admin/shows/{id}/cancel` (roadmap 3.12): every order holding money goes to `NEEDS_REFUND` and its customer is emailed, and the refunds are made by hand. Likewise only an admin moves a sold show, and its ticket holders are emailed | Refunds go out by hand, so an admin, who makes them, decides; and the organizer cannot quietly move a show people have paid for (#49) |
 | 2 | One active hold per customer per show, or several? | One. Enforced in the database with a partial unique index on `holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` | Simpler booking flow, and the database blocks the case even if the code has a bug |
 | 3 | How long are `payment_events` and expired holds kept? | Kept indefinitely, no cleanup job for now | They are the audit trail, and demo data stays small |
 | 4 | Which payment gateway? | SePay | Has a separate sandbox for development and tests, and a stable free plan of 50 transactions per month |

@@ -73,11 +73,11 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 46 | Show có giờ bắt đầu trong quá khứ | ✅ 422 | — |
 | 47 | Một khu ghế của venue không thuộc hạng vé nào, thuộc hai hạng, hoặc không tồn tại | ✅ 422, kèm danh sách khu của venue | — |
 | 48 | Hai hạng vé trùng tên | ✅ 422 | — |
-| 49 | ⚠️ Đổi giờ diễn của show **đã publish và đã bán vé** | Được phép, không cần duyệt lại và không báo cho người đã mua | Bắt buộc admin duyệt, hoặc gửi email báo khách qua outbox |
+| 49 | Đổi giờ diễn của show **đã publish và đã bán vé** | ✅ Show đã có đơn `PAID` thì organizer nhận 409. Chỉ admin đổi được bằng `PATCH /admin/shows/{id}`, có ghi nhật ký, và mọi người có vé (cả khách mời) nhận email `ShowChanged` | — |
 | 50 | Đổi giá hạng vé khi show đang bán | ✅ Từ lúc gửi duyệt, organizer nhận 409; chỉ admin đổi được bằng `PATCH /admin/ticket-categories/{id}`, có ghi nhật ký. Vé đã bán giữ giá cũ. Khách đang giữ ghế sẽ thấy giá mới lúc thanh toán (`total` khác `estimated_total`) | — |
 | 51 | Xoá show đã có đơn `PAID` | ✅ 409 `SHOW_HAS_SALES` | — |
 | 52 | Xoá show của sự kiện đã publish | ✅ 409, theo cùng quy tắc với việc thêm show | — |
-| 53 | ⚠️ Huỷ cả sự kiện hoặc một show đã bán vé (ví dụ ca sĩ ốm) | Không có tính năng này | Thêm trạng thái `CANCELLED`, đánh dấu cần hoàn tiền mọi đơn `PAID` và gửi email báo khách |
+| 53 | Huỷ một show đã bán vé (ví dụ ca sĩ ốm) | ✅ `POST /admin/shows/{id}/cancel`, trong một transaction: đơn có tiền thành `NEEDS_REFUND` và khách nhận email `MoneyToReturn`, đơn chưa có tiền thành `EXPIRED`. Tiền tới sau đó đều thành `NEEDS_REFUND`. Huỷ cả sự kiện là huỷ từng show | Khách mời chưa được báo: organizer tự báo |
 | 54 | Xem doanh thu show của mình, hoặc admin xem doanh thu bất kỳ | ✅ Chỉ tính đơn `PAID`, theo giá đã chốt lúc bán | — |
 | 55 | Xem doanh thu show của người khác | ✅ 404 | — |
 

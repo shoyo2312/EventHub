@@ -171,7 +171,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm · code và test xong; còn diễn thử với người đóng vai khách
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
-- [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡
+- [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · code và test xong; còn đo huỷ 5.000 đơn trên staging
 - [ ] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡 · code và test xong; ZaloPay và Techcombank đã chuyển đúng, còn một ngân hàng nữa
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
 - [x] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
@@ -906,7 +906,7 @@ curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cac
 | `EmailVerificationRequested` | Đăng ký, hoặc bấm gửi lại | Link có hạn 24 giờ ([3.3](#33-xác-minh-email)) |
 | `MoneyToReturn` | Đơn cần hoàn tiền, hoặc khách chuyển dư | Số tiền, lý do, việc khách cần làm ([3.8](#38-báo-khách-khi-tiền-có-vấn-đề)) |
 | `OrderRefunded` | Admin đánh dấu đã hoàn | Xác nhận |
-| `ShowChanged`, `ShowCancelled` | Đổi giờ, huỷ show | [3.12](#312-huỷ-show-và-đổi-giờ-diễn) |
+| `ShowChanged` | Admin đổi giờ show đã bán vé | Giờ cũ, giờ mới; gửi cả khách mua và khách mời ([3.12](#312-huỷ-show-và-đổi-giờ-diễn)). Huỷ show dùng `MoneyToReturn`, lý do `SHOW_CANCELLED` |
 
 2. Payload **không được chứa token đặt lại mật khẩu**, vì outbox nằm trong DB dạng chữ thường. Payload chỉ có `user_id`. Hàm xử lý tạo token, lưu hash, rồi gửi email. Thử lại thì tạo token mới; token cũ chưa dùng tự hết hạn.
 3. Tăng `MAX_ATTEMPTS` từ 10 lên 15. Mười lần chỉ kéo dài khoảng 17 phút, không qua được một sự cố dài của nhà cung cấp. Mười lăm lần là khoảng 4 giờ.
@@ -1236,11 +1236,18 @@ app.add_middleware(
 4. `PATCH /shows/{id}` của organizer bị chặn (409) khi show đã có đơn `PAID` mà đổi `starts_at`. Admin đổi được qua `PATCH /admin/shows/{id}`, và hệ thống gửi `ShowChanged` cho mọi người có vé.
 
 **Kiểm tra.**
-- [ ] Test huỷ show có đủ bốn loại đơn: mỗi đơn về đúng trạng thái, số email bằng số đơn cần hoàn.
-- [ ] Test thanh toán tới đúng lúc đang huỷ: không có đơn nào kết thúc ở `PAID`.
+- [x] Test huỷ show có đủ bốn loại đơn: mỗi đơn về đúng trạng thái, số email bằng số đơn cần hoàn.
+- [x] Test thanh toán tới đúng lúc đang huỷ: không có đơn nào kết thúc ở `PAID`. Bỏ khoá `FOR SHARE` trên show thì test hỏng 2/8 lần; có khoá, đạt 20/20.
 - [ ] Đo: huỷ show 5.000 đơn trên staging dưới 10 giây, không chạm `statement_timeout`.
+  - 18/12/2026, máy dev: 5.000 đơn `PAID` mất 93 ms cho cả transaction (đã rollback). Còn đo lại trên staging.
 
 **Đạt khi** test đạt, `flows.md` và `requirements.md` (Quyết định 1) đã cập nhật.
+
+**Kết quả (18/12/2026).** Code, test và tài liệu xong; còn đo trên staging. Khác kế hoạch hai chỗ:
+- Email báo huỷ dùng lại sự kiện `MoneyToReturn` với lý do `SHOW_CANCELLED`, thay vì một sự kiện `ShowCancelled` mới: nội dung là "chúng tôi sẽ hoàn X đồng vì suất diễn đã bị huỷ", đúng như email đó đã nói. Số tiền là số khách đã chuyển, tối đa bằng tổng đơn, vì phần dư đã được báo riêng lúc đến (`OVERPAID`).
+- Để huỷ show và tiền tới không chen nhau, mọi đường thanh toán (`_lock_order`) khoá `FOR SHARE` dòng show trước khi khoá đơn. Thứ tự khoá luôn là show rồi đơn, nên không deadlock.
+
+Chưa làm: báo cho khách mời khi huỷ (organizer tự báo); huỷ cả sự kiện một lần (admin huỷ từng show).
 
 ### 3.13 Tự sinh QR chuyển khoản
 

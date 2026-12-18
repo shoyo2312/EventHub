@@ -51,7 +51,8 @@ stateDiagram-v2
     HELD --> EXPIRED: 10 minutes pass
     PAYING --> PAYING: not paid in full yet, deadline plus 2 minutes
     PAYING --> CONFIRMED: transfers reach the total
-    PAYING --> EXPIRED: not paid in full after 3 extensions
+    PAYING --> EXPIRED: not paid in full after 3 extensions, or the show is cancelled
+    HELD --> EXPIRED: the show is cancelled
     EXPIRED --> CONFIRMED: late transfer before the show, seats free, within limit
     CONFIRMED --> [*]
     RELEASED --> [*]
@@ -67,6 +68,7 @@ stateDiagram-v2
 | `PAYING` | `PAYING` | Reconciliation finds no transfer yet, or only part of the total. Deadline plus 2 minutes, at most 3 times | US-22, US-23 |
 | `PAYING` | `CONFIRMED` | `confirm_payment` from the webhook or reconciliation, once the transfers reach the total | US-21, US-23 |
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
+| `HELD`, `PAYING` | `EXPIRED` | An admin cancels the show. Held seats go back to `AVAILABLE`, for a show that sells nothing | 3.12 |
 | `EXPIRED` | `CONFIRMED` | Late transfer, or an admin accepting a short order, before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 
 Notes:
@@ -92,6 +94,8 @@ stateDiagram-v2
     NEEDS_REVIEW --> REFUNDED: admin refunds
     NEEDS_REVIEW --> RESOLVED: admin closes without refund
     NEEDS_REFUND --> REFUNDED: admin refunds
+    PAID --> NEEDS_REFUND: the show is cancelled
+    PENDING --> NEEDS_REFUND: the show is cancelled, part paid
     PAID --> [*]
     REFUNDED --> [*]
     RESOLVED --> [*]
@@ -112,6 +116,11 @@ stateDiagram-v2
 | `NEEDS_REVIEW` | `REFUNDED` | Admin marks the money as returned | US-22 |
 | `NEEDS_REVIEW` | `RESOLVED` | Admin closes the case without a refund | US-22 |
 | `NEEDS_REFUND` | `REFUNDED` | Admin marks the money as returned | US-22 |
+| `PAID` | `NEEDS_REFUND` | An admin cancels the show with `POST /admin/shows/{id}/cancel`. The customer is emailed (`MoneyToReturn`, reason `SHOW_CANCELLED`) the amount they paid, up to the total: a surplus was already announced as `OVERPAID` | 3.12 |
+| `PENDING` | `NEEDS_REFUND` or `EXPIRED` | The same cancel: `NEEDS_REFUND` with that email if part of the total arrived, otherwise `EXPIRED` | 3.12 |
+| `PENDING`, `EXPIRED` | `NEEDS_REFUND` | A transfer for an order of a cancelled show, whatever its amount | 3.12 |
+
+Cancelling a show and a transfer for one of its orders never interleave. The cancel updates the show row first; a transfer takes `FOR SHARE` on that row before it locks the order. So either the transfer waits and then finds the show cancelled, or the cancel waits and then finds the order `PAID`. Neither leaves a `PAID` order on a cancelled show.
 
 The hold and the order always change together, in the same transaction:
 

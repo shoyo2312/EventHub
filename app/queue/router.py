@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.security import require_role, verified_customer
 from app.config import settings
 from app.db import get_session, redis_client
-from app.errors import AppError, invalid_state, not_found
+from app.errors import AppError, invalid_state, not_found, show_cancelled
 from app.models import Event, Show, User
 from app.schemas import LocalDatetime
 
@@ -179,6 +179,8 @@ async def _published_show(session: AsyncSession, show_id: uuid.UUID) -> Show:
     )
     if show is None:
         raise not_found("Show")
+    if show.cancelled_at is not None:
+        raise show_cancelled()
     return show
 
 

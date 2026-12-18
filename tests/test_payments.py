@@ -944,3 +944,140 @@ async def test_order_carries_the_qr_for_exactly_what_is_still_due(
     monkeypatch.setattr(payments.settings, "bank_bin", "")
     order = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert order["payment"]["qr_content"] is None
+
+
+# ---------- cancelling and rescheduling a show (roadmap 3.12) ----------
+
+
+async def test_cancelling_a_show_sends_each_order_where_it_belongs(
+    client, make_user, published, monkeypatch
+):
+    sent = capture_emails(monkeypatch)
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    (paid_u, paid_h), (part_u, part_h), (_, unpaid_h), (_, late_h), (_, held_h) = [
+        await make_user() for _ in range(5)
+    ]
+    paid = await checkout(client, paid_h, show, [seats[0]])
+    await pay(client, paid)
+    await ticketing.process_outbox()
+    [ticket] = (await client.get("/me/tickets", headers=paid_h)).json()["items"]
+    part = await checkout(client, part_h, show, [seats[1]])
+    await webhook(client, 1_000, part["payment"]["reference"])
+    unpaid = await checkout(client, unpaid_h, show, [seats[2]])
+    late = await checkout(client, late_h, show, [seats[3]])
+    no_transfers(monkeypatch)
+    await overdue(late["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    held = (await hold(client, held_h, show, [seats[4]])).json()
+    sent.clear()
+
+    url = f"/admin/shows/{show}/cancel"
+    r = await client.post(url, json={"reason": "Ca sĩ ốm"}, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert (r.json()["orders_to_refund"], r.json()["orders_expired"]) == (2, 1)
+    assert (await client.post(url, json={"reason": "again"}, headers=admin_h)).status_code == 409
+
+    async def status(order, headers) -> str:
+        return (await client.get(f"/orders/{order['id']}", headers=headers)).json()["status"]
+
+    assert [
+        await status(paid, paid_h),
+        await status(part, part_h),
+        await status(unpaid, unpaid_h),
+        await status(late, late_h),
+    ] == ["NEEDS_REFUND", "NEEDS_REFUND", "EXPIRED", "EXPIRED"]
+    assert (await client.get(f"/holds/{held['id']}", headers=held_h)).json()["status"] == "EXPIRED"
+    assert set(await statuses(client, show)) <= {"AVAILABLE", "SOLD"}
+
+    # One email per order with money to return, for what it paid: never the surplus twice.
+    await ticketing.process_outbox()
+    assert sorted((to, mail.text.count("suất diễn đã bị huỷ")) for to, mail, *_ in sent) == sorted(
+        [(paid_u.email, 1), (part_u.email, 1)]
+    )
+    amounts = await db(
+        select(func.array_agg(Outbox.payload["amount"].as_integer())).where(
+            Outbox.event_type == "MoneyToReturn"
+        )
+    )
+    assert sorted(amounts) == [1_000, paid["total"]]
+
+    # Nothing more is sold, scanned or paid for this show.
+    assert show not in [s["show_id"] for s in (await client.get("/shows")).json()["items"]]
+    _, new_h = await make_user()
+    for r in (
+        await hold(client, new_h, show, [seats[5]]),
+        await client.post(f"/shows/{show}/queue", headers=new_h),
+        await client.post(
+            "/orders", json={"hold_id": held["id"]}, headers=held_h | {"Idempotency-Key": "k"}
+        ),
+    ):
+        assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_CANCELLED")
+    scan = await client.post(
+        "/check-ins", json={"code": ticket["code"], "show_id": show}, headers=published["organizer"]
+    )
+    assert scan.json() == {"valid": False, "reason": "SHOW_CANCELLED"}
+    [mine] = (await client.get("/me/tickets", headers=paid_h)).json()["items"]
+    assert mine["cancelled_at"] is not None
+    await webhook(client, late["total"], late["payment"]["reference"])  # the late one pays now
+    assert await status(late, late_h) == "NEEDS_REFUND"
+    revenue = await client.get(f"/shows/{show}/revenue", headers=published["organizer"])
+    assert revenue.json()["total_revenue"] == 0
+
+    actions = (
+        await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
+    ).json()["items"]
+    assert [(a["action"], a["details"]) for a in actions] == [
+        ("cancel_show", {"reason": "Ca sĩ ốm", "orders_to_refund": 2, "orders_expired": 1})
+    ]
+
+
+async def test_transfers_arriving_while_a_show_is_cancelled_never_end_paid(
+    client, make_user, published
+):
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    orders = [await checkout(client, (await make_user())[1], show, [seat]) for seat in seats[:4]]
+    cancel = client.post(f"/admin/shows/{show}/cancel", json={"reason": "x"}, headers=admin_h)
+    await asyncio.gather(cancel, *(pay(client, o) for o in orders))
+    ids = [uuid.UUID(o["id"]) for o in orders]
+    assert await db(select(func.array_agg(Order.status.distinct())).where(Order.id.in_(ids))) == [
+        "NEEDS_REFUND"
+    ]
+    told = select(func.count()).where(Outbox.event_type == "MoneyToReturn")
+    assert await db(told) == len(orders)  # each customer hears once
+
+
+async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
+    client, make_user, published, monkeypatch
+):
+    sent = capture_emails(monkeypatch)
+    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    buyer, buyer_h = await make_user()
+    await pay(client, await checkout(client, buyer_h, show, [seats[0]]))
+    await client.post(f"/shows/{show}/seats/block", json={"seat_ids": [seats[1]]}, headers=org_h)
+    guest = {"seat_id": seats[1], "email": "guest@example.com", "full_name": "Khách"}
+    assert (await client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)).is_success
+    await ticketing.process_outbox()
+    sent.clear()
+
+    later = in_days(45)
+    r = await client.patch(f"/shows/{show}", json={"starts_at": later}, headers=org_h)
+    assert r.status_code == 409
+    r = await client.patch(f"/shows/{show}", json={"queue_enabled": True}, headers=org_h)
+    assert r.status_code == 200  # everything else stays theirs
+
+    r = await client.patch(f"/admin/shows/{show}", json={"starts_at": in_days(-1)}, headers=admin_h)
+    assert r.status_code == 422
+    r = await client.patch(f"/admin/shows/{show}", json={"starts_at": later}, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert datetime.fromisoformat(r.json()["starts_at"]) == datetime.fromisoformat(later)
+
+    await ticketing.process_outbox()
+    assert sorted(to for to, *_ in sent) == sorted([buyer.email, "guest@example.com"])
+    assert all("đổi giờ" in mail.text for _, mail, *_ in sent)
+    [action] = (
+        await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
+    ).json()["items"]
+    assert action["action"] == "reschedule_show"

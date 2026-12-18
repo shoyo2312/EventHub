@@ -54,6 +54,7 @@ Every error uses the same body:
 | 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold |
 | 409 | `ORDER_ALREADY_EXISTS` | Hold already has an order created with a different idempotency key |
 | 409 | `SHOW_HAS_SALES` | Show has `PAID` orders and cannot be deleted |
+| 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats or checking out for a show an admin cancelled |
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
 | 409 | `QUEUE_DISABLED` | Joining the waiting room of a show that does not use it |
 | 410 | `HOLD_EXPIRED` | Hold passed its deadline |
@@ -133,6 +134,8 @@ Every error uses the same body:
 | GET | `/admin/orders/{order_id}` | Admin | US-22 |
 | POST | `/admin/orders/{order_id}/resend-tickets` | Admin | US-24 |
 | POST | `/admin/orders/{order_id}/accept` | Admin | US-22 |
+| POST | `/admin/shows/{show_id}/cancel` | Admin | 3.12 |
+| PATCH | `/admin/shows/{show_id}` | Admin | 3.12 |
 | POST | `/admin/orders/{order_id}/refund` | Admin | US-22 |
 | POST | `/admin/orders/{order_id}/resolve` | Admin | US-22 |
 | GET | `/admin/payments` | Admin | US-22 |
@@ -385,7 +388,7 @@ Every section of the venue must be assigned to exactly one category (`422 VALIDA
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID` order is `409 INVALID_STATE`: only an admin moves it, so its buyers are told (#49). `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
@@ -458,6 +461,8 @@ A ticket for another show, even of the same event, is refused and stays unused:
 ```json
 { "valid": false, "reason": "WRONG_SHOW" }
 ```
+
+A ticket of a cancelled show is refused the same way, with `"reason": "SHOW_CANCELLED"`.
 
 `404` if no ticket has this code. `403` if the caller does not work the gate of the ticket's event.
 
@@ -613,7 +618,7 @@ For a customer who checked out and wants other seats. Only a `PENDING` order can
 
 ### `GET /me/orders` and `GET /me/tickets` (US-25)
 
-Newest first, with pagination. `/me/tickets` returns only tickets of `PAID` orders, each with its show, seat and `code` for the QR code.
+Newest first, with pagination. `/me/tickets` returns tickets of `PAID` orders, each with its show, seat and `code` for the QR code, and also the tickets of a cancelled show, whose orders wait for a refund. `cancelled_at` is the show's, `null` unless it was cancelled.
 
 ---
 
@@ -657,6 +662,8 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
+| `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are not emailed |
+| `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future and after `sale_starts_at`. Every buyer with a `PAID` order and every invited guest is emailed the old and new time. `409 SHOW_CANCELLED` for a cancelled show |
 | `POST /admin/orders/{order_id}/accept` | `NEEDS_REVIEW → PAID`, for a customer who sent slightly too little. Body `{ "note": "..." }`. The same seats are sold and the tickets issued and emailed. `409 INVALID_STATE` if a seat is taken, the show has started or the customer would pass 8 tickets. The audit log keeps how much was `short`. Revenue counts the full ticket prices, so it is higher than the money received by that amount |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
