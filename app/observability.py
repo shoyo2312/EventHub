@@ -1,0 +1,108 @@
+"""Logs as one JSON object a line on stdout, each tagged with the request it belongs to, so a
+customer's complaint leads to its log lines (roadmap 5.1).
+
+Never log emails, names, passwords, tokens, ticket codes or account numbers: IDs are enough.
+"""
+
+import json
+import logging
+import re
+import sys
+import time
+import uuid
+from contextvars import ContextVar
+from datetime import UTC, datetime
+
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
+_FIT_FOR_LOG = re.compile(r"[A-Za-z0-9._-]{1,64}")  # what nginx's $request_id looks like
+log = logging.getLogger("eventhub.request")
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        out = {
+            "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "request_id": getattr(record, "request_id", None),
+        }
+        if record.exc_info:
+            out["exception"] = self.formatException(record.exc_info)
+        return json.dumps(out, ensure_ascii=False)
+
+
+def configure() -> None:
+    """For the API and the worker. Safe to call twice."""
+    if getattr(logging.getLogRecordFactory(), "tags_request", False):
+        return
+    make_record = logging.getLogRecordFactory()
+
+    def tagged(*args, **kwargs) -> logging.LogRecord:
+        # Tagged when created, inside the request; a handler may format it later.
+        record = make_record(*args, **kwargs)
+        record.request_id = request_id.get()
+        return record
+
+    tagged.tags_request = True
+    logging.setLogRecordFactory(tagged)
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(JsonFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for name in ("uvicorn", "uvicorn.error"):  # through the handler above
+        logging.getLogger(name).handlers.clear()
+        logging.getLogger(name).propagate = True
+    # Its lines carry the query string (?email=) and no request ID; RequestMiddleware logs
+    # every request instead. httpx logs every URL it calls.
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+class RequestMiddleware:
+    """Takes the X-Request-ID nginx made, or makes one, and returns it. Logs each request with
+    its route (without the /api/v1 prefix), never its URL, which can hold a queue token.
+    Responses are `no-store` unless they say otherwise. Logs an unhandled error with its
+    request ID and answers 500."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        given = dict(scope["headers"]).get(b"x-request-id", b"").decode("latin-1")
+        rid = given if _FIT_FOR_LOG.fullmatch(given) else uuid.uuid4().hex
+        token = request_id.set(rid)
+        started, status, answered = time.perf_counter(), 500, False
+
+        async def send_tagged(message: Message) -> None:
+            nonlocal status, answered
+            if message["type"] == "http.response.start":
+                status, answered = message["status"], True
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = rid
+                headers.setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_tagged)
+        except Exception:
+            log.exception("unhandled error")
+            if answered:  # too late for a 500
+                return
+            body = {
+                "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "Something went wrong on our side. Please try again.",
+                }
+            }
+            await JSONResponse(body, status_code=500)(scope, receive, send_tagged)
+        finally:
+            route = getattr(scope.get("route"), "path", None) or "(no route)"
+            ms = (time.perf_counter() - started) * 1000
+            log.info("%s %s %d %.0fms", scope["method"], route, status, ms)
+            request_id.reset(token)

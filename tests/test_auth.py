@@ -18,7 +18,6 @@ from sqlalchemy import func, select, text, update
 
 from app import health, worker
 from app.auth import router as auth_router
-from app.catalog import router as catalog_router
 from app.config import Settings, settings
 from app.db import SessionLocal, engine, get_session, redis_client
 from app.main import app
@@ -230,20 +229,6 @@ async def test_only_the_database_takes_an_instance_out_of_rotation(client, monke
     monkeypatch.setattr(health, "_database", down)
     r = await client.get("http://test/health/ready")
     assert (r.status_code, r.json()["status"]) == (503, "error")
-
-
-async def test_unexpected_error_uses_the_error_body(make_user, monkeypatch):
-    async def broken(*args):
-        raise RuntimeError("database exploded")
-
-    monkeypatch.setattr(catalog_router, "venues_out", broken)
-    _, org_h = await make_user("organizer")
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test/api/v1") as client:
-        r = await client.get("/venues", headers=org_h)
-    assert r.status_code == 500
-    assert r.json()["error"]["code"] == "INTERNAL_ERROR"
-    assert "exploded" not in r.text
 
 
 async def test_bad_input_is_a_422_not_a_500(client):

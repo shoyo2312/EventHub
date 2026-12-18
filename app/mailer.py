@@ -64,7 +64,11 @@ def send_email(
     because some mail apps block inline images. Resend drops a second email with the same
     idempotency key within 24 hours, and refuses one with the same key but other content."""
     if not settings.smtp_host:
-        log.info("Email to %s: %s (%d images)\n%s", to, mail.subject, len(images), mail.text)
+        # The text holds reset links and ticket codes: only on a developer's machine.
+        if settings.app_env == "development":
+            log.info("Email to %s: %s (%d images)\n%s", to, mail.subject, len(images), mail.text)
+        else:
+            log.warning("SMTP_HOST is empty: an email was not sent")
         return
     msg = EmailMessage()
     msg["From"], msg["To"] = settings.mail_from, to

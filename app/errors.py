@@ -106,8 +106,4 @@ def install(app: FastAPI) -> None:
             _body(code, str(exc.detail)), status_code=exc.status_code, headers=exc.headers
         )
 
-    @app.exception_handler(Exception)
-    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
-        # Starlette still re-raises afterwards, so the server logs the traceback.
-        body = _body("INTERNAL_ERROR", "Something went wrong on our side. Please try again.")
-        return JSONResponse(body, status_code=500)
+    # Any other exception: observability.RequestMiddleware logs it and answers 500.

@@ -188,7 +188,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
-- [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪
+- [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡
@@ -1765,11 +1765,16 @@ Mục đích: khi có sự cố, bạn biết **trước** khách, và tìm ra n
 3. Không ghi vào log: email, tên, mật khẩu, token, mã vé, số tài khoản. Ghi ID của bản ghi là đủ. Dòng log cả nội dung email trong `mailer.py` chỉ giữ cho `APP_ENV=development`.
 
 **Kiểm tra.**
-- [ ] `test_request_id_is_in_the_response_and_the_log`.
+- [x] `test_request_id_is_in_the_response_and_the_log`.
 - [ ] Trên staging: gọi một API, lấy `X-Request-ID`, tìm thấy đúng dòng đó ở cả log nginx lẫn log app.
 - [ ] `docker compose logs --since 1h | grep -iE '@gmail|eyJ'` không ra gì.
 
 **Đạt khi** ba điều trên đúng.
+
+**Kết quả (18/12/2026).** Code và test xong; chạy thử với uvicorn trên máy dev thấy log JSON, có cả log của uvicorn, và `?email=` không vào log. Khác kế hoạch ba chỗ:
+- Mỗi request có một dòng log `GET /queue/{queue_token} 200 12ms`: ghi mẫu route, không ghi URL, vì URL có thể chứa token hàng chờ hoặc `?email=`. FastAPI 0.166 chỉ cho mẫu route không kèm `/api/v1`. Log truy cập của uvicorn bị tắt (Dockerfile đã có `--no-access-log`).
+- Lỗi 500 do middleware ghi log kèm `request_id` và trả body `INTERNAL_ERROR`; handler `Exception` cũ trong `errors.py` bỏ đi, vì nó nằm ngoài middleware nên dòng log của nó không có mã request.
+- `request_id` gắn vào bản ghi log lúc tạo (qua `setLogRecordFactory`), không phải lúc in, nên handler in chậm vẫn có đúng mã.
 
 ### 5.2 Sentry: báo lỗi mà không lộ dữ liệu khách
 

@@ -7,6 +7,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+from app import observability
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
 from app.payments.router import reconcile_payments, sweep_transfers
@@ -73,5 +74,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    observability.configure()
     asyncio.run(main())
