@@ -15,6 +15,8 @@ COPY migrations migrations
 COPY app app
 # The worker reports these checks as metrics; the load test runs the same file.
 COPY ops/load/check.sql ops/load/check.sql
+# deploy.sh cleans up old images by this label, so it never touches another project's.
+LABEL org.opencontainers.image.title=eventhub
 ARG RELEASE=dev
 ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 RELEASE=$RELEASE
 USER app

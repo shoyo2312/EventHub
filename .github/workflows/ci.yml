@@ -40,6 +40,7 @@ jobs:
       - run: docker compose run --rm minio-init
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: shellcheck ops/deploy.sh
       - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
       - name: Models and migrations agree, and every migration can be undone
         run: |

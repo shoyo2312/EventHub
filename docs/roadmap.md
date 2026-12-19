@@ -182,7 +182,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đã thử trên máy dev; còn thử IP thật từ điện thoại ở staging
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
-- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴
+- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev; còn tạo Environments trên GitHub và thử ở staging
 - [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
@@ -1607,8 +1607,6 @@ h "https://api.<domain>/api/v1/events/00000000-0000-0000-0000-000000000000" | gr
 
 🔴 · 1 ngày · sau 2.2, 4.2
 
-Bản đầu của `deploy.sh` đã chạy thử đủ bốn trường hợp: deploy, deploy lại, bản hỏng tự quay về bản cũ, tham số sai bị từ chối. Bản cuối trong phụ lục thêm `git checkout`, nạp lại nginx và bỏ qua migration khi quay lui; phần thêm này **mới chỉ qua `shellcheck`**, phải thử ở staging trước.
-
 **Vì sao thay từng bản.** Đo với 200 request mỗi giây:
 
 | Cách | Request lỗi |
@@ -1617,7 +1615,7 @@ Bản đầu của `deploy.sh` đã chạy thử đủ bốn trường hợp: de
 | Thay `api_a`, đợi khoẻ, rồi mới thay `api_b` | 0 trên 8.000 |
 
 **Cách làm.**
-1. Chép `ops/deploy.sh` ([C.6](#c6-opsdeploysh)) và `.github/workflows/{deploy,release}.yml` ([C.2](#c2-github-actions)).
+1. Dùng [`ops/deploy.sh`](../ops/deploy.sh), [`deploy.yml`](../.github/workflows/deploy.yml) và [`release.yml`](../.github/workflows/release.yml).
 2. Tạo một cặp khoá SSH riêng cho mỗi môi trường: `ssh-keygen -t ed25519 -N '' -f deploy_staging`.
 3. Trên máy chủ, trong `~deploy/.ssh/authorized_keys`, gắn khoá vào **đúng một lệnh**:
 
@@ -1625,7 +1623,7 @@ Bản đầu của `deploy.sh` đã chạy thử đủ bốn trường hợp: de
 command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-actions
 ```
 
-   Lộ khoá này thì kẻ gian cũng chỉ chạy được `deploy.sh` với một mã commit có thật trong repo.
+   Lộ khoá này thì kẻ gian cũng chỉ chạy được `deploy.sh` với một commit đã nằm trên `main`.
 
 4. Trên GitHub → Settings → Environments, tạo `staging` và `production`:
 
@@ -1640,6 +1638,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 5. Sau lần build đầu tiên, đổi gói image trên GHCR thành công khai, để máy chủ tải về mà không cần đăng nhập.
 6. `IMAGE_OWNER` trong `.env` là tên tài khoản GitHub, viết thường.
+7. Khi máy chủ đã sẵn sàng, thêm biến cấp repo (Settings → Secrets and variables → Actions → Variables) `DEPLOY_STAGING` bằng `true`, rồi sau này `DEPLOY_PRODUCTION`. Chưa có biến thì workflow chỉ build image và bỏ qua phần deploy, nên merge vào `main` không bị đỏ. Production chỉ chạy sau khi staging thành công.
 
 **Luồng hoạt động:** merge vào `main` → CI → build image gắn mã commit → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 
@@ -1653,6 +1652,29 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 - [ ] `ssh -i deploy_staging deploy@<IP> 'cat /etc/passwd'`: chỉ nhận được dòng hướng dẫn cách dùng.
 
 **Đạt khi** cả năm mục đúng.
+
+**Kết quả (19/12/2026).** Script và hai workflow đã nằm trong repo. Đã thử trên máy dev bằng một máy chủ thu nhỏ: SSH thật với khoá chỉ chạy được một lệnh, registry riêng, trọn cụm `compose.prod.yml`, tải 50 request mỗi giây (cả đọc lẫn ghi) trong lúc deploy:
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Deploy bản mới | 21 giây, 0 lỗi trên 1.045 request, kể cả khi bản đó đổi cấu hình Postgres và Redis |
+| Bản hỏng kèm một migration | Tự về bản cũ sau 13 giây, 0 lỗi trên 665 request |
+| Quay lui qua một migration | 20 giây, 0 lỗi trên 979 request, không chạy migration |
+| Hai lần deploy cùng lúc | Lần sau bị từ chối |
+| Lệnh lạ, mã rút gọn, commit chưa vào `main` | Bị từ chối, máy chủ không đổi |
+| `.env.app` sai mật khẩu DB | Dừng ở `api_a`, tắt nó, `api_b` phục vụ tiếp. Khoảng 110 request lỗi trong 16 giây phát hiện, sau đó hết |
+
+Sửa so với bản mẫu, mỗi điểm có test trong `tests/test_deploy.py`:
+- **`--no-deps` khi chạy migration.** Không có nó, Compose dựng lại cả Postgres và Redis nếu cấu hình của chúng đã đổi. Đã gặp thật: Postgres khởi động lại giữa lúc có tải, 63 request lỗi 500. Vì vậy `deploy.sh` **không** áp dụng thay đổi của Postgres, Redis, cloudflared, Alloy: chạy tay `docker compose up -d <dịch vụ>` vào lúc vắng khách.
+- **Kiểm tra `/health/ready` sau khi thay mỗi bản API.** Healthcheck của Docker chỉ hỏi app còn sống không, nên sai mật khẩu DB thì cả hai bản đều bị thay.
+- **Chỉ deploy commit đã nằm trên `main`.**
+- **Chỉ dọn image của EventHub** (theo nhãn trong `Dockerfile`). Bản mẫu xoá image không dùng của mọi dự án trên máy.
+
+Hai điều cần nhớ:
+- **Đừng `git revert` một commit có migration theo cách xoá luôn file migration.** DB đã ở bản mới, Alembic báo `Can't locate revision` và mọi lần deploy sau đều hỏng (hệ thống vẫn chạy bản cũ). Giữ file migration, chỉ sửa code.
+- Bản nào đổi image hoặc cấu hình container của nginx thì khách mất kết nối khoảng một giây lúc nginx được dựng lại.
+
+Staging chạy trên máy ở nhà thì GitHub Actions không SSH thẳng vào được. Lúc đầu chạy tay `ops/deploy.sh <mã commit>` trên máy đó; muốn tự động thì cho SSH đi qua Cloudflare Tunnel, phần này chưa làm.
 
 ### 4.7 Migration không gây gián đoạn
 
@@ -1675,6 +1697,7 @@ def upgrade() -> None:
 4. **Mỗi migration mở đầu bằng** `op.execute("SET lock_timeout = '3s'")`. Thà migration thất bại còn hơn chặn mọi giao dịch.
 5. **Không deploy có migration** từ 24 giờ trước tới khi kết thúc một đợt mở bán.
 6. Ràng buộc mới trên bảng lớn: `ADD CONSTRAINT ... NOT VALID` trước, `VALIDATE CONSTRAINT` sau.
+7. **Không bao giờ xoá một file migration đã deploy**, kể cả khi `git revert` ([4.6](#46-deploy-tự-động-và-quay-lui)).
 
 **Kiểm tra.**
 - [ ] CI lùi toàn bộ migration về `base` rồi tiến lại (đã có ở 2.2).
@@ -2567,117 +2590,7 @@ Các file này được chép tự động từ bản đã chạy thử hoặc �
 
 ### C.2 GitHub Actions
 
-`ci.yml` ở [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Hai file dưới đây chưa có trong repo, dùng ở [4.6](#46-deploy-tự-động-và-quay-lui).
-
-**`.github/workflows/deploy.yml`**
-
-```yaml
-name: deploy
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      sha:
-        description: Commit to deploy again (rollback). Empty = the latest main
-        required: false
-permissions:
-  contents: read
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-env:
-  SHA: ${{ inputs.sha || github.sha }}
-jobs:
-  ci:
-    if: ${{ !inputs.sha }}
-    uses: ./.github/workflows/ci.yml
-  build:
-    needs: ci
-    if: ${{ !inputs.sha }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          push: true
-          tags: ghcr.io/${{ github.repository_owner }}/eventhub:${{ github.sha }}
-          build-args: RELEASE=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-  staging:
-    needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.sha) }}
-    uses: ./.github/workflows/release.yml
-    with:
-      environment: staging
-      sha: ${{ inputs.sha || github.sha }}
-    secrets: inherit
-  production:
-    needs: staging
-    if: ${{ !cancelled() && needs.staging.result == 'success' }}
-    uses: ./.github/workflows/release.yml
-    with:
-      environment: production
-      sha: ${{ inputs.sha || github.sha }}
-    secrets: inherit
-```
-
-**`.github/workflows/release.yml`**
-
-```yaml
-name: release
-on:
-  workflow_call:
-    inputs:
-      environment:
-        type: string
-        required: true
-      sha:
-        type: string
-        required: true
-permissions:
-  contents: read
-jobs:
-  release:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: ${{ inputs.environment }}
-    steps:
-      - name: Run deploy.sh on the server (the key can run nothing else)
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
-          TARGET: ${{ vars.DEPLOY_TARGET }}
-          SHA: ${{ inputs.sha }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/key "$TARGET" "$SHA"
-      - name: The public address answers with the new release
-        env:
-          URL: ${{ vars.PUBLIC_URL }}
-          SHA: ${{ inputs.sha }}
-        run: |
-          for _ in $(seq 12); do
-            [ "$(curl -fsS "$URL/health/live" | jq -r .release)" = "$SHA" ] && exit 0
-            sleep 5
-          done
-          exit 1
-```
+Ở [`ci.yml`](../.github/workflows/ci.yml), [`deploy.yml`](../.github/workflows/deploy.yml) và [`release.yml`](../.github/workflows/release.yml).
 
 ### C.3 compose.prod.yml
 
@@ -2693,68 +2606,7 @@ jobs:
 
 ### C.6 ops/deploy.sh
 
-Nhớ `chmod +x ops/deploy.sh` và commit cả quyền đó.
-
-**`ops/deploy.sh`**
-
-```bash
-#!/usr/bin/env bash
-# Deploys one commit: check it out, migrate, then replace one container at a time.
-# The key GitHub Actions holds can run only this (see authorized_keys); its argument is the commit.
-set -euo pipefail
-
-services=(api_a api_b worker)
-
-start() { # start <commit>: run that commit's containers, one after the other
-  export TAG="$1"
-  git checkout --quiet --detach "$TAG" || return 1
-  docker compose pull --quiet "${services[@]}" || return 1
-  if [[ "${2:-}" == migrate ]]; then
-    docker compose run --rm migrate || return 1
-  fi
-  for service in "${services[@]}"; do
-    docker compose up -d --no-deps --wait --wait-timeout 60 "$service" || return 1
-  done
-  docker compose up -d --no-deps nginx || return 1
-  # Picks up a changed config. A broken one is refused and the old one keeps running.
-  docker compose exec -T nginx nginx -c /etc/nginx/eventhub/nginx.conf -s reload || return 1
-}
-
-main() {
-  cd "$(dirname "$0")/.."
-  export COMPOSE_FILE="${COMPOSE_FILE:-compose.prod.yml}"
-  local commit="${SSH_ORIGINAL_COMMAND:-${1:-}}" previous
-  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "usage: deploy.sh <full commit sha>" >&2
-    exit 2
-  fi
-  exec 9> .deploy.lock
-  flock -n 9 || { echo "another deploy is running" >&2; exit 3; }
-  previous=$(cat .release 2> /dev/null || true)
-
-  git fetch --quiet origin
-  local migrate=migrate
-  # Going back to an older commit: the database is ahead of it, and its Alembic would refuse.
-  if [[ -n "$previous" ]] && git merge-base --is-ancestor "$commit" "$previous"; then
-    migrate=""
-  fi
-  if start "$commit" "$migrate"; then
-    echo "$commit" > .release
-    docker image prune -af --filter "until=168h" > /dev/null
-    echo "deployed $commit"
-    return
-  fi
-  echo "$commit did not come up" >&2
-  if [[ -n "$previous" ]]; then
-    # No migration: the database is ahead of the old code, which expand/contract allows.
-    echo "going back to $previous" >&2
-    start "$previous"
-  fi
-  exit 1
-}
-
-main "$@"; exit # bash has read the whole file by now, so git may replace it
-```
+Ở [`ops/deploy.sh`](../ops/deploy.sh).
 
 ### C.7 Alloy
 
@@ -2968,7 +2820,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 
 - Toàn bộ sửa đổi của giai đoạn 1 (trừ 1.12 và `GET /admin/actions` ở 1.8), cùng 3.5 (trừ thời hạn token riêng cho nhân viên), 3.7, phần CORS của 3.10, phần header của 4.5, 5.1, 5.2 và 6.3: **105 test đạt**, gồm 77 test có sẵn, trong đó vài test được sửa theo giao diện mới. `alembic check` không lệch.
 - Các test mới về mailer, worker, đăng nhập, dữ liệu xấu, quá tải, health và khoá sự kiện đã được chạy riêng trên code gốc, và trượt đúng như mong muốn.
-- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui (bản đầu của `deploy.sh`).
+- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026).
 - k6: 100 và 1.000 khách trọn luồng; 6.000 và 14.000 lượt poll mỗi giây.
 - pgBackRest 2.60.1: sao lưu và khôi phục theo thời điểm, với một máy chủ tương thích S3 cục bộ.
 - PgBouncer 1.26.1 chế độ `transaction`: cả bộ test đạt, không sửa app.
@@ -2979,7 +2831,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 ### Chưa kiểm chứng, phải thử ở staging
 
 - Mã tham chiếu ngân hàng có giống nhau giữa webhook và API của SePay hay không. **Quan trọng nhất**, xem [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
-- `deploy.sh` bản cuối chạy trọn vòng với `compose.prod.yml`, cùng cloudflared và Alloy. Riêng `compose.prod.yml` và nginx đã chạy trên máy dev ngày 19/12/2026 ([4.2](#42-compose-cho-production), [4.3](#43-nginx)). Các workflow GitHub Actions chưa từng chạy thật.
+- cloudflared và Alloy chạy cùng cụm production. Riêng `compose.prod.yml` và nginx đã chạy trên máy dev ngày 19/12/2026 ([4.2](#42-compose-cho-production), [4.3](#43-nginx)). Các workflow GitHub Actions chưa từng chạy thật.
 - Gói Free của Cloudflare có cache theo `max-age=2` hay không.
 - Gửi mail thật qua Resend, R2 thật, Cloudflare Access.
 - Mọi bước không có ký hiệu 🧪.

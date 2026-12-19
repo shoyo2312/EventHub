@@ -1,0 +1,39 @@
+name: release
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Run deploy.sh on the server (the key can run nothing else)
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ vars.DEPLOY_TARGET }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/key -o BatchMode=yes -o ServerAliveInterval=30 "$TARGET" "$SHA"
+      - name: The public address answers with the new release
+        env:
+          URL: ${{ vars.PUBLIC_URL }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          for _ in $(seq 12); do
+            [ "$(curl -fsS "$URL/health/live" | jq -r .release)" = "$SHA" ] && exit 0
+            sleep 5
+          done
+          exit 1
