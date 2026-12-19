@@ -61,7 +61,7 @@ services:
   # Creates the dev and test buckets, readable by anyone like the R2 bucket behind media.<domain>.
   # The -dev variant, because the plain one has no shell.
   minio-init:
-    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:cc80d38b740d9360db207fea5f07d138f91f18e7c145c82674e7cd75efe49cdb
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:630579e75353dd901970a740eadc7980492cefd513a1a58841916c6fc9f96e03
     depends_on:
       minio:
         condition: service_healthy
