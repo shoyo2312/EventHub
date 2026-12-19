@@ -223,7 +223,16 @@ async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
 
 async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
     ticket_id = uuid.UUID(event.payload["ticket_id"])
-    ticket, seat, category = (await session.execute(_tickets().where(Ticket.id == ticket_id))).one()
+    row = (
+        await session.execute(
+            _tickets()
+            .join(Show, Show.id == Ticket.show_id)
+            .where(Ticket.id == ticket_id, Show.cancelled_at.is_(None))
+        )
+    ).first()
+    if row is None:  # withdrawn, or the show cancelled, before this email went out
+        return
+    ticket, seat, category = row
     tickets = [TicketOut(**_ticket_fields(ticket, seat, category))]
     await _send_tickets(
         session, event, ticket.guest_email, ticket.guest_name, ticket.show_id, tickets
@@ -276,12 +285,41 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
     else:
         who = select(Ticket.guest_email, Ticket.guest_name)
         who = who.where(Ticket.id == uuid.UUID(payload["ticket_id"]))
-    email, name = (await session.execute(who)).one()
+    person = (await session.execute(who)).first()
+    if person is None:  # an invitation withdrawn meanwhile
+        return
+    email, name = person
     title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
     before = datetime.fromisoformat(payload["before"])
     mail = render(
         "show_changed", name=name, title=title, venue=venue, before=before, after=starts_at
     )
+    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+
+
+async def _email_show_cancelled(session: AsyncSession, event: Outbox) -> None:
+    """To an invited guest. Buyers hear it with their money, in MoneyToReturn."""
+    ticket = await session.get(Ticket, uuid.UUID(event.payload["ticket_id"]))
+    if ticket is None:
+        return
+    await _tell_guest(
+        session, event, "show_cancelled", ticket.guest_email, ticket.guest_name, ticket.show_id
+    )
+
+
+async def _email_invitation_cancelled(session: AsyncSession, event: Outbox) -> None:
+    payload = event.payload
+    show_id = uuid.UUID(payload["show_id"])
+    await _tell_guest(
+        session, event, "invitation_cancelled", payload["email"], payload["name"], show_id
+    )
+
+
+async def _tell_guest(
+    session: AsyncSession, event: Outbox, template: str, email: str, name: str, show_id: uuid.UUID
+) -> None:
+    title, starts_at, venue = await _show_brief(session, show_id)
+    mail = render(template, name=name, title=title, venue=venue, starts_at=starts_at)
     await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
 
 
@@ -331,7 +369,9 @@ HANDLERS = {
     "OrderPaid": _issue_tickets,
     "TicketsIssued": _email_tickets,
     "InvitationIssued": _email_invitation,
+    "InvitationCancelled": _email_invitation_cancelled,
     "ShowChanged": _email_show_changed,
+    "ShowCancelled": _email_show_cancelled,
     "MoneyToReturn": _email_money_to_return,
     "OrderRefunded": _email_refunded,
     "PasswordResetRequested": email_password_reset,

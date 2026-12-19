@@ -23,6 +23,7 @@ stateDiagram-v2
     BLOCKED --> AVAILABLE: organizer unblocks
     BLOCKED --> INVITED: organizer gives an invitation
     SOLD --> [*]
+    INVITED --> BLOCKED: organizer withdraws the invitation
     INVITED --> [*]
 ```
 
@@ -36,8 +37,9 @@ stateDiagram-v2
 | `AVAILABLE` | `BLOCKED` | Organizer takes the seat off sale: behind a pillar, for a camera, for a sponsor. All the seats asked for, or `409` and none: a seat someone holds is never taken from them | 3.15 |
 | `BLOCKED` | `AVAILABLE` | Organizer puts it back on sale | 3.15 |
 | `BLOCKED` | `INVITED` | Organizer issues an invitation: a ticket at price 0 with no order, emailed to the guest | 3.15 |
+| `INVITED` | `BLOCKED` | Organizer withdraws the invitation of a guest who has not come in: the ticket is deleted and the guest emailed | 3.15 |
 
-`SOLD` and `INVITED` are final. A sold seat never returns to sale, because cancelling paid orders is out of scope, and an invited seat is not `BLOCKED`, so unblocking cannot sell it a second time.
+`SOLD` is final: the seat never returns to sale, because cancelling paid orders is out of scope. An `INVITED` seat is not `BLOCKED`, so unblocking cannot sell it a second time: its invitation must be withdrawn first.
 
 ---
 

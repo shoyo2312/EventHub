@@ -1252,7 +1252,7 @@ app.add_middleware(
 - Email báo huỷ dùng lại sự kiện `MoneyToReturn` với lý do `SHOW_CANCELLED`, thay vì một sự kiện `ShowCancelled` mới: nội dung là "chúng tôi sẽ hoàn X đồng vì suất diễn đã bị huỷ", đúng như email đó đã nói. Số tiền là số khách đã chuyển, tối đa bằng tổng đơn, vì phần dư đã được báo riêng lúc đến (`OVERPAID`).
 - Để huỷ show và tiền tới không chen nhau, mọi đường thanh toán (`_lock_order`) khoá `FOR SHARE` dòng show trước khi khoá đơn. Thứ tự khoá luôn là show rồi đơn, nên không deadlock.
 
-Chưa làm: báo cho khách mời khi huỷ (organizer tự báo); huỷ cả sự kiện một lần (admin huỷ từng show).
+**19/12/2026:** khách mời cũng nhận email khi show bị huỷ (`ShowCancelled`). Chưa làm: huỷ cả sự kiện một lần (admin huỷ từng show).
 
 ### 3.13 Tự sinh QR chuyển khoản
 
@@ -1335,7 +1335,12 @@ Mỗi dòng là một commit kèm một test.
 
 **Đạt khi** test đạt, và `data-model.md`, `flows.md` mục 1 đã cập nhật.
 
-**Kết quả (18/12/2026).** Xong, khác kế hoạch một chỗ: ghế đã phát vé mời chuyển sang trạng thái thứ năm, `INVITED`, thay vì ở lại `BLOCKED`. Nếu vẫn là `BLOCKED`, lệnh mở khoá phải kiểm tra "chưa có vé" bằng một truy vấn phụ, mà truy vấn phụ không thấy vé vừa phát ở giao dịch chạy song song, nên ghế có thể bị bán lần hai. Với `INVITED`, mọi điều kiện nằm ngay trên dòng ghế. Ràng buộc `price` của `tickets`: có đơn thì giá > 0 và không có khách mời, không có đơn thì giá 0 và có `guest_email`. Chưa làm huỷ vé mời; thêm khi có người cần.
+**Kết quả (18/12/2026).** Xong, khác kế hoạch một chỗ: ghế đã phát vé mời chuyển sang trạng thái thứ năm, `INVITED`, thay vì ở lại `BLOCKED`. Nếu vẫn là `BLOCKED`, lệnh mở khoá phải kiểm tra "chưa có vé" bằng một truy vấn phụ, mà truy vấn phụ không thấy vé vừa phát ở giao dịch chạy song song, nên ghế có thể bị bán lần hai. Với `INVITED`, mọi điều kiện nằm ngay trên dòng ghế. Ràng buộc `price` của `tickets`: có đơn thì giá > 0 và không có khách mời, không có đơn thì giá 0 và có `guest_email`. 
+
+**Quản lý vé mời (19/12/2026).** Organizer xem danh sách khách mời, gửi lại email (3 lần mỗi giờ) và thu hồi vé mời; test ở `tests/test_invitations.py`. Chi tiết:
+- Thu hồi là **xoá** vé, không đánh dấu đã huỷ. Nhờ vậy doanh thu, số người vào cổng và `check.sql` không phải loại trừ thêm một loại vé, và ghế mời được người khác ngay. Đổi lại, cổng báo "không tìm thấy vé" chứ không phải "vé đã thu hồi".
+- Ghế về `BLOCKED`, không tự mở bán. Khách đã vào cổng thì không thu hồi được.
+- Email còn đang chờ của một vé đã thu hồi thì bỏ qua, không thử lại. Vé mời còn đang chờ gửi khi show bị huỷ cũng không gửi nữa.
 
 ### Cổng 3
 

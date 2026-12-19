@@ -1,0 +1,6 @@
+{% set subject = "Suất diễn đã bị huỷ: " ~ title %}
+Chào {{ name }},
+
+Suất diễn {{ title }} tại {{ venue }}, {{ starts_at | when }}, đã bị huỷ. Rất tiếc vì sự bất tiện này.
+
+Vé mời của bạn không còn dùng được. Bạn không cần làm gì thêm.

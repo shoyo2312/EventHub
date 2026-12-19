@@ -114,6 +114,9 @@ Every error uses the same body:
 | GET | `/shows/{show_id}/funnel` | Owning organizer, admin | 5.6 |
 | POST | `/shows/{show_id}/seats/block`, `/shows/{show_id}/seats/unblock` | Owning organizer | 3.15 |
 | POST | `/shows/{show_id}/invitations` | Owning organizer | 3.15 |
+| GET | `/shows/{show_id}/invitations` | Owning organizer, admin | 3.15 |
+| POST | `/shows/{show_id}/invitations/{invitation_id}/resend` | Owning organizer | 3.15 |
+| DELETE | `/shows/{show_id}/invitations/{invitation_id}` | Owning organizer | 3.15 |
 | GET, POST | `/events/{event_id}/staff` | Owning organizer | US-26 |
 | DELETE | `/events/{event_id}/staff/{user_id}` | Owning organizer | US-26 |
 | GET | `/me/gate-shows` | Any user | US-26 |
@@ -469,7 +472,21 @@ How the show sells, from what the sale itself recorded (no tracking of what cust
 
 ### `POST /shows/{show_id}/invitations` (3.15)
 
-`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "category", "price": 0, "guest_email", "guest_name" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat. Seats can be blocked at any time, but guests are invited only once the event is `PUBLISHED` (`409 INVALID_STATE` before, and after the show has started) and not to a cancelled show (`409 SHOW_CANCELLED`), because the email cannot be taken back.
+`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "seat", "category", "price": 0, "guest_email", "guest_name", "created_at", "checked_in_at" }`, where `seat` is `{ "section", "row_label", "number" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat. Seats can be blocked at any time, but guests are invited only once the event is `PUBLISHED` (`409 INVALID_STATE` before, and after the show has started) and not to a cancelled show (`409 SHOW_CANCELLED`), because the email cannot be taken back.
+
+### `GET /shows/{show_id}/invitations` (3.15)
+
+The guest list, newest first, with pagination. Items are as the `POST` returns them; `checked_in_at` is when the guest came in. `404` for another organizer's show.
+
+### `POST /shows/{show_id}/invitations/{invitation_id}/resend` (3.15)
+
+`202`. Emails the same ticket again. `429 RATE_LIMITED` after 3 in an hour for one invitation. A wrong address cannot be changed: withdraw the invitation and send a new one.
+
+### `DELETE /shows/{show_id}/invitations/{invitation_id}` (3.15)
+
+`204`. Withdraws the invitation: its code opens no gate any more (`404` at the scan), the guest is emailed, and the seat goes back to `BLOCKED`. `409 INVALID_STATE` once the guest has come in. A sold ticket is not an invitation: `404`.
+
+Both are `409 SHOW_CANCELLED` for a cancelled show, whose guests have been told.
 
 ### `/events/{event_id}/staff` (US-26)
 
@@ -717,7 +734,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
-| `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are not emailed |
+| `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are not emailed Invited guests are emailed too |
 | `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future and after `sale_starts_at`. Every buyer with a `PAID` order and every invited guest is emailed the old and new time. `409 SHOW_CANCELLED` for a cancelled show |
 | `POST /admin/orders/{order_id}/accept` | `NEEDS_REVIEW → PAID`, for a customer who sent slightly too little. Body `{ "note": "..." }`. The same seats are sold and the tickets issued and emailed. `409 INVALID_STATE` if a seat is taken, the show has started or the customer would pass 8 tickets. The audit log keeps how much was `short`. Revenue counts the full ticket prices, so it is higher than the money received by that amount |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |

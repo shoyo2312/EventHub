@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, oauth2_scheme, require_role
 from app.config import LOCAL_TZ
-from app.db import cache_get, cache_put, cached, get_session
+from app.db import cache_get, cache_put, cached, get_session, rate_limit
 from app.errors import (
     AppError,
     forbidden,
@@ -53,6 +53,13 @@ from app.models import (
 from app.queue.router import queue_joined
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 from app.storage import delete_public, save_public
+from app.ticketing.router import (
+    RESEND_WINDOW,
+    RESENDS_PER_ORDER,
+    TicketOut,
+    _ticket_fields,
+    _tickets,
+)
 
 router = APIRouter(tags=["catalog"])
 organizer = require_role("organizer")
@@ -220,14 +227,21 @@ class InvitationIn(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
 
 
-class InvitationOut(BaseModel):
-    id: uuid.UUID
-    code: str
+class InvitationOut(TicketOut):
     seat_id: uuid.UUID
-    category: str
-    price: int
     guest_email: str
     guest_name: str
+    created_at: LocalDatetime
+
+
+def _invitation_out(ticket: Ticket, seat: Seat, category: str) -> InvitationOut:
+    return InvitationOut(
+        **_ticket_fields(ticket, seat, category),
+        seat_id=ticket.seat_id,
+        guest_email=ticket.guest_email,
+        guest_name=ticket.guest_name,
+        created_at=ticket.created_at,
+    )
 
 
 # ---------- shared helpers ----------
@@ -1019,19 +1033,96 @@ async def invite(
     await session.flush()
     payload = {"ticket_id": str(ticket.id)}
     session.add(Outbox(event_type="InvitationIssued", aggregate_id=ticket.id, payload=payload))
-    out = InvitationOut(
-        id=ticket.id,
-        code=ticket.code,
-        seat_id=body.seat_id,
-        category=await session.scalar(
-            select(TicketCategory.name).where(TicketCategory.id == category_id)
-        ),
-        price=0,
-        guest_email=body.email,
-        guest_name=body.full_name,
-    )
+    out = _invitation_out(*(await session.execute(_tickets().where(Ticket.id == ticket.id))).one())
     await session.commit()
     return out
+
+
+@router.get("/shows/{show_id}/invitations", response_model=Page[InvitationOut])
+async def list_invitations(
+    show_id: uuid.UUID,
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = None,
+    user: User = Depends(require_role("organizer", "admin")),
+    session: AsyncSession = Depends(get_session),
+) -> Page[InvitationOut]:
+    await _reported_show(session, show_id, user)
+    stmt = (
+        _tickets()
+        .where(Ticket.show_id == show_id, Ticket.order_id.is_(None))
+        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        stmt = stmt.where(tuple_(Ticket.created_at, Ticket.id) < tuple_(*decode_cursor(cursor)))
+    rows = (await session.execute(stmt)).all()
+    last = rows[limit - 1][0] if len(rows) > limit else None
+    return Page(
+        items=[_invitation_out(*row) for row in rows[:limit]],
+        next_cursor=last and encode_cursor(last.created_at, last.id),
+    )
+
+
+async def _owned_invitation(
+    session: AsyncSession, show_id: uuid.UUID, invitation_id: uuid.UUID, user: User
+) -> Ticket:
+    show = await _owned_show(session, show_id, user)
+    if show.cancelled_at is not None:
+        raise show_cancelled()  # the guests have been told
+    ticket = await session.get(Ticket, invitation_id)
+    # A ticket with an order was paid for: never an organizer's to take back.
+    if ticket is None or ticket.show_id != show_id or ticket.order_id is not None:
+        raise not_found("Invitation")
+    return ticket
+
+
+@router.post("/shows/{show_id}/invitations/{invitation_id}/resend", status_code=202)
+async def resend_invitation(
+    show_id: uuid.UUID,
+    invitation_id: uuid.UUID,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    await _owned_invitation(session, show_id, invitation_id, user)
+    await rate_limit(f"invitation-resend:{invitation_id}", RESENDS_PER_ORDER, RESEND_WINDOW)
+    payload = {"ticket_id": str(invitation_id)}
+    session.add(Outbox(event_type="InvitationIssued", aggregate_id=invitation_id, payload=payload))
+    await session.commit()
+    return Response(status_code=202)
+
+
+@router.delete("/shows/{show_id}/invitations/{invitation_id}", status_code=204)
+async def withdraw_invitation(
+    show_id: uuid.UUID,
+    invitation_id: uuid.UUID,
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """Deletes the ticket, so its code opens no gate, and tells the guest. The seat goes back to
+    BLOCKED, not on sale: for someone else, or for the organizer to unblock."""
+    ticket = await _owned_invitation(session, show_id, invitation_id, user)
+    # In the event, because the ticket is gone when the email is sent.
+    payload = {"show_id": str(show_id), "email": ticket.guest_email, "name": ticket.guest_name}
+    # One statement decides, so a gate scanning the code at this moment is before or after it.
+    seat_id = await session.scalar(
+        delete(Ticket)
+        .where(Ticket.id == invitation_id, Ticket.checked_in_at.is_(None))
+        .returning(Ticket.seat_id)
+        .execution_options(synchronize_session=False)
+    )
+    if seat_id is None:
+        raise invalid_state("This guest has already come in.")
+    await session.execute(
+        update(ShowSeat)
+        .where(ShowSeat.show_id == show_id, ShowSeat.seat_id == seat_id)
+        .values(status="BLOCKED")
+        .execution_options(synchronize_session=False)
+    )
+    session.add(
+        Outbox(event_type="InvitationCancelled", aggregate_id=invitation_id, payload=payload)
+    )
+    await session.commit()
+    return Response(status_code=204)
 
 
 async def _reported_show(session: AsyncSession, show_id: uuid.UUID, user: User) -> None:

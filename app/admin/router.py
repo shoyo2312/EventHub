@@ -272,6 +272,14 @@ _TELL_SHOW_CHANGED = text("""
 """)
 
 
+# Guests paid nothing, so no refund email tells them.
+_TELL_GUESTS_CANCELLED = text("""
+    INSERT INTO outbox (event_type, aggregate_id, payload)
+    SELECT 'ShowCancelled', id, jsonb_build_object('ticket_id', id)
+    FROM tickets WHERE show_id = :show_id AND order_id IS NULL
+""")
+
+
 @router.post("/shows/{show_id}/cancel")
 async def cancel_show(
     show_id: uuid.UUID,
@@ -294,6 +302,7 @@ async def cancel_show(
             raise not_found("Show")
         raise invalid_state("This show is already cancelled.")
     refunds = (await session.execute(_REFUND_ON_CANCEL, {"show_id": show_id})).rowcount
+    await session.execute(_TELL_GUESTS_CANCELLED, {"show_id": show_id})
     expired = await session.execute(
         update(Order)
         .where(Order.show_id == show_id, Order.status == "PENDING")  # nothing received

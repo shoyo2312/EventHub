@@ -1,0 +1,5 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="margin:0 0 16px">Ban tổ chức đã <strong>thu hồi vé mời</strong> của bạn cho <strong>{{ title }}</strong> tại {{ venue }}, {{ starts_at | when }}. Mã QR bạn đã nhận không còn dùng được.</p>
+<p style="margin:0">Nếu bạn nghĩ đây là nhầm lẫn, hãy liên hệ người đã mời bạn.</p>
+{% endblock %}
