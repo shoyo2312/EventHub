@@ -160,12 +160,12 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
-- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
-- [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); còn tên miền và DNS trong Resend, rồi các mục kiểm tra trên staging
+- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, đã thử bucket staging; còn upload qua API trên staging
+- [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10; còn webhook và thử thư bị trả về trên staging
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong; còn tạo widget Turnstile và thử ở staging
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
-- [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴
+- [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴 · code và test xong; còn nội dung điều khoản do luật sư soạn và ô đồng ý ở frontend
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · đã có tìm đơn theo mã hoặc email và tìm user theo email, còn lại chưa làm · code và test xong; còn diễn thử với người đóng vai khách
@@ -881,6 +881,7 @@ curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cac
 ```
 
    Lần hai phải có `cf-cache-status: HIT`.
+  - 19/12/2026: chưa có máy chủ staging, nên chạy `save_public` từ máy dev với token và bucket staging. Ảnh xem được qua tên miền riêng, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`; `delete_public` xoá được. Token staging nhận `AccessDenied` ở bucket production. Còn upload qua API khi có máy chủ.
 
 **Đạt khi** poster hiện đúng ở staging sau khi khởi động lại cả hai container API.
 
@@ -955,7 +956,8 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 - [ ] Test quên mật khẩu khi SMTP lỗi một lần: lần hai gửi được, link trong email dùng được. Bảng `outbox` không chứa token.
 - [ ] Test chữ ký Svix, dùng dữ liệu mẫu trong tài liệu và giả lập thời gian.
 - [ ] Ở dev: mua một vé, mở `http://localhost:8025`, xem email trên khổ điện thoại.
-- [ ] Ở staging: gửi tới địa chỉ do https://www.mail-tester.com cấp, đạt từ 9/10. Gửi tới một hộp Gmail thật: thư vào hộp chính, mục "Hiển thị thư gốc" ghi SPF, DKIM và DMARC đều `PASS`.
+- [x] Ở staging: gửi tới địa chỉ do https://www.mail-tester.com cấp, đạt từ 9/10. Gửi tới một hộp Gmail thật: thư vào hộp chính, mục "Hiển thị thư gốc" ghi SPF, DKIM và DMARC đều `PASS`.
+  - 19/12/2026: gửi bằng `send_email` từ máy dev, dùng khoá và tên miền gửi của staging. mail-tester 10/10; thư vào hộp chính của Gmail, cả ba đều `PASS`. Resend cấp một CNAME `send` tới hạ tầng Forge của họ thay cho MX và TXT; phải để "DNS only". Từ 02/01/2027, báo cáo không có gì lạ thì đổi `p=none` thành `p=quarantine`.
 - [ ] Ở staging: gửi tới `bounced@resend.dev`, sau ít giây `GET /me` của tài khoản đó trả `email_undeliverable: true`.
 
 **Đạt khi** mọi mục trên đúng. Đổi #15, #16, #141, #142 thành ✅.
@@ -1068,6 +1070,12 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 **Kiểm tra.** Test đăng ký thiếu hoặc sai phiên bản nhận 422; đăng ký đúng thì DB có cả hai cột.
 
 **Đạt khi** mọi tài khoản mới đều có bằng chứng đồng ý.
+
+**Kết quả (19/12/2026).** Bước 1 tới 3 xong. Test: `test_registering_records_which_terms_were_accepted_and_when`, `test_new_terms_must_be_accepted_again`. Chi tiết:
+- `TERMS_VERSION` bắt buộc ở production; giá trị `dev` bị từ chối, để không ai lỡ chạy thật với điều khoản giả.
+- Phiên bản được kiểm tra **trước** CAPTCHA, vì token CAPTCHA chỉ dùng được một lần.
+- Một trang mở từ lâu gửi phiên bản cũ thì nhận 422, cả khi đăng ký lẫn khi đồng ý lại.
+- `terms_outdated` chỉ để frontend nhắc khách, không chặn việc mua vé. DB chỉ giữ lần đồng ý mới nhất; nếu luật sư yêu cầu giữ lịch sử thì cần thêm một bảng.
 
 ### 3.7 Khách tự huỷ đơn chưa trả tiền
 
@@ -2023,6 +2031,18 @@ docker run --rm -v /tmp/seed.json:/data/seed.json:ro -v "$PWD/ops/load:/scripts:
 | Đỉnh CPU | API 31% một nhân; Postgres 12%; Redis 2% |
 
 Trên VPS các số này sẽ cao hơn. Đây **không phải** kết quả để điền vào README.
+
+**Đo lại ngày 19/12/2026** trên máy dev, trọn cụm `compose.prod.yml` (nginx, hai API giới hạn 768 MB, worker, user `eventhub_app`), 1.000 khách, show 5.000 ghế, mỗi lượt một show mới:
+
+| `QUEUE_ADMIT_PER_SECOND` | Mua được vé | Request lỗi | p95 giữ ghế | p95 tạo đơn | Tiền về tới lúc có vé |
+| --- | --- | --- | --- | --- | --- |
+| 20 (mặc định) | 1.000 | 0 | 16 ms | 15 ms | 2 giây |
+| 50 | 1.000 | 0 | 132 ms | 92 ms | 2,2 giây |
+| 200 (cố tình quá tải) | 972 tới 1.000 | 0 tới 29 | 0,65 tới 1,97 giây | trên 500 ms | 2,5 giây |
+
+- `check.sql` toàn số 0 ở mọi lượt, kể cả lúc quá tải. Không container nào khởi động lại. RAM đỉnh mỗi API 176 MB, Postgres 409 MB.
+- Khi quá tải, nghẽn nằm ở CPU của hai process API, không ở câu SQL (trung bình dưới 0,4 ms). Request lỗi là 503 do chờ kết nối DB quá 3 giây, và chỉ gặp ở lượt đầu sau khi khởi động lại. Vì vậy giữ mặc định 20, và không khởi động lại API ngay trước giờ mở bán.
+- Đã sửa: worker phát tối đa 100 đơn rồi nghỉ 2 giây dù còn đơn chờ. Nay một lượt phát tới 1.000 đơn. Ở mức 200, đo xen kẽ ba cặp: vé ra sau 2,5 giây thay vì 8,4, lâu nhất 5 giây thay vì 16. Test: `test_a_burst_of_payments_gets_tickets_in_one_run`.
 
 **Kiểm tra.**
 - [ ] Mọi ngưỡng đạt ở cả ba lần.
