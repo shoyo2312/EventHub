@@ -321,11 +321,13 @@ Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Con
 
 ### `GET /events/{event_id}` (US-02)
 
-An event with its shows and each show's ticket categories. Returns `404` unless the event is `PUBLISHED`, except for its own organizer.
+An event with its shows and each show's ticket categories. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
 
 ### `GET /shows/{show_id}/seats` (US-02)
 
 The seat map, grouped by section and row. Only `AVAILABLE` seats can be held; the others are `HELD`, `SOLD`, `BLOCKED` or `INVITED`.
+
+`404` unless the event is `PUBLISHED`, except with the token of its own organizer or an admin, who see the current map, never cached. This is how an organizer finds the `seat_id`s to block before customers can take them.
 
 ```json
 {
@@ -671,7 +673,7 @@ For a customer who checked out and wants other seats. Only a `PENDING` order can
 
 ### `GET /me/orders` and `GET /me/tickets` (US-25)
 
-Newest first, with pagination. `/me/tickets` returns tickets of `PAID` orders, each with its show, seat and `code` for the QR code, and also the tickets of a cancelled show, whose orders wait for a refund. `cancelled_at` is the show's, `null` unless it was cancelled.
+Newest first, with pagination. `/me/orders` returns orders in every status: `id`, `status`, `total`, `created_at`, `paid_at`, and what they are for: `show_id`, `event_id`, `event_title`, `venue_name`, `starts_at` and `cancelled_at`. `/me/tickets` returns tickets of `PAID` orders, each with its show, seat and `code` for the QR code, and also the tickets of a cancelled show, whose orders wait for a refund. `cancelled_at` is the show's, `null` unless it was cancelled.
 
 ---
 

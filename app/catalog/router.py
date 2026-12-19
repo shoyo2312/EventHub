@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import get_optional_user, require_role
+from app.auth.security import get_optional_user, oauth2_scheme, require_role
 from app.config import LOCAL_TZ
 from app.db import cache_get, cache_put, cached, get_session
 from app.errors import (
@@ -465,12 +465,24 @@ class SeatMapOut(BaseModel):
 
 # Documented only: the handler still returns its cached dict, unvalidated, so it stays fast.
 @router.get("/shows/{show_id}/seats", response_model=None, responses={200: {"model": SeatMapOut}})
-async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
+async def seat_map(
+    show_id: uuid.UUID,
+    token: str | None = Depends(oauth2_scheme),
+    session: AsyncSession = Depends(get_session),
+) -> Response | dict:
     # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
-    return await cached(f"seats:{show_id}", lambda: _seat_map(session, show_id))
+    try:
+        return await cached(f"seats:{show_id}", lambda: _public_seat_map(session, show_id))
+    except AppError:  # not published: only its organizer and admins see it, never from the cache
+        # Asked only now: as a dependency, every customer's token would cost a query (see cached).
+        user = await get_optional_user(token, session)
+        if user is None:
+            raise
+        await _reported_show(session, show_id, user)
+        return await _seat_map(session, show_id)
 
 
-async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
+async def _public_seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
     published = await session.scalar(
         select(Show.id)
         .join(Event, Event.id == Show.event_id)
@@ -478,6 +490,10 @@ async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
     )
     if published is None:
         raise not_found("Show")
+    return await _seat_map(session, show_id)
+
+
+async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
     categories = await session.scalars(
         select(TicketCategory).where(TicketCategory.show_id == show_id).order_by(TicketCategory.id)
     )

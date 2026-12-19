@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import segno
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,11 +71,14 @@ class MyTicketOut(TicketOut):
 
 
 class MyOrderOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     status: str
     show_id: uuid.UUID
+    event_id: uuid.UUID  # the page to link to: GET /events/{event_id}
+    event_title: str
+    venue_name: str
+    starts_at: LocalDatetime
+    cancelled_at: LocalDatetime | None  # the show's: its money goes back (3.12)
     total: int
     created_at: LocalDatetime
     paid_at: LocalDatetime | None
@@ -390,19 +393,35 @@ async def my_orders(
     session: AsyncSession = Depends(get_session),
 ) -> Page[MyOrderOut]:
     stmt = (
-        select(Order)
+        select(Order, Show, Event.title, Venue.name)
+        .join(Show, Show.id == Order.show_id)
+        .join(Event, Event.id == Show.event_id)
+        .join(Venue, Venue.id == Show.venue_id)
         .where(Order.user_id == user.id)
         .order_by(Order.created_at.desc(), Order.id.desc())
         .limit(limit + 1)
     )
     if cursor is not None:
         stmt = stmt.where(tuple_(Order.created_at, Order.id) < tuple_(*decode_cursor(cursor)))
-    orders = (await session.scalars(stmt)).all()
-    last = orders[limit - 1] if len(orders) > limit else None
-    return Page(
-        items=[MyOrderOut.model_validate(o) for o in orders[:limit]],
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    rows = (await session.execute(stmt)).all()
+    items = [
+        MyOrderOut(
+            id=order.id,
+            status=order.status,
+            show_id=show.id,
+            event_id=show.event_id,
+            event_title=title,
+            venue_name=venue,
+            starts_at=show.starts_at,
+            cancelled_at=show.cancelled_at,
+            total=order.total,
+            created_at=order.created_at,
+            paid_at=order.paid_at,
+        )
+        for order, show, title, venue in rows[:limit]
+    ]
+    last = rows[limit - 1][0] if len(rows) > limit else None
+    return Page(items=items, next_cursor=last and encode_cursor(last.created_at, last.id))
 
 
 @router.get("/me/tickets", response_model=Page[MyTicketOut])

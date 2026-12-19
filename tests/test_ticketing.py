@@ -57,6 +57,17 @@ async def test_my_orders_pages_through_orders_with_the_same_created_at(client, m
     assert len(ids) == 3 and len(set(ids)) == 3
 
 
+async def test_my_orders_say_what_they_are_for(client, make_user, show):
+    _, h = await make_user()
+    await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])  # unpaid
+    [order] = (await client.get("/me/orders", headers=h)).json()["items"]
+    event = (await client.get(f"/events/{order['event_id']}")).json()
+    assert (order["show_id"], order["event_title"]) == (show, event["title"])
+    assert order["starts_at"] == event["shows"][0]["starts_at"]
+    assert order["venue_name"] == event["shows"][0]["venue"]["name"]
+    assert order["cancelled_at"] is None
+
+
 async def test_customer_made_organizer_still_sees_their_orders_and_tickets(
     client, make_user, show, monkeypatch
 ):

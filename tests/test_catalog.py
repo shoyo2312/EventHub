@@ -1,6 +1,7 @@
 """US-01 browse, US-02 seat map, US-03 create, US-04 review, US-05 poster, US-08 revenue."""
 
 import asyncio
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -472,3 +473,61 @@ async def test_seat_map_has_a_documented_response_model(client, make_user):
     # The documented model must match what the endpoint really returns.
     seat_map = (await client.get(f"/shows/{show['id']}/seats")).json()
     assert catalog.SeatMapOut.model_validate(seat_map).model_dump(mode="json") == seat_map
+
+
+async def test_organizer_and_admins_see_the_seats_before_the_event_is_published(
+    client, make_user, monkeypatch
+):
+    """Seats are blocked by id (3.15), and that is best done before customers can take them."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    _, other_h = await make_user("organizer")
+    _, customer_h = await make_user()
+    venue = await make_venue(client, admin_h)
+    _, [show] = await make_event(client, org_h, venue["id"])
+    url = f"/shows/{show['id']}/seats"
+
+    r = await client.get(url, headers=org_h)
+    assert (r.status_code, r.headers["cache-control"]) == (200, "no-store"), r.text
+    seat = catalog.SeatMapOut.model_validate(r.json()).sections[0].rows[0].seats[0]
+    block = {"seat_ids": [str(seat.seat_id)]}
+    r = await client.post(f"{url}/block", json=block, headers=org_h)
+    assert r.status_code == 204
+    r = await client.get(url, headers=admin_h)  # the new status: a draft's map is never cached
+    assert r.json()["sections"][0]["rows"][0]["seats"][0]["status"] == "BLOCKED"
+    # Nor did either of them put it where the public would find it.
+    for headers in ({}, customer_h, other_h, {"Authorization": "Bearer expired"}):
+        assert (await client.get(url, headers=headers)).status_code == 404
+    missing = f"/shows/{uuid.uuid4()}/seats"
+    assert (await client.get(missing, headers=admin_h)).status_code == 404
+
+
+async def test_venues_are_listed_for_those_who_plan_shows(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    for headers in (admin_h, org_h):
+        [listed] = (await client.get("/venues", headers=headers)).json()
+        assert listed == venue
+        assert (listed["total_seats"], len(listed["sections"])) == (9, 2)
+    assert (await client.get("/venues", headers=(await make_user())[1])).status_code == 403
+    assert (await client.get("/venues")).status_code == 401
+
+
+async def test_my_events_are_the_organizers_own_newest_first(client, make_user):
+    _, org_h = await make_user("organizer")
+    _, other_h = await make_user("organizer")
+    for title in ("First", "Second", "Third"):
+        await client.post("/events", json={"title": title}, headers=org_h)
+    await client.post("/events", json={"title": "Not mine"}, headers=other_h)
+
+    page = (await client.get("/me/events", params={"limit": 2}, headers=org_h)).json()
+    assert [(e["title"], e["status"]) for e in page["items"]] == [
+        ("Third", "DRAFT"),
+        ("Second", "DRAFT"),
+    ]
+    rest = {"limit": 2, "cursor": page["next_cursor"]}
+    page = (await client.get("/me/events", params=rest, headers=org_h)).json()
+    assert ([e["title"] for e in page["items"]], page["next_cursor"]) == (["First"], None)
+    assert (await client.get("/me/events", headers=(await make_user())[1])).status_code == 403
