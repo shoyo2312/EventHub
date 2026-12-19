@@ -631,6 +631,12 @@ Header: `Idempotency-Key` (required).
 {
   "id": "0193f3b2-...",
   "status": "PENDING",
+  "show_id": "0193f2c1-7a10-...",
+  "event_id": "0193f2c0-...",
+  "event_title": "Year-End Concert",
+  "venue_name": "My Dinh Stadium",
+  "starts_at": "2026-12-31T20:00:00+07:00",
+  "cancelled_at": null,
   "total": 5000000,
   "amount_received": 0,
   "payment": {
@@ -667,6 +673,12 @@ The client polls this every few seconds after showing the QR code.
 {
   "id": "0193f3b2-...",
   "status": "PAID",
+  "show_id": "0193f2c1-7a10-...",
+  "event_id": "0193f2c0-...",
+  "event_title": "Year-End Concert",
+  "venue_name": "My Dinh Stadium",
+  "starts_at": "2026-12-31T20:00:00+07:00",
+  "cancelled_at": null,
   "total": 5000000,
   "amount_received": 5000000,
   "paid_at": "2026-12-20T19:08:41+07:00",
@@ -675,6 +687,8 @@ The client polls this every few seconds after showing the QR code.
   ]
 }
 ```
+
+The show's fields are there so a payment page opened again, with nothing but the order's ID, can say what is being paid for. `cancelled_at` is set once an admin cancels the show.
 
 Tickets are created by a background worker. For a few seconds after `PAID`, `tickets` can be empty. Clients keep polling until it is not.
 

@@ -40,7 +40,7 @@ from app.errors import (
 from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, Show, ShowSeat, User
 from app.observability import PAYMENTS
 from app.schemas import LocalDatetime
-from app.ticketing.router import TicketOut, order_tickets
+from app.ticketing.router import ShowRef, TicketOut, order_tickets, show_ref
 
 PAY_MINUTES = 5
 EXTEND_MINUTES = 2
@@ -71,7 +71,7 @@ class PaymentOut(BaseModel):
     expires_at: LocalDatetime
 
 
-class OrderOut(BaseModel):
+class OrderOut(ShowRef):
     id: uuid.UUID
     status: str
     total: int
@@ -191,6 +191,7 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
             expires_at=expires_at,
         )
     return OrderOut(
+        **await show_ref(session, order.show_id),
         id=order.id,
         status=order.status,
         total=order.total,

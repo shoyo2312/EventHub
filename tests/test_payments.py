@@ -181,6 +181,30 @@ async def test_checkout_then_webhook_replayed_20_times_pays_once(
     assert (await client.get("/me/tickets", headers=other_h)).json()["items"] == []
 
 
+async def test_an_order_says_which_show_it_is_for(client, make_user, published):
+    """The payment page has only the order's id after a reload."""
+    show = published["show_id"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    event = (await client.get(f"/events/{order['event_id']}")).json()
+    assert (order["show_id"], order["event_title"]) == (show, event["title"])
+    assert order["venue_name"] == event["shows"][0]["venue"]["name"]
+    assert (order["starts_at"], order["cancelled_at"]) == (event["shows"][0]["starts_at"], None)
+
+    url = f"/orders/{order['id']}"
+    del order["hold_id"]  # added by checkout(), not by the API
+    assert (await client.get(url, headers=h)).json() == order
+    [listed] = (await client.get("/me/orders", headers=h)).json()["items"]
+    shared = listed.keys() & order.keys()
+    assert {"show_id", "event_id", "event_title", "venue_name", "starts_at"} <= shared
+    assert {k: listed[k] for k in shared} == {k: order[k] for k in shared}
+
+    cancel = f"/admin/shows/{show}/cancel"
+    await client.post(cancel, json={"reason": "Ca sĩ ốm"}, headers=published["admin"])
+    cancelled = (await client.get(url, headers=h)).json()
+    assert (cancelled["status"], cancelled["cancelled_at"] is None) == ("EXPIRED", False)
+
+
 async def test_webhook_signature_is_checked(client, make_user, show):
     _, h = await make_user()
     seats = [s["seat_id"] for s in await seat_map(client, show)]

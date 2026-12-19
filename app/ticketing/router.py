@@ -70,15 +70,20 @@ class MyTicketOut(TicketOut):
     venue_name: str
 
 
-class MyOrderOut(BaseModel):
-    id: uuid.UUID
-    status: str
+class ShowRef(BaseModel):
+    """What an order is for, so the page that shows it needs no other request."""
+
     show_id: uuid.UUID
     event_id: uuid.UUID  # the page to link to: GET /events/{event_id}
     event_title: str
     venue_name: str
     starts_at: LocalDatetime
     cancelled_at: LocalDatetime | None  # the show's: its money goes back (3.12)
+
+
+class MyOrderOut(ShowRef):
+    id: uuid.UUID
+    status: str
     total: int
     created_at: LocalDatetime
     paid_at: LocalDatetime | None
@@ -263,6 +268,24 @@ async def _send_tickets(
     )
     images = [(t["file"], _qr_png(t["code"])) for t in tickets]
     await asyncio.to_thread(send_email, email, mail, images, idempotency_key=_key(event))
+
+
+async def show_ref(session: AsyncSession, show_id: uuid.UUID) -> dict:
+    """The fields of ShowRef."""
+    row = await session.execute(
+        select(
+            Show.id.label("show_id"),
+            Show.event_id,
+            Event.title.label("event_title"),
+            Venue.name.label("venue_name"),
+            Show.starts_at,
+            Show.cancelled_at,
+        )
+        .join(Event, Event.id == Show.event_id)
+        .join(Venue, Venue.id == Show.venue_id)
+        .where(Show.id == show_id)
+    )
+    return dict(row.mappings().one())
 
 
 async def _show_brief(session: AsyncSession, show_id: uuid.UUID):
