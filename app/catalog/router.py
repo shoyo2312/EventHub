@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, require_role
-from app.config import LOCAL_TZ, settings
+from app.config import LOCAL_TZ
 from app.db import cache_get, cache_put, cached, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
@@ -332,6 +332,10 @@ async def list_cities(session: AsyncSession = Depends(get_session)) -> list[str]
     return list(await session.scalars(select(Venue.city).distinct().order_by(Venue.city)))
 
 
+# Browsing a page this many seconds old is fine; choosing seats on one is not.
+STALE_OK = 30
+
+
 @router.get("/shows", response_model=Page[ShowListItem])
 async def list_shows(
     city: str | None = None,
@@ -342,7 +346,7 @@ async def list_shows(
     session: AsyncSession = Depends(get_session),
 ) -> Page[ShowListItem]:
     key = f"shows:{city and city.lower()}:{from_}:{to}:{limit}:{cursor}"
-    if hit := await cache_get(key):
+    if hit := await cache_get(key, STALE_OK):
         return hit
     min_price = (
         select(func.min(TicketCategory.price))
@@ -387,7 +391,7 @@ async def list_shows(
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
     page = Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
-    return await cache_put(key, page)
+    return await cache_put(key, page, STALE_OK)
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -397,7 +401,7 @@ async def get_event(
     session: AsyncSession = Depends(get_session),
 ) -> EventDetail:
     # Only published events are cached, and those look the same to everyone.
-    if hit := await cache_get(f"event:{event_id}"):
+    if hit := await cache_get(f"event:{event_id}", STALE_OK):
         return hit
     event = await session.get(Event, event_id)
     # Admins see unpublished events too, so they can check shows and prices before approving.
@@ -410,7 +414,9 @@ async def get_event(
         **EventOut.model_validate(event).model_dump(),
         shows=await _shows_out(session, Show.event_id == event.id),
     )
-    return await cache_put(f"event:{event_id}", detail) if event.status == "PUBLISHED" else detail
+    if event.status != "PUBLISHED":
+        return detail
+    return await cache_put(f"event:{event_id}", detail, STALE_OK)
 
 
 class SeatOut(BaseModel):
@@ -501,9 +507,7 @@ class SeatStatusOut(BaseModel):
 async def seat_status(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Response:
     """Only what changes while customers pick seats: 20 KB for 20,000 seats, against 2.7 MB for
     the full map, which a page loads once."""
-    response = await cached(f"seat-status:{show_id}", lambda: _seat_status(session, show_id))
-    response.headers["Cache-Control"] = f"public, max-age={settings.cache_ttl_seconds}"
-    return response
+    return await cached(f"seat-status:{show_id}", lambda: _seat_status(session, show_id))
 
 
 async def _seat_status(session: AsyncSession, show_id: uuid.UUID) -> dict:

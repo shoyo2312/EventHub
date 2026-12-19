@@ -57,7 +57,22 @@ log = logging.getLogger("eventhub")
 # are not counted. Seat holds are always decided by PostgreSQL, so nothing can be double-sold.
 
 
-async def cache_get(key: str) -> Response | None:
+def _public(raw: bytes, stale_ok: int) -> Response:
+    """JSON that looks the same to everyone, so Cloudflare may answer for us: for
+    CACHE_TTL_SECONDS, then `stale_ok` seconds more while it fetches a new copy, and ten times
+    that while the server is down. Not s-maxage: with it, Cloudflare ignores the stale-* parts."""
+    # Always here, because CORSMiddleware skips requests without an Origin, and Cloudflare would
+    # then give that copy to browsers.
+    headers = {"Access-Control-Allow-Origin": "*"}
+    if settings.cache_ttl_seconds > 0:  # else RequestMiddleware says no-store
+        control = f"public, max-age={settings.cache_ttl_seconds}"
+        if stale_ok:
+            control += f", stale-while-revalidate={stale_ok}, stale-if-error={stale_ok * 10}"
+        headers["Cache-Control"] = control
+    return Response(raw, media_type="application/json", headers=headers)
+
+
+async def cache_get(key: str, stale_ok: int = 0) -> Response | None:
     if settings.cache_ttl_seconds <= 0:
         return None
     try:
@@ -65,18 +80,19 @@ async def cache_get(key: str) -> Response | None:
     except RedisError:
         log.warning("cache read failed", exc_info=True)
         return None
-    return None if raw is None else Response(raw, media_type="application/json")
+    return None if raw is None else _public(raw, stale_ok)
 
 
-async def cache_put(key: str, data: Any) -> Response:
-    """Stores data for CACHE_TTL_SECONDS and returns it as the response."""
+async def cache_put(key: str, data: Any, stale_ok: int = 0) -> Response:
+    """Stores data for CACHE_TTL_SECONDS and returns it as the response. Only for data that
+    anyone may see: Cloudflare keeps the response too (see _public)."""
     raw = to_json(data)
     if settings.cache_ttl_seconds > 0:
         try:
             await redis_client.set(f"cache:{key}", raw, ex=settings.cache_ttl_seconds)
         except RedisError:
             log.warning("cache write failed", exc_info=True)
-    return Response(raw, media_type="application/json")
+    return _public(raw, stale_ok)
 
 
 _building: dict[str, asyncio.Task[bytes]] = {}
@@ -96,7 +112,7 @@ async def cached(key: str, build: Callable[[], Awaitable[Any]]) -> Response:
 
         task = _building[key] = asyncio.create_task(run())
         task.add_done_callback(lambda _: _building.pop(key))
-    return Response(await asyncio.shield(task), media_type="application/json")
+    return _public(await asyncio.shield(task), stale_ok=0)
 
 
 async def rate_limit(key: str, limit: int, window_seconds: int) -> str | None:

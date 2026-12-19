@@ -304,7 +304,9 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 }
 ```
 
-Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), so `available_seats` may lag by up to 2 seconds. `GET /events/{event_id}` (published events only) and `GET /shows/{show_id}/seats` are cached the same way. Seat holds always re-check PostgreSQL.
+Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. `GET /events/{event_id}` is cached the same way, published events only.
+
+`GET /shows/{show_id}/seats` and `GET /shows/{show_id}/seats/status` are sent with `public, max-age=2` only: at most 2 seconds old from Redis, plus 2 from the CDN. Seat holds always re-check PostgreSQL.
 
 ### `GET /events/{event_id}` (US-02)
 
@@ -347,9 +349,9 @@ Only the seat statuses, for refreshing the map while a customer picks seats: loa
 { "status": "AAHSSAB...", "as_of": "2026-12-20T19:55:03+07:00" }
 ```
 
-One letter per seat, in the order of the seats in `/seats` (section by section, row by row): the first letter of its status there, so `A` available, `H` held, `S` sold, `B` blocked, `I` invitation. Cached like `/seats`, and sent with `Cache-Control: public, max-age=<CACHE_TTL_SECONDS>`. `404` unless the show's event is `PUBLISHED`.
+One letter per seat, in the order of the seats in `/seats` (section by section, row by row): the first letter of its status there, so `A` available, `H` held, `S` sold, `B` blocked, `I` invitation. Cached like `/seats`. `404` unless the show's event is `PUBLISHED`.
 
-Status may be up to 2 seconds old. `POST /holds` always re-checks the database.
+Status may be a few seconds old (see `GET /shows`). `POST /holds` always re-checks the database.
 
 ---
 

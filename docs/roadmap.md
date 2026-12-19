@@ -181,7 +181,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · file xong, đã chạy trọn cụm trên máy dev; còn chạy trên VPS
 - [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đã thử trên máy dev; còn thử IP thật từ điện thoại ở staging
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴
-- [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴
+- [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴
 - [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪
@@ -1549,30 +1549,14 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
 
 **Cách làm trong code.**
 
-1. Một hàm duy nhất trong `app/db.py` tạo phản hồi công khai, dùng trong `cache_get`, `cache_put`, `cached`:
-
-```python
-def _public(raw: bytes, stale_ok: int = 0) -> Response:
-    """JSON that looks the same to everyone, so Cloudflare may answer for us. Not s-maxage:
-    Cloudflare ignores stale-while-revalidate when it is present."""
-    directives = [f"public, max-age={settings.cache_ttl_seconds}"]
-    if stale_ok:
-        directives.append(f"stale-while-revalidate={stale_ok}, stale-if-error={stale_ok * 10}")
-    headers = {
-        "Cache-Control": ", ".join(directives),
-        # Here too, because CORSMiddleware skips requests without an Origin, and Cloudflare
-        # would then serve that copy to browsers.
-        "Access-Control-Allow-Origin": "*",
-    }
-    return Response(raw, media_type="application/json", headers=headers)
-```
+1. Một hàm duy nhất tạo phản hồi công khai, `_public` trong [`app/db.py`](../app/db.py), dùng trong `cache_get`, `cache_put`, `cached`. Hàm này luôn tự thêm `Access-Control-Allow-Origin: *`: `CORSMiddleware` bỏ qua request không có `Origin`, và Cloudflare sẽ đưa bản thiếu header đó cho trình duyệt của người khác.
 
 2. Giá trị cho từng endpoint:
 
 | Endpoint | `Cache-Control` | Lý do |
 | --- | --- | --- |
 | `GET /shows`, `GET /events/{id}` đã publish | `public, max-age=2, stale-while-revalidate=30, stale-if-error=300` | Cũ 30 giây không sao. Máy chủ sập thì khách vẫn xem được 5 phút |
-| `GET /shows/{id}/seats` | `public, max-age=2` | `requirements.md` hứa chậm nhất 2 giây |
+| `GET /shows/{id}/seats`, `GET /shows/{id}/seats/status` | `public, max-age=2` | `requirements.md` hứa chậm nhất 2 giây |
 | Ảnh ở `media.<domain>` | `public, max-age=31536000, immutable` | Tên file không bao giờ dùng lại |
 | **Mọi thứ khác**, gồm cả lỗi và sự kiện chưa publish | `no-store` | Middleware ở [5.1](#51-log-có-cấu-trúc-và-mã-request) tự thêm nếu thiếu |
 
@@ -1588,14 +1572,15 @@ def _public(raw: bytes, stale_ok: int = 0) -> Response:
 4. Bật Smart Tiered Cache, để các trung tâm dữ liệu hỏi nhau trước khi hỏi máy chủ của bạn.
 
 **Kiểm tra.**
-- [ ] `test_only_public_pages_may_be_cached`: đúng header ở từng endpoint, cả lúc mới dựng lẫn lúc lấy từ Redis; 404 và sự kiện nháp là `no-store`.
+- [x] `test_only_public_pages_may_be_cached`: đúng header ở từng endpoint, cả lúc mới dựng lẫn lúc lấy từ Redis; 404 và sự kiện nháp là `no-store`.
 - [ ] Trên staging:
 
 ```bash
 U=https://api.<domain>/api/v1/shows
-for i in 1 2 3; do curl -sI "$U" | grep -i cf-cache-status; done     # MISS, rồi HIT, HIT
-sleep 3; curl -sI "$U" | grep -iE 'cf-cache-status|^age'             # age nhỏ, không tăng mãi
-curl -sI "https://api.<domain>/api/v1/events/00000000-0000-0000-0000-000000000000" | grep -iE 'HTTP|cf-cache'   # 404, và không bao giờ HIT
+h() { curl -s -o /dev/null -D - "$1"; }                      # không dùng curl -I: API trả 405 cho HEAD, và luật ở trên chỉ áp dụng cho GET
+for i in 1 2 3; do h "$U" | grep -i cf-cache-status; done     # MISS, rồi HIT, HIT
+sleep 3; h "$U" | grep -iE 'cf-cache-status|^age'             # age nhỏ, không tăng mãi
+h "https://api.<domain>/api/v1/events/00000000-0000-0000-0000-000000000000" | grep -iE 'HTTP|cf-cache'   # 404, và không bao giờ HIT
 ```
 
 - [ ] Giữ một ghế, đợi 5 giây, xem lại sơ đồ: ghế đã `HELD`.
@@ -1604,6 +1589,11 @@ curl -sI "https://api.<domain>/api/v1/events/00000000-0000-0000-0000-00000000000
 **Nếu không bao giờ thấy `HIT`:** tài liệu Cloudflare không nói rõ mức tối thiểu 2 giờ của gói Free có áp dụng cho `max-age=2` do máy chủ gửi hay không. Khi đó dùng `proxy_cache` của nginx với `proxy_cache_lock on`. Máy chủ vẫn nhận request, nhưng app thì không.
 
 **Đạt khi** bốn mục trên đúng.
+
+**Kết quả (19/12/2026).** Phần code (bước 1 và 2) xong: 203 test đạt, coverage 96,56%. Các mục còn lại cần tên miền và Cloudflare.
+- Cloudflare đưa cùng một bản cho mọi người, nên test gọi từng trang hai lần: lần đầu không có `Origin`, lần sau từ Redis, có `Origin` lạ và cookie. Cả hai lần đều phải là `*`.
+- `CACHE_TTL_SECONDS=0` tắt luôn cache ở CDN và trình duyệt: mọi trang trả `no-store`.
+- Đã thử ngược: bỏ header CORS, bản lấy từ Redis thiếu `stale-*`, cache cả sự kiện nháp, cho sơ đồ ghế cũ 30 giây, tắt cache mà vẫn trả `public`, lỗi không có `no-store`. Lần nào test cũng hỏng.
 
 ### 4.6 Deploy tự động và quay lui
 

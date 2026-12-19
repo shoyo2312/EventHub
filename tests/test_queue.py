@@ -199,6 +199,47 @@ async def test_public_pages_are_cached_briefly(client, make_user, published, mon
     assert (await client.get(f"/events/{draft_id}")).status_code == 404
 
 
+async def test_only_public_pages_may_be_cached(client, published, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    show, org_h = published["show_id"], published["organizer"]
+    event_id = (await client.get("/shows")).json()["items"][0]["event"]["id"]
+    venue = await make_venue(client, published["admin"], name="Small Hall")
+    draft_id, _ = await make_event(client, org_h, venue["id"])
+    await redis_client.flushdb()
+
+    browsing = "public, max-age=2, stale-while-revalidate=30, stale-if-error=300"
+    public = {
+        "/shows": browsing,
+        f"/events/{event_id}": browsing,
+        f"/shows/{show}/seats": "public, max-age=2",  # no older: customers pick seats from it
+        f"/shows/{show}/seats/status": "public, max-age=2",
+    }
+    # Cloudflare gives one copy to everyone, whoever asked first: here nobody in a browser, then
+    # (from Redis) a page with a cookie.
+    for headers in ({}, {"Origin": "https://other.example", "Cookie": "a=b"}):
+        for path, expected in public.items():
+            r = await client.get(path, headers=headers)
+            assert (r.status_code, r.headers["cache-control"]) == (200, expected), path
+            assert r.headers.get_list("access-control-allow-origin") == ["*"], path
+
+    private = [
+        (f"/events/{draft_id}", org_h, 200),  # only its organizer may see it
+        (f"/events/{draft_id}", {}, 404),  # must not outlive its approval
+        (f"/events/{uuid.uuid4()}", {}, 404),
+        (f"/shows/{uuid.uuid4()}/seats", {}, 404),
+        (f"/shows/{uuid.uuid4()}/seats/status", {}, 404),
+        ("/shows?limit=0", {}, 422),
+        ("/me", org_h, 200),
+    ]
+    for path, headers, status in private:
+        r = await client.get(path, headers=headers)
+        assert (r.status_code, r.headers["cache-control"]) == (status, "no-store"), path
+
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 0)  # caching off means off everywhere
+    for path in public:
+        assert (await client.get(path)).headers["cache-control"] == "no-store", path
+
+
 async def test_simultaneous_seat_map_requests_share_one_build(client, show, monkeypatch):
     monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
     responses = await asyncio.gather(*(client.get(f"/shows/{show}/seats") for _ in range(20)))
