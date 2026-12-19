@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.config import settings
 from app.db import Base
 
 ROLES = ("customer", "organizer", "admin")
@@ -75,6 +76,9 @@ class User(Base):
     # Tokens issued before this are refused: set by a password change or logout-all (#17).
     tokens_valid_after: Mapped[datetime | None] = _ts(nullable=True)
     email_verified_at: Mapped[datetime | None] = _ts(nullable=True)
+    # Proof of consent: the version of the terms last accepted, and when (roadmap 3.6).
+    terms_version: Mapped[str | None] = mapped_column(Text)
+    terms_accepted_at: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -87,6 +91,10 @@ class User(Base):
     @property
     def email_verified(self) -> bool:
         return self.email_verified_at is not None
+
+    @property
+    def terms_outdated(self) -> bool:
+        return self.terms_version != settings.terms_version
 
 
 Index("uq_users_email_lower", func.lower(User.email), unique=True)

@@ -6,7 +6,7 @@ import json
 import re
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jwt
@@ -21,8 +21,10 @@ from app.auth import router as auth_router
 from app.config import Settings, settings
 from app.db import SessionLocal, engine, get_session, redis_client
 from app.main import app
-from app.models import Outbox, PasswordResetToken
+from app.models import Outbox, PasswordResetToken, User
 from tests.conftest import PASSWORD
+
+TERMS = {"terms_version": "dev"}  # what conftest.py sets TERMS_VERSION to
 
 
 async def _login(client, email, password):
@@ -32,7 +34,8 @@ async def _login(client, email, password):
 async def test_register_login_me(client):
     r = await client.post(
         "/auth/register",
-        json={"email": "lan@example.com", "password": PASSWORD, "full_name": "Nguyễn Thị Lan"},
+        json={"email": "lan@example.com", "password": PASSWORD, "full_name": "Nguyễn Thị Lan"}
+        | TERMS,
     )
     assert r.status_code == 201
     assert r.json()["role"] == "customer"
@@ -51,7 +54,7 @@ async def test_register_rejects_taken_email_case_insensitively(client, make_user
     await make_user(email="taken@example.com")
     r = await client.post(
         "/auth/register",
-        json={"email": "Taken@Example.com", "password": PASSWORD, "full_name": "X"},
+        json={"email": "Taken@Example.com", "password": PASSWORD, "full_name": "X"} | TERMS,
     )
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "EMAIL_TAKEN"
@@ -59,7 +62,8 @@ async def test_register_rejects_taken_email_case_insensitively(client, make_user
 
 async def test_register_validates_password_length(client):
     r = await client.post(
-        "/auth/register", json={"email": "a@example.com", "password": "short", "full_name": "A"}
+        "/auth/register",
+        json={"email": "a@example.com", "password": "short", "full_name": "A"} | TERMS,
     )
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "VALIDATION_ERROR"
@@ -302,6 +306,7 @@ PRODUCTION_REQUIRED = {
     "resend_webhook_secret": "whsec_x",
     "turnstile_secret_key": "0x4AAA",
     "sentry_dsn": "https://key@o1.ingest.sentry.io/1",
+    "terms_version": "2026-12",
 }
 PRODUCTION = {
     "jwt_secret": "x" * 32,
@@ -322,6 +327,8 @@ def test_production_requires_real_settings():
     without_sender = {k: v for k, v in PRODUCTION.items() if k != "mail_from"}
     with pytest.raises(ValidationError, match="MAIL_FROM"):
         Settings(**without_sender)
+    with pytest.raises(ValidationError, match="TERMS_VERSION"):
+        Settings(**{k: v for k, v in PRODUCTION.items() if k != "terms_version"})
 
 
 def _from_ip(ip: str) -> AsyncClient:
@@ -402,7 +409,7 @@ async def test_one_ip_cannot_send_resets_to_many_addresses(client, monkeypatch):
 async def test_one_ip_cannot_mass_register(client, monkeypatch):
     monkeypatch.setattr(auth_router, "REGISTRATIONS_PER_IP", 2)
     for i in range(3):
-        body = {"email": f"u{i}@example.com", "password": PASSWORD, "full_name": "Bot"}
+        body = {"email": f"u{i}@example.com", "password": PASSWORD, "full_name": "Bot"} | TERMS
         r = await client.post("/auth/register", json=body)
         if i < 2:
             assert r.status_code == 201
@@ -534,7 +541,7 @@ async def test_new_customer_verifies_email_before_holding_seats(client, show, mo
     from tests.test_booking import hold, seat_map
 
     sent = capture_verify_links(monkeypatch)
-    body = {"email": "lan@example.com", "password": PASSWORD, "full_name": "Lan"}
+    body = {"email": "lan@example.com", "password": PASSWORD, "full_name": "Lan"} | TERMS
     assert (await client.post("/auth/register", json=body)).status_code == 201
     r = await _login(client, "lan@example.com", PASSWORD)
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
@@ -599,3 +606,41 @@ async def test_users_correct_their_own_name(client, make_user):
     assert r.json()["role"] == "customer"
     assert (await client.patch("/me", json={"full_name": ""}, headers=h)).status_code == 422
     assert (await client.patch("/me", json={"full_name": "Lan"})).status_code == 401
+
+
+# ---------- consent to the terms (3.6) ----------
+
+
+async def test_registering_records_which_terms_were_accepted_and_when(client):
+    body = {"email": "lan@example.com", "password": PASSWORD, "full_name": "Lan"}
+    for refused in ({}, {"terms_version": ""}, {"terms_version": "an older text"}):
+        r = await client.post("/auth/register", json=body | refused)
+        assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION_ERROR")
+        assert "terms_version" in r.text  # the form can point at the box to tick
+    async with SessionLocal() as session:
+        assert await session.scalar(select(func.count()).select_from(User)) == 0
+
+    r = await client.post("/auth/register", json=body | TERMS)
+    assert (r.status_code, r.json()["terms_outdated"]) == (201, False)
+    async with SessionLocal() as session:
+        user = await session.scalar(select(User))
+    assert user.terms_version == settings.terms_version
+    assert datetime.now(UTC) - user.terms_accepted_at < timedelta(minutes=1)
+
+
+async def test_new_terms_must_be_accepted_again(client, make_user, monkeypatch):
+    user, h = await make_user()
+    assert (await client.get("/me", headers=h)).json()["terms_outdated"] is True  # never asked
+
+    r = await client.post("/me/terms", json=TERMS, headers=h)
+    assert (r.status_code, r.json()["terms_outdated"]) == (200, False)
+
+    monkeypatch.setattr(settings, "terms_version", "2027-01")
+    assert (await client.get("/me", headers=h)).json()["terms_outdated"] is True
+    # A page left open shows the old text: accepting that is not accepting the new one.
+    assert (await client.post("/me/terms", json=TERMS, headers=h)).status_code == 422
+    r = await client.post("/me/terms", json={"terms_version": "2027-01"}, headers=h)
+    assert r.json()["terms_outdated"] is False
+    async with SessionLocal() as session:
+        assert (await session.get(User, user.id)).terms_version == "2027-01"
+    assert (await client.post("/me/terms", json=TERMS)).status_code == 401

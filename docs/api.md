@@ -93,6 +93,7 @@ Every error uses the same body:
 | GET | `/me` | Any user | US-06 |
 | PATCH | `/me` | Any user | |
 | POST | `/me/password` | Any user | |
+| POST | `/me/terms` | Any user | |
 | GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
@@ -179,10 +180,11 @@ Health checks live outside `/api/v1` so load balancers and Docker can call them 
 Creates a customer account. Organizer and admin roles are granted by an admin, never self-assigned. The first admin is created by a seed command when the database is set up.
 
 ```json
-{ "email": "lan@example.com", "password": "correct horse battery", "full_name": "Nguyễn Thị Lan" }
+{ "email": "lan@example.com", "password": "correct horse battery", "full_name": "Nguyễn Thị Lan", "terms_version": "2026-12" }
 ```
 
 - Password: at least 10 characters.
+- `terms_version`: the version of the terms and privacy policy the form showed. Send it only once the customer has ticked the box, which must start unticked. If it is missing or is not the server's `TERMS_VERSION`: `422 VALIDATION_ERROR`, with `terms_version` in `details.fields`, and the page should reload the terms. The version and the time are stored as proof of consent. Checked before the CAPTCHA, whose token therefore stays usable.
 - Header `Captcha-Token`: the token of a Cloudflare Turnstile widget with action `register`, on a page of `FRONTEND_URL`'s host. Without it: `403 CAPTCHA_FAILED`. When Cloudflare cannot be asked: `503 CAPTCHA_UNAVAILABLE`, and nobody can register until it answers. Not checked while `TURNSTILE_SECRET_KEY` is empty, which only development allows.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
 - In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email?token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
@@ -248,7 +250,7 @@ Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-res
 
 ### `GET /me`
 
-The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `email_verified`. `email_undeliverable` is `true` once Resend reported a hard bounce, a spam complaint or a suppressed address for this email: the frontend should ask for another address and point to the tickets in the app, since emails will not arrive.
+The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `email_verified`, `terms_outdated`. `email_undeliverable` is `true` once Resend reported a hard bounce, a spam complaint or a suppressed address for this email: the frontend should ask for another address and point to the tickets in the app, since emails will not arrive.
 
 ### `PATCH /me`
 
@@ -257,6 +259,14 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 ```
 
 `200` with the user, as `GET /me` returns it. Only the name can be changed.
+
+### `POST /me/terms`
+
+```json
+{ "terms_version": "2026-12" }
+```
+
+`200` with the user. Call it when `GET /me` says `terms_outdated`: the customer has not accepted the current terms, because they changed, or because an admin or an older version of the app created the account. Nothing else is blocked meanwhile. `422 VALIDATION_ERROR` if this is not the current version. Accepting the same version again keeps the first time.
 
 ### `POST /me/password`
 

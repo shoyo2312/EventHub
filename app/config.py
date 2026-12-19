@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # Cloudflare Turnstile (app/captcha.py). Empty: registering needs no CAPTCHA, dev only.
     turnstile_secret_key: str = ""
 
+    # The terms and privacy policy the website shows now. Change it together with their text:
+    # every customer is then asked to accept again (roadmap 3.6).
+    terms_version: str = Field(default="dev", max_length=50)
+
     # Waiting room (US-31): customers let in per second, per show. Tune to what holds can absorb.
     queue_admit_per_second: int = Field(default=20, gt=0)
     # How long public pages (show list, event page, seat map) are served from Redis, and then by
@@ -96,12 +100,15 @@ class Settings(BaseSettings):
             "media_base_url",
             "turnstile_secret_key",
             "sentry_dsn",
+            "terms_version",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
         if not self.frontend_url.startswith("https://"):  # email links must not go to localhost
             missing.append("FRONTEND_URL (https://...)")
         if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender
             missing.append("MAIL_FROM (a sender on your verified domain)")
+        if self.terms_version == type(self).model_fields["terms_version"].default:
+            missing.append("TERMS_VERSION (the version of the published terms)")
         if self.turnstile_secret_key.startswith(("1x", "2x", "3x")):  # 1x... accepts any token
             missing.append("TURNSTILE_SECRET_KEY (not one of Cloudflare's test keys)")
         if self.app_env == "production" and missing:

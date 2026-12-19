@@ -36,7 +36,7 @@ def cloudflare(monkeypatch):
 
 
 async def register(client, token: str | None = "good-token", email="lan@example.com"):
-    body = {"email": email, "password": PASSWORD, "full_name": "Lan"}
+    body = {"email": email, "password": PASSWORD, "full_name": "Lan", "terms_version": "dev"}
     headers = {"Captcha-Token": token} if token is not None else {}
     r = await client.post("/auth/register", json=body, headers=headers)
     return r.status_code, r.json().get("error", {}).get("code")

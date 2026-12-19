@@ -30,7 +30,7 @@ from app.auth.security import (
 from app.captcha import verify_captcha
 from app.config import settings
 from app.db import get_session, rate_limit, rate_limit_undo
-from app.errors import AppError
+from app.errors import AppError, validation_error
 from app.mailer import render, send_email
 from app.models import Outbox, PasswordResetToken, User
 
@@ -56,7 +56,11 @@ PASSWORD_CHANGES = 10
 REGISTRATIONS_PER_IP = 30
 
 
-class RegisterIn(BaseModel):
+class TermsIn(BaseModel):
+    terms_version: str = Field(min_length=1, max_length=50)  # of the text the customer was shown
+
+
+class RegisterIn(TermsIn):
     email: EmailStr
     password: str = Password
     full_name: str = Field(min_length=1, max_length=200)
@@ -77,6 +81,7 @@ class UserOut(BaseModel):
     # tickets in the app.
     email_undeliverable: bool
     email_verified: bool  # needed to queue or hold seats
+    terms_outdated: bool  # the frontend shows the current terms and asks to accept them
 
 
 class TokenOut(BaseModel):
@@ -133,6 +138,15 @@ async def _check_captcha(request: Request, token: str, action: str) -> None:
     await verify_captcha(token, request.client and request.client.host, action)
 
 
+def _check_terms(version: str) -> None:
+    """Consent counts only for the text in force. A page left open may still show an older one."""
+    if version != settings.terms_version:
+        raise validation_error(
+            "The terms have changed. Please read and accept the current version.",
+            [{"loc": ["body", "terms_version"], "message": "not the current version"}],
+        )
+
+
 async def _find_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(func.lower(User.email) == email.lower()))
 
@@ -145,12 +159,15 @@ async def register(
     session: AsyncSession = Depends(get_session),
 ) -> User:
     await rate_limit(f"register:ip:{_client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
+    _check_terms(body.terms_version)  # first: a CAPTCHA token works only once
     await _check_captcha(request, captcha_token, "register")
     user = User(
         email=body.email,
         password_hash=await in_hash_thread(hash_password, body.password),
         full_name=body.full_name,
         role="customer",  # organizer and admin are granted by an admin, never self-assigned
+        terms_version=body.terms_version,
+        terms_accepted_at=datetime.now(UTC),
     )
     session.add(user)
     try:
@@ -396,6 +413,20 @@ async def update_me(
     user.full_name = body.full_name
     await session.commit()
     await session.refresh(user)
+    return user
+
+
+@router.post("/me/terms", response_model=UserOut)
+async def accept_terms(
+    body: TermsIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    _check_terms(body.terms_version)
+    if user.terms_outdated:  # accepting twice keeps the first time, the one that counts
+        user.terms_version, user.terms_accepted_at = body.terms_version, datetime.now(UTC)
+        await session.commit()
+        await session.refresh(user)
     return user
 
 
