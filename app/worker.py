@@ -44,7 +44,9 @@ async def release_expired_holds() -> int:
 
 
 async def issue_tickets() -> int:
-    return await process_outbox(event_types=["OrderPaid"])
+    """Takes milliseconds per order, so a burst of payments is finished in one run. With the
+    default of 100 orders, everyone after them waited out a pause of TICK_SECONDS each time."""
+    return await process_outbox(max_events=1000, event_types=["OrderPaid"])
 
 
 async def send_emails() -> int:

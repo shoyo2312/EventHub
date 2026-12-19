@@ -66,6 +66,22 @@ async def test_parallel_outbox_runs_issue_and_email_each_order_once(
     assert len({to for to, *_ in sent}) == 4  # one email per customer
 
 
+async def test_a_burst_of_payments_gets_tickets_in_one_run(client, monkeypatch):
+    """After a run the worker pauses, so whatever a run leaves behind waits for the next one."""
+
+    async def issue(session, event):
+        pass
+
+    monkeypatch.setitem(ticketing.HANDLERS, "OrderPaid", issue)
+    async with SessionLocal() as session:
+        session.add_all(
+            Outbox(event_type="OrderPaid", aggregate_id=uuid.uuid4(), payload={})
+            for _ in range(250)
+        )
+        await session.commit()
+    assert await worker.issue_tickets() == 250
+
+
 async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, show, monkeypatch):
     """Twelve emails are queued, more than there are senders, and each takes a second to send.
     Seats of an expired hold go back on sale, and a new payment gets its tickets, at once."""
