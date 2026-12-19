@@ -15,6 +15,7 @@ from sqlalchemy import (
     func,
     insert,
     literal,
+    or_,
     select,
     text,
     tuple_,
@@ -28,7 +29,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.security import get_optional_user, require_role
 from app.config import LOCAL_TZ
 from app.db import cache_get, cache_put, cached, get_session
-from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
+from app.errors import (
+    AppError,
+    forbidden,
+    invalid_state,
+    not_found,
+    show_cancelled,
+    validation_error,
+)
 from app.models import (
     Event,
     EventStaff,
@@ -247,6 +255,18 @@ async def _owned_show(
         raise not_found("Show")
     await _owned_event(session, show.event_id, user, lock)
     return show
+
+
+async def _has_ticket_holders(session: AsyncSession, show_id: uuid.UUID) -> bool:
+    """Buyers, whose tickets may not be issued yet, or invited guests, who have no order."""
+    return await session.scalar(
+        select(
+            or_(
+                exists().where(Order.show_id == show_id, Order.status == "PAID"),
+                exists().where(Ticket.show_id == show_id),
+            )
+        )
+    )
 
 
 async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
@@ -730,10 +750,13 @@ async def update_show(
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
     show = await _owned_show(session, show_id, user)
+    # Waits for a payment or a cancellation being recorded, and then sees it.
+    await session.refresh(show, with_for_update=True)
+    if show.cancelled_at is not None:
+        raise show_cancelled()
     if body.starts_at not in (None, show.starts_at):
-        paid = exists().where(Order.show_id == show_id, Order.status == "PAID")
-        if await session.scalar(select(paid)):  # #49: the buyers must hear, see 3.12
-            raise invalid_state("This show has sold tickets: ask an admin to change its time.")
+        if await _has_ticket_holders(session, show_id):  # #49: they must hear, see 3.12
+            raise invalid_state("People have tickets for this show: ask an admin to move it.")
         _future(body.starts_at)
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:
@@ -755,9 +778,8 @@ async def delete_show(
 ) -> Response:
     # Locks the event, not just the show: the status read below is the one submit waits on.
     show = await _owned_show(session, show_id, user, lock=True)
-    paid = exists().where(Order.show_id == show_id, Order.status == "PAID")
-    if await session.scalar(select(paid)):
-        raise AppError(409, "SHOW_HAS_SALES", "This show has paid orders and cannot be deleted.")
+    if await _has_ticket_holders(session, show_id):
+        raise AppError(409, "SHOW_HAS_SALES", "People have tickets for this show.")
     # Same rule as adding a show. Holds need a PUBLISHED event and PUBLISHED is final,
     # so a show that passes this check has no booking history.
     event = await session.get(Event, show.event_id)
@@ -941,8 +963,18 @@ async def invite(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> InvitationOut:
-    """A free ticket for a blocked seat, emailed to the guest, who needs no account."""
-    await _owned_show(session, show_id, user)
+    """A free ticket for a blocked seat, emailed to the guest, who needs no account. Only for a
+    show that will take place: the email cannot be taken back."""
+    show = await _owned_show(session, show_id, user)
+    event = await session.get(Event, show.event_id)
+    if event.status != "PUBLISHED":
+        raise invalid_state("Guests can be invited once the event is published.")
+    # Waits for a cancellation or a new time being recorded, and then sees it.
+    await session.refresh(show, with_for_update={"read": True})
+    if show.cancelled_at is not None:
+        raise show_cancelled()
+    if show.starts_at <= datetime.now(UTC):
+        raise invalid_state("This show has already started.")
     category_id = await session.scalar(
         update(ShowSeat)
         .where(

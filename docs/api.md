@@ -51,11 +51,12 @@ Every error uses the same body:
 | 404 | `NOT_FOUND` | Resource does not exist, or the caller may not see it |
 | 409 | `EMAIL_TAKEN` | Email already registered |
 | 409 | `SEAT_UNAVAILABLE` | A requested seat is already held or sold |
+| 409 | `SEAT_NOT_BLOCKED` | Inviting a guest to a seat that is not blocked in this show |
 | 409 | `ACTIVE_HOLD_EXISTS` | Customer already has a `HELD` or `PAYING` hold for this show |
 | 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold |
 | 409 | `ORDER_ALREADY_EXISTS` | Hold already has an order created with a different idempotency key |
-| 409 | `SHOW_HAS_SALES` | Show has `PAID` orders and cannot be deleted |
-| 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats or checking out for a show an admin cancelled |
+| 409 | `SHOW_HAS_SALES` | Show has `PAID` orders or invited guests and cannot be deleted |
+| 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats, checking out, inviting a guest or editing a show an admin cancelled |
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
 | 409 | `QUEUE_DISABLED` | Joining the waiting room of a show that does not use it |
 | 410 | `HOLD_EXPIRED` | Hold passed its deadline |
@@ -416,7 +417,7 @@ Every section of the venue must be assigned to exactly one category (`422 VALIDA
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID` order is `409 INVALID_STATE`: only an admin moves it, so its buyers are told (#49). `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID` order or an invited guest is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order or invited guest.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
@@ -466,7 +467,7 @@ How the show sells, from what the sale itself recorded (no tracking of what cust
 
 ### `POST /shows/{show_id}/invitations` (3.15)
 
-`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "category", "price": 0, "guest_email", "guest_name" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat.
+`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "category", "price": 0, "guest_email", "guest_name" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat. Seats can be blocked at any time, but guests are invited only once the event is `PUBLISHED` (`409 INVALID_STATE` before, and after the show has started) and not to a cancelled show (`409 SHOW_CANCELLED`), because the email cannot be taken back.
 
 ### `/events/{event_id}/staff` (US-26)
 

@@ -3,10 +3,11 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import func, select, update
 
 from app.db import SessionLocal
-from app.models import Order, Show, Ticket, User
+from app.models import Event, Order, Outbox, Show, ShowSeat, Ticket, User
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map
 from tests.test_payments import capture_emails, checkout, db, pay
@@ -284,3 +285,64 @@ async def test_invitation_is_issued_from_a_blocked_seat_and_scans_at_the_gate(
         ("VIP", 1),
         ("Standard", 0),
     ]
+
+
+async def _guest_seat(client, published) -> tuple[str, dict]:
+    """A blocked seat of the show, and the invitation to send for it."""
+    show, org_h = published["show_id"], published["organizer"]
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    r = await client.post(f"/shows/{show}/seats/block", json={"seat_ids": [seat]}, headers=org_h)
+    assert r.status_code == 204
+    return show, {"seat_id": seat, "email": "guest@example.com", "full_name": "Khách Mời"}
+
+
+@pytest.mark.parametrize(
+    "state,code",
+    [
+        (update(Event).values(status="PENDING_REVIEW"), "INVALID_STATE"),  # may be rejected
+        (update(Show).values(cancelled_at=func.now()), "SHOW_CANCELLED"),
+        (update(Show).values(starts_at=func.now() - timedelta(minutes=1)), "INVALID_STATE"),
+    ],
+    ids=["not approved", "cancelled", "started"],
+)
+async def test_nobody_is_invited_to_a_show_that_will_not_take_place(client, published, state, code):
+    show, guest = await _guest_seat(client, published)
+    async with SessionLocal() as session:
+        await session.execute(state)
+        await session.commit()
+    r = await client.post(f"/shows/{show}/invitations", json=guest, headers=published["organizer"])
+    assert (r.status_code, r.json()["error"]["code"]) == (409, code)
+    assert await db(select(func.count()).select_from(Ticket)) == 0
+    emails = select(func.count()).where(Outbox.event_type == "InvitationIssued")
+    assert await db(emails) == 0
+    seat = select(ShowSeat.status).where(ShowSeat.seat_id == uuid.UUID(guest["seat_id"]))
+    assert await db(seat) == "BLOCKED"
+
+
+async def test_show_with_guests_is_not_moved_or_deleted_behind_their_back(client, published):
+    """Only buyers were counted, so guests kept a ticket for the old time, or the delete failed."""
+    show, guest = await _guest_seat(client, published)
+    org_h = published["organizer"]
+    r = await client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)
+    assert r.status_code == 201, r.text
+
+    later = (datetime.now(UTC) + timedelta(days=60)).isoformat()
+    r = await client.patch(f"/shows/{show}", json={"starts_at": later}, headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+
+    async with SessionLocal() as session:  # invited before this was refused for drafts
+        await session.execute(update(Event).values(status="DRAFT"))
+        await session.commit()
+    r = await client.delete(f"/shows/{show}", headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_HAS_SALES")
+
+
+async def test_organizer_changes_nothing_on_a_cancelled_show(client, published):
+    show, org_h = published["show_id"], published["organizer"]
+    async with SessionLocal() as session:
+        await session.execute(update(Show).values(cancelled_at=func.now()))
+        await session.commit()
+    later = (datetime.now(UTC) + timedelta(days=60)).isoformat()
+    for change in ({"starts_at": later}, {"queue_enabled": True}):
+        r = await client.patch(f"/shows/{show}", json=change, headers=org_h)
+        assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_CANCELLED")

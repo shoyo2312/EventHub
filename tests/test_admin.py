@@ -2,6 +2,7 @@
 edits, searching orders and users, the audit log, and telling customers about money to return."""
 
 import asyncio
+import re
 import uuid
 from contextlib import asynccontextmanager
 
@@ -333,17 +334,23 @@ async def test_admin_retries_an_email_the_worker_gave_up_on(
     assert [a["action"] for a in r.json()["items"]] == ["retry_event"]
 
 
-async def test_support_tools_are_for_admins_only(client, make_user):
-    _, h = await make_user()
-    some = uuid.uuid4()
-    for method, path in [
-        ("GET", f"/admin/orders/{some}"),
-        ("POST", f"/admin/orders/{some}/resend-tickets"),
-        ("GET", "/admin/outbox"),
-        ("POST", f"/admin/outbox/{some}/retry"),
-    ]:
-        r = await client.request(method, path, headers=h)
-        assert r.status_code == 403, path
+async def test_every_admin_route_is_for_admins_only(client, make_user):
+    """Reads the routes from the app, so one added later is checked too."""
+    from app.admin.router import router
+
+    others = [(await make_user(role))[1] for role in ("customer", "organizer")]
+    routes = [
+        (method, re.sub(r"\{\w+\}", str(uuid.uuid4()), route.path))
+        for route in router.routes
+        for method in route.methods
+    ]
+    assert len(routes) >= 23
+    for method, path in routes:
+        assert path.startswith("/admin/")
+        assert (await client.request(method, path)).status_code == 401, (method, path)
+        for headers in others:
+            r = await client.request(method, path, headers=headers)
+            assert r.status_code == 403, (method, path)
 
 
 # ---------- audit log ----------
@@ -603,3 +610,37 @@ async def test_one_order_is_never_both_accepted_and_refunded(
             client.post(f"{url}/refund", json=note, headers=admin_h),
         )
         assert sorted(r.status_code for r in both) == [200, 409]
+
+
+async def test_resolving_an_order_closes_it_and_is_recorded(
+    client, make_user, published, monkeypatch
+):
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order, _ = await _flagged_short(client, make_user, monkeypatch, show, seats[:1])
+    url, body = f"/admin/orders/{order['id']}/resolve", {"note": "Khách đồng ý bỏ"}
+
+    r = await client.post(url, json=body, headers=admin_h)
+    assert (r.status_code, r.json()["status"]) == (200, "RESOLVED"), r.text
+    assert await order_status(order) == "RESOLVED"
+    assert (await client.post(url, json=body, headers=admin_h)).status_code == 409
+    r = await client.post(f"/admin/orders/{uuid.uuid4()}/resolve", json=body, headers=admin_h)
+    assert r.status_code == 404
+    r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
+    assert [a["action"] for a in r.json()["items"]] == ["resolve_order"]
+
+
+async def test_no_invitation_slips_out_while_the_show_is_being_cancelled(client, published):
+    show, org_h = published["show_id"], published["organizer"]
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    await client.post(f"/shows/{show}/seats/block", json={"seat_ids": [seat]}, headers=org_h)
+    guest = {"seat_id": seat, "email": "guest@example.com", "full_name": "Khách"}
+    async with engine.connect() as admin:
+        await admin.execute(text(f"UPDATE shows SET cancelled_at = now() WHERE id = '{show}'"))
+        invite = asyncio.ensure_future(
+            client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)
+        )
+        await blocked_or_done(invite, 1)
+        await admin.commit()
+    r = await invite
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_CANCELLED")

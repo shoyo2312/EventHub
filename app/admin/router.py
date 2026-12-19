@@ -683,7 +683,7 @@ async def _close_order(
             raise not_found("Order")
         raise invalid_state(f"Only {' or '.join(allowed)} orders can be marked {to}.")
     [out] = await _orders_out(session, [order])
-    audit(f"{to.lower().removesuffix('ed')}_order", order_id, note=note)
+    audit("refund_order" if to == "REFUNDED" else "resolve_order", order_id, note=note)
     if to == "REFUNDED":  # the customer hears that the money was sent (roadmap 3.8)
         payload = {"order_id": str(order_id), "amount": out.amount_received}
         session.add(Outbox(event_type="OrderRefunded", aggregate_id=order_id, payload=payload))
