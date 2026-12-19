@@ -98,7 +98,7 @@ async def run_every(job, every: float) -> None:
         try:
             if n := await job():
                 log.info("%s: %d", job.__name__, n)
-            # Docker restarts the worker when this file gets old. One tiny syscall.
+            # compose.prod.yml calls the worker unhealthy when this file gets old. One tiny syscall.
             ALIVE_FILE.touch()  # noqa: ASYNC240
             observability.JOB_LAST_SUCCESS.labels(job.__name__).set_to_current_time()
         except Exception:

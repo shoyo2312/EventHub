@@ -69,3 +69,18 @@ jobs:
           docker logs app; exit 1
       - name: The worker's code loads in the image, with the files it reads
         run: docker run --rm -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci python -c "import app.worker"
+      - name: The production Compose file is valid
+        env: { IMAGE_OWNER: ci, TAG: ci, TUNNEL_TOKEN: ci, MIGRATE_DATABASE_URL: ci }
+        run: |
+          touch .env.app .env.postgres .env.alloy
+          docker compose -f compose.prod.yml config -q
+      - name: nginx starts with its config and hides the internal paths
+        run: |
+          docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
+            nginx:1.30-alpine nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
+          status() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.example.com' "localhost:8080$1"; }
+          curl -s --retry 5 --retry-all-errors -H 'Host: api.example.com' localhost:8080/metrics
+          for path in /metrics /docs /redoc /openapi.json /api/v1/admin/events; do
+            test "$(status $path)" = 404
+          done
+          test "$(status /health/live)" = 503 # passed on to the API, which is not running here

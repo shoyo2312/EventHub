@@ -7,7 +7,17 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
-  # Add /ops/postgres and /ops/pgbouncer here once their Dockerfiles exist (steps 4.2 and 8.3).
+  # Add /ops/pgbouncer here once its Dockerfile exists (step 8.3).
   - package-ecosystem: docker
+    directories: [/, /ops/postgres]
+    schedule: { interval: weekly }
+    ignore: # a new major version cannot read the old data directory: upgrade by hand
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: eventhub-postgres # built from ops/postgres, in no registry
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

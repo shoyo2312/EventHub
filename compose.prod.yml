@@ -1,0 +1,138 @@
+# The production stack on one server. ops/deploy.sh sets TAG to the commit being deployed.
+name: eventhub-prod # never "eventhub": that is the development stack, and this file would replace it
+
+x-app: &app
+  image: ghcr.io/${IMAGE_OWNER:?}/eventhub:${TAG:?}
+  env_file: .env.app # not .env: that one holds the tunnel token, which the app must not see
+  environment:
+    APP_ENV: production
+    FORWARDED_ALLOW_IPS: 172.30.0.0/24
+  restart: unless-stopped
+  init: true # Python as PID 1 ignores SIGTERM, and every stop would take 10 seconds
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 30s
+  mem_limit: 768m
+  memswap_limit: 768m
+  networks: [app]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  # Two copies of the API, replaced one after the other, so a deploy drops no request.
+  api_a: &api
+    <<: *app
+  api_b: *api
+
+  worker:
+    <<: *app
+    command: [python, -m, app.worker]
+    healthcheck:
+      test: [CMD, sh, -c, "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-alive) )) -lt 120"]
+      interval: 10s
+      start_period: 30s
+
+  migrate:
+    <<: *app
+    command: [alembic, upgrade, head]
+    environment: # the owner of the tables; the app itself connects as a role that cannot change them
+      APP_ENV: production
+      DATABASE_URL: ${MIGRATE_DATABASE_URL:?}
+    restart: "no"
+    healthcheck: { disable: true }
+    profiles: [ops]
+
+  postgres:
+    build: ops/postgres
+    image: eventhub-postgres:18
+    env_file: .env.postgres
+    restart: unless-stopped
+    shm_size: 256m
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-2GB}
+      - -c
+      - effective_cache_size=${PG_CACHE_SIZE:-5GB}
+      - -c
+      - max_connections=100
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - wal_compression=on
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=60
+      - -c
+      - archive_command=pgbackrest --stanza=main archive-push %p
+    volumes: [postgres:/var/lib/postgresql]
+    networks: [app]
+    healthcheck:
+      # -h: while a new data directory is set up, a temporary server answers on the socket only.
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    # noeviction: the waiting room lives here, and its keys have a TTL, so any volatile-* policy
+    # could throw customers out of the queue.
+    command: [redis-server, --maxmemory, 512mb, --maxmemory-policy, noeviction, --appendonly, "yes"]
+    volumes: [redis:/data]
+    networks: [app]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nginx:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
+    # The directory, not the file: git replaces files, and a mounted file would stay the old one.
+    volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
+    networks: [app]
+    depends_on: [api_a, api_b]
+
+  cloudflared: # the only way in; the server opens no port for the web
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    command: [tunnel, --no-autoupdate, run]
+    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?}" }
+    networks: [app]
+    depends_on: [nginx]
+
+  alloy:
+    image: grafana/alloy:v1.22.1
+    restart: unless-stopped
+    command: [run, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
+    env_file: .env.alloy
+    volumes:
+      - ./ops/alloy:/etc/alloy:ro
+      - alloy:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    networks: [app]
+
+networks:
+  app:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
+
+volumes:
+  postgres:
+  redis:
+  alloy:

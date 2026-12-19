@@ -67,7 +67,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 40 | Đổi poster khi sự kiện đã publish | ✅ 409. (đã sửa) Sự kiện được gửi duyệt trong lúc ảnh đang được ghi cũng nhận 409, `poster_url` không đổi | — |
 | 41 | Poster cũ khi thay poster mới | ✅ Bị xoá khỏi bucket sau khi poster mới được lưu | — |
 | 42 | Chạy nhiều instance app | ✅ Poster nằm trên object storage (MinIO ở dev, R2 ở production), mọi instance cùng thấy | — |
-| 43 | ⚠️ Upload file hàng GB | Starlette vẫn nhận toàn bộ request body trước khi code đọc 5 MB đầu | Giới hạn kích thước body ở reverse proxy, ví dụ `client_max_body_size 6m` trong nginx |
+| 43 | Upload file hàng GB | ✅ nginx dừng request ngay khi vượt giới hạn: 6 MB cho poster, 64 KB cho mọi đường dẫn khác, 1 MB ở tên miền admin. Khách nhận 413 `FILE_TOO_LARGE`. Ở dev không có nginx, app vẫn nhận hết body rồi mới trả 422 | — |
 | 44 | Gửi duyệt sự kiện không có show nào | ✅ 409. (đã sửa) Gửi duyệt và thêm hay xoá show của cùng sự kiện chạy lần lượt. Show duy nhất bị xoá đúng lúc gửi duyệt thì gửi duyệt nhận 409, và admin luôn duyệt đúng những show họ thấy | — |
 | 45 | Thêm show vào sự kiện đã publish | ✅ 409 | — |
 | 46 | Show có giờ bắt đầu trong quá khứ | ✅ 422 | — |

@@ -178,8 +178,8 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴
-- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴
-- [ ] [4.3](#43-nginx) nginx 🔴 🧪
+- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · file xong, đã chạy trọn cụm trên máy dev; còn chạy trên VPS
+- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đã thử trên máy dev; còn thử IP thật từ điện thoại ở staging
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴
@@ -339,7 +339,6 @@ class Transfer(NamedTuple):
     bank_reference: str
     payload: dict
 
-
 def _bank_reference(code: str | None, date: str, content: str) -> str:
     """What identifies a transfer in both the webhook and the API. Some banks send no
     reference code; the time and content are the next best thing both sides share."""
@@ -455,7 +454,6 @@ Ngoài ra, hàm `login` giữ một kết nối DB trong suốt lúc băm, nên 
 # Each hash takes 64 MiB, and the thread pool would run 40 at once: 2.5 GB in one process.
 _hashing = asyncio.Semaphore(4)
 
-
 async def in_hash_thread(function, *args):
     """Runs hash_password or verify_password off the event loop, a few at a time."""
     async with _hashing:
@@ -490,7 +488,6 @@ JOBS = [
     (reconcile_payments, 60),  # US-23: every minute
     (sweep_transfers, 600),
 ]
-
 
 async def main() -> None:
     """Every job runs on its own, so a slow mail server cannot keep seats off sale."""
@@ -1261,7 +1258,6 @@ Chưa làm: báo cho khách mời khi huỷ (organizer tự báo); huỷ cả s�
 def _tlv(tag: int, value: str) -> str:
     return f"{tag:02d}{len(value):02d}{value}"
 
-
 def vietqr(bank_bin: str, account: str, amount: int, memo: str) -> str:
     """The text of a VietQR code (EMVCo) that fills in a transfer in any Vietnamese bank app."""
     receiver = _tlv(0, bank_bin) + _tlv(1, account)
@@ -1412,7 +1408,7 @@ ufw default deny incoming && ufw limit 22/tcp && ufw enable
 
 🔴 · 0,5 ngày · sau 2.1, 4.1
 
-**Cách làm.** Chép `compose.prod.yml` từ [Phụ lục C.3](#c3-composeprodyml) và `ops/postgres/` từ [C.5](#c5-postgres-và-pgbackrest). Vì sao file này khác `docker-compose.yml`:
+**Cách làm.** Dùng [`compose.prod.yml`](../compose.prod.yml) và [`ops/postgres/`](../ops/postgres). Vì sao file này khác `docker-compose.yml`:
 
 | Thiết lập | Lý do |
 | --- | --- |
@@ -1444,6 +1440,8 @@ docker compose run --rm api_a python -m app.seed admin <email của bạn>
 echo "$TAG" > .release
 ```
 
+**Làm bước 3 của [4.8](#48-sao-lưu-và-khôi-phục) ngay trong ngày.** Chưa có kho sao lưu thì Postgres giữ lại mọi file WAL để chờ gửi, tới 16 MB mỗi phút khi có ghi, tức khoảng 23 GB mỗi ngày, cho tới khi đầy đĩa.
+
 **Kiểm tra.**
 - [ ] `docker compose ps`: mọi dịch vụ `healthy` hoặc `running`.
 - [ ] `docker compose exec nginx curl -s -H 'Host: api.<domain>' http://127.0.0.1/health/ready` trả `"status":"ok"`.
@@ -1455,17 +1453,27 @@ echo "$TAG" > .release
 
 **Đạt khi** bảy điều trên đúng, và cụm tự chạy lại sau khi khởi động lại máy.
 
+**Kết quả (19/12/2026).** Đã chạy sáu dịch vụ (chưa có cloudflared và Alloy, vì cần tài khoản) trên máy dev, dựng từ số không bằng đúng các lệnh trên, với mật khẩu giả. Cả bảy mục kiểm tra đều đạt; để trống ô vuông vì phải làm lại trên VPS.
+- 100 khách mua trọn luồng bằng k6, qua nginx và user `eventhub_app`: 100 đơn `PAID`, 200 vé, `check.sql` toàn 0, không lỗi nào. nginx chia 566 và 568 request cho hai bản API.
+- Worker dừng trong 0,2 giây. Redis khởi động lại: khách vẫn giữ số 491, vị trí giảm từ 479 xuống 471 vì hàng chờ vẫn chạy tiếp. Giết tiến trình trong `worker` và `api_a`: Docker tự chạy lại.
+- Sửa so với bản mẫu: healthcheck của Postgres hỏi qua TCP (`-h 127.0.0.1`), vì lúc tạo dữ liệu lần đầu, một Postgres tạm trả "sẵn sàng" qua socket rồi tắt đi. Image Alloy ghim `v1.22.1`, bản đã `validate`.
+- CI kiểm tra cú pháp `compose.prod.yml`. Dependabot theo dõi cả các image trong hai file compose và `ops/postgres`, trừ phiên bản lớn của Postgres: bản mới không đọc được dữ liệu của bản cũ.
+
 ### 4.3 nginx
 
 🔴 🧪 · 0,5 ngày
 
 **Vì sao.** nginx chia tải giữa hai bản API, nén JSON, chặn request quá lớn (#43), và giấu các đường dẫn nội bộ.
 
-**Cách làm.** Chép `ops/nginx/nginx.conf` từ [Phụ lục C.4](#c4-nginx), thay `example.com`. Điểm cần hiểu:
+**Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
+
+- **Tên miền.** nginx nhận mọi tên bắt đầu bằng `api.`, `api-`, `admin.` hoặc `admin-`, nên staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ hai tên miền khai trong Tunnel mới tới được nginx.
 
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
-- **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster.
+- **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster, 1 MB ở tên miền admin vì venue 40.000 ghế nặng khoảng 90 KB.
+- **Lỗi do nginx tự trả** (413, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
+- **Log** không ghi token hàng chờ nằm trong URL.
 - **`/api/v1/admin/`, `/metrics`, `/docs`** trả 404 ở tên miền công khai.
 
 **Kiểm tra.** Đã đúng ở bản thử. Làm lại trên staging, từ trong máy chủ:
@@ -1483,13 +1491,20 @@ n api.<domain> /metrics                  # 404
 
 **Đạt khi** mọi điều trên đúng.
 
+**Kết quả (19/12/2026).** Mọi mục trên đạt trên máy dev, trừ phần điện thoại: ở đây IP khách được giả bằng `CF-Connecting-IP`, và `X-Forwarded-For` do khách tự gửi bị bỏ qua.
+- Bản mẫu có ba lỗi đã sửa: không nhận `api-staging.<domain>`; lỗi 413 và 503 thiếu header CORS; venue lớn bị chặn ở 64 KB. Ngoài ra log có token hàng chờ.
+- Đường dẫn admin vẫn bị giấu khi viết kiểu khác: `//admin`, `%61dmin`, `x/../admin`.
+- 200 request mỗi giây trong lúc thay lần lượt hai bản API, 3 vòng: 0 lỗi trên 17.001, chậm nhất 61 ms. Tắt hẳn một bản 8 giây, 3 lần: 0 lỗi trên 15.001, một request chờ 2 giây.
+- Giới hạn đã biết: khi một bản API tắt hẳn, request đang nối tới bản đó có thể nhận 503 kèm `Retry-After: 2`, nếu đúng lúc đó nginx cập nhật danh sách máy chủ từ DNS. Gặp 1 lần trong các lần thử.
+- CI khởi động nginx với file này và kiểm tra các đường dẫn nội bộ trả 404. Đã thử ngược: bỏ luật `/metrics`, bỏ luật admin, sai cú pháp; lần nào CI cũng đỏ.
+
 ### 4.4 Cloudflare: Tunnel, Access, WAF
 
 🔴 · 1 ngày
 
 **Cách làm.**
 
-1. **Tunnel.** Cloudflare → Networking → Tunnels → tạo một tunnel cho mỗi môi trường. Chép token vào `TUNNEL_TOKEN` trong `.env`. Thêm hai địa chỉ, đều trỏ về `http://nginx:80`: `api.<domain>` và `admin.<domain>`. Rồi `docker compose up -d cloudflared`.
+1. **Tunnel.** Cloudflare → Networking → Tunnels → tạo một tunnel cho mỗi môi trường. Chép token vào `TUNNEL_TOKEN` trong `.env`. Thêm hai địa chỉ, đều trỏ về `http://nginx:80`: `api.<domain>` và `admin.<domain>`. Rồi `docker compose up -d --no-deps cloudflared`; thiếu `--no-deps` thì Compose kéo theo cả API và tìm image `unused` ghi trong `.env`. Tên miền phải bắt đầu bằng `api` và `admin` như ở [0.2](#02-tên-miền-và-ba-môi-trường), nếu không nginx sẽ từ chối.
 
 2. **Access cho admin.** Zero Trust → Access → tạo ứng dụng cho `admin.<domain>`, chỉ cho phép email của bạn, đăng nhập bằng mã gửi qua email. Gói miễn phí cho tối đa 50 người. Nhờ vậy, lộ mật khẩu admin thôi là chưa đủ để vào: đây là lớp xác thực thứ hai mà không phải viết code.
    - Trang admin sau này **phải nằm cùng tên miền** `admin.<domain>`. Access nhận ra bạn bằng cookie; gọi từ tên miền khác thì trình duyệt không gửi cookie đó, và CORS `*` cũng không cho phép.
@@ -2470,6 +2485,8 @@ Kết luận từ số đo: phần khó không phải là Postgres, vì hàng ch
 
 Trên máy chủ có bốn file, quyền `600`. Tách ra để container nào chỉ thấy bí mật của mình: app không cần biết token của Tunnel hay khoá sao lưu. 🔑 là bí mật.
 
+Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSWORD='ab$cd'`. Không có nháy thì Compose hiểu `$cd` là tên biến và app chỉ nhận được `ab`. Mật khẩu Postgres nằm trong URL nên chỉ dùng chữ và số: `openssl rand -hex 32`.
+
 ### `.env`: Docker Compose đọc, không container nào nhận
 
 | Biến | Ghi chú |
@@ -2536,114 +2553,11 @@ Các file này được chép tự động từ bản đã chạy thử hoặc �
 
 ### C.1 Dockerfile và .dockerignore
 
-**`Dockerfile`**
-
-```dockerfile
-# syntax=docker/dockerfile:1
-FROM python:3.13-slim-trixie AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
-WORKDIR /srv
-COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
-
-FROM python:3.13-slim-trixie
-RUN useradd --system --uid 10001 app
-WORKDIR /srv
-COPY --from=build /srv/.venv .venv
-COPY alembic.ini ./
-COPY migrations migrations
-COPY app app
-ARG RELEASE=dev
-ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 RELEASE=$RELEASE
-USER app
-EXPOSE 8000
-HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-  CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-keep-alive", "60", "--timeout-graceful-shutdown", "20"]
-```
-
-**`.dockerignore`**
-
-```text
-*
-!pyproject.toml
-!uv.lock
-!alembic.ini
-!app
-!migrations
-**/__pycache__
-```
+Ở [`Dockerfile`](../Dockerfile) và [`.dockerignore`](../.dockerignore).
 
 ### C.2 GitHub Actions
 
-**`.github/workflows/ci.yml`**
-
-```yaml
-name: ci
-on:
-  pull_request:
-  push:
-    branches: [dev]
-  workflow_call:
-permissions:
-  contents: read
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-jobs:
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: eventhub
-          POSTGRES_PASSWORD: eventhub
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U eventhub" --health-interval 2s --health-retries 20
-      redis:
-        image: redis:8
-        ports: ["6379:6379"]
-        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
-    env:
-      JWT_SECRET: ci-only-secret-that-is-at-least-32-chars
-      DATABASE_URL: postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_test
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - run: uv sync --locked
-      # Not a service: GitHub Actions services cannot pass MinIO its `server` command.
-      - run: docker compose run --rm minio-init
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
-      - name: Models and migrations agree, and every migration can be undone
-        run: |
-          uv run alembic check
-          uv run alembic downgrade base
-          uv run alembic upgrade head
-      - name: Known vulnerabilities in dependencies
-        run: uv audit --no-dev --preview-features audit-command
-  image:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build -t eventhub:ci .
-      - name: The image starts without a database and answers
-        run: |
-          docker run -d --name app -p 8000:8000 -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci
-          for _ in $(seq 20); do curl -fsS localhost:8000/health/live && exit 0; sleep 1; done
-          docker logs app; exit 1
-```
+`ci.yml` ở [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Hai file dưới đây chưa có trong repo, dùng ở [4.6](#46-deploy-tự-động-và-quay-lui).
 
 **`.github/workflows/deploy.yml`**
 
@@ -2757,290 +2671,15 @@ jobs:
 
 ### C.3 compose.prod.yml
 
-**`compose.prod.yml`**
-
-```yaml
-# The production stack on one server. ops/deploy.sh sets TAG to the commit being deployed.
-name: eventhub-prod # never "eventhub": that is the development stack, and this file would replace it
-
-x-app: &app
-  image: ghcr.io/${IMAGE_OWNER:?}/eventhub:${TAG:?}
-  env_file: .env.app # not .env: that one holds the tunnel token, which the app must not see
-  environment:
-    APP_ENV: production
-    FORWARDED_ALLOW_IPS: 172.30.0.0/24
-  restart: unless-stopped
-  init: true # Python as PID 1 ignores SIGTERM, and every stop would take 10 seconds
-  read_only: true
-  tmpfs: [/tmp]
-  cap_drop: [ALL]
-  security_opt: ["no-new-privileges:true"]
-  stop_grace_period: 30s
-  mem_limit: 768m
-  memswap_limit: 768m
-  networks: [app]
-  depends_on:
-    postgres: { condition: service_healthy }
-    redis: { condition: service_healthy }
-
-services:
-  # Two copies of the API, replaced one after the other, so a deploy drops no request.
-  api_a: &api
-    <<: *app
-  api_b: *api
-
-  worker:
-    <<: *app
-    command: [python, -m, app.worker]
-    healthcheck:
-      test: [CMD, sh, -c, "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-alive) )) -lt 120"]
-      interval: 10s
-      start_period: 30s
-
-  migrate:
-    <<: *app
-    command: [alembic, upgrade, head]
-    environment: # the owner of the tables; the app itself connects as a role that cannot change them
-      APP_ENV: production
-      DATABASE_URL: ${MIGRATE_DATABASE_URL:?}
-    restart: "no"
-    healthcheck: { disable: true }
-    profiles: [ops]
-
-  postgres:
-    build: ops/postgres
-    image: eventhub-postgres:18
-    env_file: .env.postgres
-    restart: unless-stopped
-    shm_size: 256m
-    command:
-      - postgres
-      - -c
-      - shared_buffers=${PG_SHARED_BUFFERS:-2GB}
-      - -c
-      - effective_cache_size=${PG_CACHE_SIZE:-5GB}
-      - -c
-      - max_connections=100
-      - -c
-      - random_page_cost=1.1
-      - -c
-      - wal_compression=on
-      - -c
-      - shared_preload_libraries=pg_stat_statements
-      - -c
-      - log_min_duration_statement=500
-      - -c
-      - archive_mode=on
-      - -c
-      - archive_timeout=60
-      - -c
-      - archive_command=pgbackrest --stanza=main archive-push %p
-    volumes: [postgres:/var/lib/postgresql]
-    networks: [app]
-    healthcheck:
-      test: [CMD-SHELL, "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  redis:
-    image: redis:8
-    restart: unless-stopped
-    # noeviction: the waiting room lives here, and its keys have a TTL, so any volatile-* policy
-    # could throw customers out of the queue.
-    command: [redis-server, --maxmemory, 512mb, --maxmemory-policy, noeviction, --appendonly, "yes"]
-    volumes: [redis:/data]
-    networks: [app]
-    healthcheck:
-      test: [CMD, redis-cli, ping]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  nginx:
-    image: nginx:1.30-alpine
-    restart: unless-stopped
-    command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
-    # The directory, not the file: git replaces files, and a mounted file would stay the old one.
-    volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
-    networks: [app]
-    depends_on: [api_a, api_b]
-
-  cloudflared: # the only way in; the server opens no port for the web
-    image: cloudflare/cloudflared:2026.12.0
-    restart: unless-stopped
-    command: [tunnel, --no-autoupdate, run]
-    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?}" }
-    networks: [app]
-    depends_on: [nginx]
-
-  alloy:
-    image: grafana/alloy:latest
-    restart: unless-stopped
-    command: [run, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
-    env_file: .env.alloy
-    volumes:
-      - ./ops/alloy:/etc/alloy:ro
-      - alloy:/var/lib/alloy/data
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /:/host/root:ro
-    networks: [app]
-
-networks:
-  app:
-    ipam:
-      config: [{ subnet: 172.30.0.0/24 }]
-
-volumes:
-  postgres:
-  redis:
-  alloy:
-```
+Ở [`compose.prod.yml`](../compose.prod.yml).
 
 ### C.4 nginx
 
-**`ops/nginx/nginx.conf`**
-
-```nginx
-worker_processes auto;
-worker_rlimit_nofile 65535;
-events { worker_connections 8192; }
-
-http {
-    include /etc/nginx/mime.types;
-    server_tokens off;
-    log_format json escape=json
-        '{"time":"$time_iso8601","ip":"$remote_addr","method":"$request_method","uri":"$uri",'
-        '"status":$status,"bytes":$body_bytes_sent,"seconds":$request_time,'
-        '"upstream":"$upstream_addr","upstream_seconds":"$upstream_response_time",'
-        '"request_id":"$request_id","cf_ray":"$http_cf_ray"}';
-    access_log /dev/stdout json;
-
-    # Only cloudflared reaches this container, and Cloudflare always sets CF-Connecting-IP itself.
-    set_real_ip_from 172.30.0.0/24;
-    real_ip_header CF-Connecting-IP;
-
-    gzip on;
-    gzip_proxied any;
-    gzip_types application/json;
-    gzip_min_length 1024;
-    gzip_comp_level 4;
-
-    client_max_body_size 64k;
-    keepalive_timeout 75s;
-
-    resolver 127.0.0.11 valid=5s;
-    upstream api {
-        zone api 64k;
-        server api_a:8000 resolve max_fails=1 fail_timeout=2s;
-        server api_b:8000 resolve max_fails=1 fail_timeout=2s;
-        keepalive 64;
-        keepalive_timeout 30s;  # shorter than uvicorn's --timeout-keep-alive
-    }
-
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Request-ID $request_id;
-    proxy_connect_timeout 2s;
-    proxy_read_timeout 30s;
-    proxy_next_upstream error timeout;
-    proxy_next_upstream_tries 2;
-
-    server {
-        listen 80 default_server;
-        return 444;
-    }
-
-    # Errors nginx answers itself use the API's error body, so clients parse only one shape.
-    error_page 413 @too_large;
-    error_page 502 504 = @unavailable;  # "=": answer with that 503, not the original code
-
-    server {
-        listen 80;
-        server_name api.example.com;
-        location @too_large {
-            default_type application/json;
-            return 413 '{"error":{"code":"FILE_TOO_LARGE","message":"The request is too large."}}';
-        }
-        location @unavailable {
-            default_type application/json;
-            add_header Retry-After 2 always;
-            return 503 '{"error":{"code":"SERVICE_UNAVAILABLE","message":"EventHub is busy. Please try again."}}';
-        }
-        location / { proxy_pass http://api; }
-        location ~ ^/api/v1/events/[^/]+/poster$ {
-            client_max_body_size 6m;
-            proxy_pass http://api;
-        }
-        location /api/v1/admin/ { return 404; }
-        location ~ ^/(metrics|docs|redoc|openapi\.json)$ { return 404; }
-    }
-
-    server {
-        listen 80;
-        server_name admin.example.com;  # behind Cloudflare Access; admin pages must live here too, see 4.4
-        location /api/v1/ { proxy_pass http://api; }
-        location / { return 404; }
-        location @too_large { return 413; }
-        location @unavailable { return 503; }
-    }
-}
-```
+Ở [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf).
 
 ### C.5 Postgres và pgBackRest
 
-**`ops/postgres/Dockerfile`**
-
-```dockerfile
-FROM postgres:18
-RUN apt-get update && apt-get install -y --no-install-recommends pgbackrest && apt-get clean
-COPY pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
-```
-
-**`ops/postgres/pgbackrest.conf`**
-
-```ini
-[global]
-repo1-type=s3
-repo1-path=/pgbackrest
-repo1-s3-region=auto
-repo1-s3-uri-style=path
-repo1-cipher-type=aes-256-cbc
-repo1-retention-full=4
-repo1-bundle=y
-start-fast=y
-compress-type=zst
-process-max=2
-log-level-console=info
-log-level-file=off
-
-[main]
-pg1-path=/var/lib/postgresql/18/docker
-```
-
-**`ops/postgres/app-role.sql`**
-
-```sql
--- The role the app connects as. POSTGRES_USER is a superuser: it can run shell commands on the
--- database server, so one SQL injection would cost the whole machine. Run once, before the
--- first migration:
---   docker compose exec -T postgres psql -U eventhub -v password="..." < ops/postgres/app-role.sql
-CREATE ROLE eventhub_app LOGIN PASSWORD :'password' NOSUPERUSER;
-GRANT USAGE ON SCHEMA public TO eventhub_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO eventhub_app;
--- And on the tables that later migrations create.
-ALTER DEFAULT PRIVILEGES FOR ROLE eventhub IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO eventhub_app;
--- Migrations run as the owner, so these limits never interrupt them.
-ALTER ROLE eventhub_app SET statement_timeout = '10s';
-ALTER ROLE eventhub_app SET lock_timeout = '5s';
-ALTER ROLE eventhub_app SET idle_in_transaction_session_timeout = '60s';
-```
+Ở [`ops/postgres/`](../ops/postgres): `Dockerfile`, `pgbackrest.conf` và `app-role.sql`.
 
 ### C.6 ops/deploy.sh
 
@@ -3330,7 +2969,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 ### Chưa kiểm chứng, phải thử ở staging
 
 - Mã tham chiếu ngân hàng có giống nhau giữa webhook và API của SePay hay không. **Quan trọng nhất**, xem [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
-- `compose.prod.yml` và `deploy.sh` bản cuối chạy trọn vòng cùng nhau, gồm cloudflared và Alloy. Các workflow GitHub Actions chưa từng chạy thật.
+- `deploy.sh` bản cuối chạy trọn vòng với `compose.prod.yml`, cùng cloudflared và Alloy. Riêng `compose.prod.yml` và nginx đã chạy trên máy dev ngày 19/12/2026 ([4.2](#42-compose-cho-production), [4.3](#43-nginx)). Các workflow GitHub Actions chưa từng chạy thật.
 - Gói Free của Cloudflare có cache theo `max-age=2` hay không.
 - Gửi mail thật qua Resend, R2 thật, Cloudflare Access.
 - Mọi bước không có ký hiệu 🧪.
