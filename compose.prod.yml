@@ -97,7 +97,7 @@ services:
       retries: 20
 
   nginx:
-    image: nginx:1.30-alpine
+    image: nginx:1.31-alpine
     restart: unless-stopped
     command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
