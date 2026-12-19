@@ -1,0 +1,7 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="margin:0 0 24px">Có yêu cầu đổi email của tài khoản EventHub sang địa chỉ này. Bấm nút dưới đây trong vòng 24 giờ để xác nhận.</p>
+<p style="margin:0 0 24px;text-align:center"><a href="{{ link }}" style="display:inline-block;padding:12px 24px;border-radius:8px;background:#18181b;color:#ffffff;font-weight:bold;text-decoration:none">Xác nhận email mới</a></p>
+<p style="margin:0 0 16px;color:#52525b;font-size:14px;word-break:break-all">Nếu nút không bấm được, mở link này: {{ link }}</p>
+<p style="margin:0;color:#52525b;font-size:14px">Cho tới lúc đó, tài khoản vẫn dùng email cũ. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>
+{% endblock %}

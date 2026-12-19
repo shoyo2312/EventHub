@@ -1,0 +1,6 @@
+{% set subject = "Email tài khoản EventHub đã được đổi" %}
+Chào {{ name }},
+
+Email của tài khoản EventHub đã được đổi sang một địa chỉ khác. Từ giờ bạn đăng nhập bằng địa chỉ mới, và vé cùng thông báo sẽ được gửi tới đó.
+
+Nếu không phải bạn làm việc này, hãy trả lời email này ngay.

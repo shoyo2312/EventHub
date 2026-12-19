@@ -53,6 +53,8 @@ VERIFY_WINDOW = 60 * 60
 VERIFY_RESENDS = 3
 PASSWORD_CHANGE_WINDOW = 15 * 60
 PASSWORD_CHANGES = 10
+EMAIL_CHANGE_WINDOW = 60 * 60
+EMAIL_CHANGES = 5  # each may be a guess at the password, or a mail to a stranger
 REGISTRATIONS_PER_IP = 30
 
 
@@ -103,6 +105,11 @@ class VerifyEmailIn(BaseModel):
     token: str = Field(min_length=1, max_length=1000)
 
 
+class EmailChangeIn(BaseModel):
+    email: EmailStr
+    current_password: str = Field(max_length=128)
+
+
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(max_length=128)
     new_password: str = Password
@@ -136,6 +143,16 @@ def _client_ip(request: Request) -> str:
 async def _check_captcha(request: Request, token: str, action: str) -> None:
     # The full address, not _client_ip's /64: Cloudflare compares it with who solved it.
     await verify_captcha(token, request.client and request.client.host, action)
+
+
+def _email_taken() -> AppError:
+    return AppError(409, "EMAIL_TAKEN", "This email is already registered.")
+
+
+def _invalid_link() -> AppError:
+    return AppError(
+        422, "INVALID_VERIFICATION_TOKEN", "Verification link is wrong, expired or outdated."
+    )
 
 
 def _check_terms(version: str) -> None:
@@ -173,7 +190,7 @@ async def register(
     try:
         await session.flush()
     except IntegrityError as exc:
-        raise AppError(409, "EMAIL_TAKEN", "This email is already registered.") from exc
+        raise _email_taken() from exc
     # Same transaction: no account is left without its verification email.
     session.add(_verification_requested(user))
     await session.commit()
@@ -228,9 +245,7 @@ async def verify_email(
         .returning(User.id)
     )
     if not verified:
-        raise AppError(
-            422, "INVALID_VERIFICATION_TOKEN", "Verification link is wrong, expired or outdated."
-        )
+        raise _invalid_link()
     await session.commit()
     return Response(status_code=204)
 
@@ -430,6 +445,109 @@ async def accept_terms(
     return user
 
 
+async def _check_password(session: AsyncSession, user: User, password: str) -> None:
+    """For what a borrowed, signed-in phone must not be enough for. Commits."""
+    await session.commit()  # hand the connection back before the slow hash
+    if not await in_hash_thread(verify_password, user.password_hash, password):
+        raise AppError(422, "WRONG_PASSWORD", "The current password is wrong.")
+
+
+# ---------- changing the email: nothing changes until the new address confirms ----------
+
+
+def _change_email_key() -> str:
+    return settings.jwt_secret + ":change-email"  # its own, as _verify_key has
+
+
+def change_email_token(
+    user_id: uuid.UUID, old: str, new: str, asked: float, ttl: timedelta = VERIFY_TOKEN_TTL
+) -> str:
+    """`asked` is when the owner asked, not when this is made: see confirm_email_change."""
+    expires = datetime.now(UTC) + ttl
+    claims = {"sub": str(user_id), "old": old, "new": new, "iat": asked, "exp": expires}
+    return jwt.encode(claims, _change_email_key(), algorithm="HS256")
+
+
+@router.post("/me/email", status_code=202)
+async def change_email(
+    body: EmailChangeIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    asked = datetime.now(UTC).timestamp()  # before the slow hash, in case the password changes
+    await rate_limit(f"email-change:{user.id}", EMAIL_CHANGES, EMAIL_CHANGE_WINDOW)
+    await _check_password(session, user, body.current_password)
+    if body.email.lower() == user.email.lower():
+        raise validation_error(
+            "This is already your email.", [{"loc": ["body", "email"], "message": "unchanged"}]
+        )
+    if await _find_by_email(session, body.email) is not None:
+        raise _email_taken()
+    payload = {"user_id": str(user.id), "old": user.email, "new": body.email, "asked": asked}
+    session.add(Outbox(event_type="EmailChangeRequested", aggregate_id=user.id, payload=payload))
+    await session.commit()
+    return Response(status_code=202)
+
+
+async def email_change_link(session: AsyncSession, event: Outbox) -> None:
+    """Outbox handler for EmailChangeRequested: to the new address."""
+    payload = event.payload
+    user = await session.get(User, uuid.UUID(payload["user_id"]))
+    token = change_email_token(user.id, payload["old"], payload["new"], payload["asked"])
+    link = f"{settings.frontend_url}/change-email?token={token}"
+    mail = render("change_email", name=user.full_name, link=link)
+    # Each attempt has other content (a new token), so it needs its own key (#141).
+    key = f"outbox-{event.id}-{event.attempts}"
+    await asyncio.to_thread(send_email, payload["new"], mail, idempotency_key=key)
+
+
+async def email_changed(session: AsyncSession, event: Outbox) -> None:
+    """Outbox handler for EmailChanged: to the old address, in case it was not the owner."""
+    user = await session.get(User, uuid.UUID(event.payload["user_id"]))
+    mail = render("email_changed", name=user.full_name)
+    key = f"outbox-{event.id}"
+    await asyncio.to_thread(send_email, event.payload["old"], mail, idempotency_key=key)
+
+
+@router.post("/auth/change-email/confirm", status_code=204)
+async def confirm_email_change(
+    body: VerifyEmailIn, session: AsyncSession = Depends(get_session)
+) -> Response:
+    """Public: the link may be opened on a device that is not signed in."""
+    try:
+        claims = jwt.decode(body.token, _change_email_key(), algorithms=["HS256"])
+        user_id, asked = uuid.UUID(claims["sub"]), float(claims["iat"])
+        old, new = str(claims["old"]), str(claims["new"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        raise _invalid_link() from None
+    user = await session.get(User, user_id, with_for_update=True)
+    if user is None:
+        raise _invalid_link()
+    if user.email == new:  # the link was opened twice
+        return Response(status_code=204)
+    # Whoever knew the password may have asked before the owner changed it or signed out
+    # everywhere: that ends the request, as it ends access tokens (#17).
+    ended = user.tokens_valid_after and asked < user.tokens_valid_after.timestamp()
+    if ended or user.email != old:
+        raise _invalid_link()
+    # Not to an address that bounces, or that never was confirmed: perhaps a stranger's.
+    if user.email_verified_at is not None and user.email_undeliverable_at is None:
+        payload = {"user_id": str(user.id), "old": old}
+        session.add(Outbox(event_type="EmailChanged", aggregate_id=user.id, payload=payload))
+    # Whoever reads the old mailbox must not be able to set a new password.
+    await session.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=func.now())
+    )
+    user.email, user.email_verified_at, user.email_undeliverable_at = new, func.now(), None
+    try:
+        await session.commit()
+    except IntegrityError as exc:  # someone registered it since
+        raise _email_taken() from exc
+    return Response(status_code=204)
+
+
 @router.post("/me/password", response_model=TokenOut)
 async def change_password(
     body: PasswordChangeIn,
@@ -439,9 +557,7 @@ async def change_password(
     """Changes the password and signs out every other device (#17). Returns this device's new
     token."""
     await rate_limit(f"password-change:{user.id}", PASSWORD_CHANGES, PASSWORD_CHANGE_WINDOW)
-    await session.commit()  # hand the connection back before the slow hashes
-    if not await in_hash_thread(verify_password, user.password_hash, body.current_password):
-        raise AppError(422, "WRONG_PASSWORD", "The current password is wrong.")
+    await _check_password(session, user, body.current_password)
     new_hash = await in_hash_thread(hash_password, body.new_password)
     await session.execute(
         update(User)

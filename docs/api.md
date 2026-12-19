@@ -49,7 +49,7 @@ Every error uses the same body:
 | 403 | `EMAIL_NOT_VERIFIED` | Joining a waiting room or holding seats before verifying the email |
 | 403 | `NOT_ADMITTED` | Show has the waiting room on and the admission token is missing or invalid |
 | 404 | `NOT_FOUND` | Resource does not exist, or the caller may not see it |
-| 409 | `EMAIL_TAKEN` | Email already registered |
+| 409 | `EMAIL_TAKEN` | Registering with, or changing to, an email that already has an account |
 | 409 | `SEAT_UNAVAILABLE` | A requested seat is already held or sold |
 | 409 | `SEAT_NOT_BLOCKED` | Inviting a guest to a seat that is not blocked in this show |
 | 409 | `ACTIVE_HOLD_EXISTS` | Customer already has a `HELD` or `PAYING` hold for this show |
@@ -66,8 +66,8 @@ Every error uses the same body:
 | 422 | `UNSUPPORTED_FILE` | Poster is not JPEG, PNG or WebP |
 | 422 | `FILE_TOO_LARGE` | Poster is over 5 MB |
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
-| 422 | `INVALID_VERIFICATION_TOKEN` | Email verification token is wrong, expired, or for an address the account no longer has |
-| 422 | `WRONG_PASSWORD` | `POST /me/password` with a wrong current password |
+| 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
+| 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
@@ -90,9 +90,11 @@ Every error uses the same body:
 | POST | `/auth/password-reset/confirm` | Public | US-07 |
 | POST | `/auth/verify-email` | Public | |
 | POST | `/auth/verify-email/resend` | Any user | |
+| POST | `/auth/change-email/confirm` | Public | |
 | POST | `/auth/logout-all` | Any user | |
 | GET | `/me` | Any user | US-06 |
 | PATCH | `/me` | Any user | |
+| POST | `/me/email` | Any user | |
 | POST | `/me/password` | Any user | |
 | POST | `/me/terms` | Any user | |
 | GET | `/cities` | Public | |
@@ -262,7 +264,23 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "full_name": "Nguyễn Thị Lan" }
 ```
 
-`200` with the user, as `GET /me` returns it. Only the name can be changed.
+`200` with the user, as `GET /me` returns it. Only the name can be changed here; the email has its own steps, below.
+
+### `POST /me/email`
+
+```json
+{ "email": "lan.new@example.com", "current_password": "correct horse battery" }
+```
+
+`202`. Emails a link to the **new** address, `{FRONTEND_URL}/change-email?token=...`, valid for 24 hours. Nothing changes until it is opened, so a mistyped address costs nothing: ask again. It works for an account whose first email was never verified, or bounces.
+
+`422 WRONG_PASSWORD`. `409 EMAIL_TAKEN` if another account has the address, `422 VALIDATION_ERROR` if it is the current one. `429 RATE_LIMITED` after 5 in an hour, wrong passwords included.
+
+### `POST /auth/change-email/confirm`
+
+`{ "token": "..." }`, from the link. No sign-in needed. `204`, also when the link is opened again. The account now signs in with the new address, which counts as verified, and `email_undeliverable` is cleared. Access tokens keep working; tickets and orders belong to the account, not the address. The old address is told, unless it bounces or was never verified, and password reset links sent to it stop working.
+
+`422 INVALID_VERIFICATION_TOKEN` if the token is wrong or expired, if the email changed since, or if the password was changed or every device signed out after the change was asked for. `409 EMAIL_TAKEN` if someone registered the address meanwhile.
 
 ### `POST /me/terms`
 

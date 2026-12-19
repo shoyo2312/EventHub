@@ -15,7 +15,12 @@ from sqlalchemy import ColumnElement, and_, exists, func, or_, select, tuple_, u
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.router import email_password_reset, email_verification
+from app.auth.router import (
+    email_change_link,
+    email_changed,
+    email_password_reset,
+    email_verification,
+)
 from app.auth.security import get_current_user
 from app.db import SessionLocal, get_session, rate_limit
 from app.errors import forbidden, invalid_state, not_found
@@ -399,6 +404,8 @@ HANDLERS = {
     "OrderRefunded": _email_refunded,
     "PasswordResetRequested": email_password_reset,
     "EmailVerificationRequested": email_verification,
+    "EmailChangeRequested": email_change_link,
+    "EmailChanged": email_changed,
 }
 
 
