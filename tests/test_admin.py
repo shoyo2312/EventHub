@@ -6,6 +6,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
+import pytest
 from sqlalchemy import func, select, text, update
 
 from app import worker
@@ -423,6 +424,63 @@ async def test_money_to_return_is_announced_once_per_flagged_amount(
             ("NEEDS_REFUND", late["total"]),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "steps, on_order, on_transfers",
+    [
+        pytest.param([2_500_000, "cancel"], 2_500_000, 0, id="exact"),
+        pytest.param([2_501_000, "cancel"], 2_500_000, 1_000, id="surplus"),
+        pytest.param([1_000, 2_500_000, "cancel"], 2_500_000, 1_000, id="surplus-in-two"),
+        pytest.param([2_500_000, 2_500_000, "cancel"], 2_500_000, 2_500_000, id="paid-twice"),
+        pytest.param([1_000, "cancel"], 1_000, 0, id="part-paid"),
+        # Nothing is sold, so the surplus is not flagged on its own: all of it is the order's.
+        pytest.param(["expire", "start", 2_501_000], 2_501_000, 0, id="surplus-too-late"),
+        pytest.param(
+            [2_400_000, "expire", 100_000, "accept", "cancel"], 2_400_000, 100_000, id="accepted"
+        ),
+    ],
+)
+async def test_every_dong_goes_back_exactly_once(
+    client, make_user, published, monkeypatch, steps, on_order, on_transfers
+):
+    """The admin's two queues, orders and transfers, together return what the customer sent, and
+    both emails about the order name the amount in the order's queue."""
+    no_transfers(monkeypatch)
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+
+    async def admin(path, **body) -> None:
+        r = await client.post(f"/admin/{path}", json=body, headers=admin_h)
+        assert r.status_code == 200, r.text
+
+    for step in steps:
+        if step == "expire":
+            await overdue(order["hold_id"], extensions=3)
+            await payments.reconcile_payments()
+        elif step == "start":
+            await start_show(show)
+        elif step == "accept":
+            await admin(f"orders/{order['id']}/accept", note="bank fee")
+        elif step == "cancel":
+            await admin(f"shows/{show}/cancel", reason="The singer is ill")
+        else:
+            await webhook(client, step, order["payment"]["reference"])
+
+    [row] = (await client.get("/admin/orders", headers=admin_h)).json()["items"]
+    transfers = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    assert (row["amount_received"], sum(t["refund_amount"] for t in transfers)) == (
+        on_order,
+        on_transfers,
+    )
+    assert on_order + on_transfers == sum(s for s in steps if isinstance(s, int))
+
+    reason = "SHOW_CANCELLED" if "cancel" in steps else "NEEDS_REFUND"
+    assert (reason, on_order) in await money_to_return()
+    await admin(f"orders/{order['id']}/refund", note="sent")
+    refunded = select(Outbox.payload["amount"]).where(Outbox.event_type == "OrderRefunded")
+    assert await db(refunded) == on_order
 
 
 async def test_customer_is_emailed_the_money_to_return_then_its_refund(

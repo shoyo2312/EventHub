@@ -161,7 +161,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 |---|---|---|---|
 | 110 | Đúng số tiền, trong thời hạn | ✅ `PAID`, ghế chuyển sang `SOLD`, vé được phát (đã test thật) | — |
 | 111 | Chuyển thiếu | ✅ (đã sửa) `UNDERPAID`: đơn vẫn `PENDING`, ghế vẫn giữ tới hạn thường lệ. `GET /orders/{id}` và QR chỉ đòi phần còn thiếu. Hết hạn mà vẫn thiếu thì `NEEDS_REVIEW`, nhả ghế, admin hoàn `amount_received` | — |
-| 112 | Chuyển dư, ví dụ gõ 100.000 thay vì 10.000 | ✅ (đã sửa) Đơn `PAID`, vé được phát. Giao dịch bị gắn cờ `OVERPAID`, `refund_amount` chỉ là phần dư | — |
+| 112 | Chuyển dư, ví dụ gõ 100.000 thay vì 10.000 | ✅ (đã sửa) Đơn `PAID`, vé được phát. Giao dịch bị gắn cờ `OVERPAID`, `refund_amount` chỉ là phần dư. Nếu sau đó show bị huỷ, đơn chỉ còn hoàn đúng tổng đơn, vì phần dư đã trả theo giao dịch | — |
 | 113 | Chuyển thiếu rồi chuyển thêm phần còn lại | ✅ (đã sửa) Tiền cộng dồn theo đơn, đủ thì `PAID`. Dư thì lần chuyển vượt mức bị gắn cờ `OVERPAID` | — |
 | 114 | Chuyển hai lần cho đơn đã `PAID` | ✅ Lần 2 bị `DUPLICATE_PAYMENT` và gắn cờ (đã test thật) | — |
 | 115 | Chuyển muộn: đơn đã hết hạn, ghế còn trống và chưa vượt giới hạn | ✅ Bán lại đúng các ghế đó, đơn thành `PAID` (`LATE_CONFIRMED`) | — |

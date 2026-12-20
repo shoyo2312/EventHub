@@ -240,7 +240,8 @@ async def edit_category(
 
 
 # Every order with money in it waits for a refund, and its customer hears how much: what they
-# sent, up to the total, since a surplus was already announced when it came (OVERPAID).
+# sent, without what was already announced when it came: a surplus (OVERPAID), or a transfer
+# that was one too many (DUPLICATE_PAYMENT).
 # One statement, so 5,000 orders take one round trip (3.12).
 _REFUND_ON_CANCEL = text("""
     WITH refunded AS (
@@ -255,7 +256,8 @@ _REFUND_ON_CANCEL = text("""
         'order_id', r.id,
         'amount', least(r.total, coalesce(sum(p.amount), 0)),
         'reason', 'SHOW_CANCELLED')
-    FROM refunded r LEFT JOIN payment_events p ON p.order_id = r.id
+    FROM refunded r LEFT JOIN payment_events p
+        ON p.order_id = r.id AND p.outcome <> 'DUPLICATE_PAYMENT'
     GROUP BY r.id, r.total
 """)
 
@@ -477,8 +479,8 @@ class AdminOrderOut(BaseModel):
 
 
 async def _received(session: AsyncSession, order_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """Money per order that refunding the order returns: its transfers, except
-    DUPLICATE_PAYMENT ones, which are flagged and refunded on their own."""
+    """The transfers of each order, except DUPLICATE_PAYMENT ones, which are flagged and
+    refunded on their own. An OVERPAID surplus is still in it: see _orders_out."""
     rows = await session.execute(
         select(PaymentEvent.order_id, func.sum(PaymentEvent.amount).cast(BigInteger))
         .where(
@@ -491,7 +493,17 @@ async def _received(session: AsyncSession, order_ids: list[uuid.UUID]) -> dict[u
 
 
 async def _orders_out(session: AsyncSession, orders: list[Order]) -> list[AdminOrderOut]:
-    received = await _received(session, [o.id for o in orders])
+    ids = [o.id for o in orders]
+    received = await _received(session, ids)
+    # A surplus is flagged, and refunded, on its own transfer (_payments_out): not here again.
+    overpaid = set(
+        await session.scalars(
+            select(PaymentEvent.order_id).where(
+                PaymentEvent.order_id.in_(ids), PaymentEvent.outcome == "OVERPAID"
+            )
+        )
+    )
+    received |= {o.id: o.total for o in orders if o.id in overpaid}
     fields = AdminOrderOut.model_fields.keys() - {"amount_received"}
     return [
         AdminOrderOut.model_validate(

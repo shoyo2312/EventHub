@@ -1260,6 +1260,8 @@ app.add_middleware(
 
 **19/12/2026:** khách mời cũng nhận email khi show bị huỷ (`ShowCancelled`). Chưa làm: huỷ cả sự kiện một lần (admin huỷ từng show).
 
+**20/12/2026:** sửa số tiền hoàn sau khi huỷ show (`test_every_dong_goes_back_exactly_once`). `amount_received` phía admin và email `OrderRefunded` không còn gồm phần dư `OVERPAID`, vốn được trả riêng theo giao dịch. Email báo huỷ không còn gồm giao dịch `DUPLICATE_PAYMENT`.
+
 ### 3.13 Tự sinh QR chuyển khoản
 
 🟡 · 0,5 ngày · phần thuật toán đã 🧪

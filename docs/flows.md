@@ -118,7 +118,7 @@ stateDiagram-v2
 | `NEEDS_REVIEW` | `REFUNDED` | Admin marks the money as returned | US-22 |
 | `NEEDS_REVIEW` | `RESOLVED` | Admin closes the case without a refund | US-22 |
 | `NEEDS_REFUND` | `REFUNDED` | Admin marks the money as returned | US-22 |
-| `PAID` | `NEEDS_REFUND` | An admin cancels the show with `POST /admin/shows/{id}/cancel`. The customer is emailed (`MoneyToReturn`, reason `SHOW_CANCELLED`) the amount they paid, up to the total: a surplus was already announced as `OVERPAID` | 3.12 |
+| `PAID` | `NEEDS_REFUND` | An admin cancels the show with `POST /admin/shows/{id}/cancel`. The customer is emailed (`MoneyToReturn`, reason `SHOW_CANCELLED`) the amount they paid for it. A surplus or a second transfer was already announced on its own, as `OVERPAID` or `DUPLICATE_PAYMENT` | 3.12 |
 | `PENDING` | `NEEDS_REFUND` or `EXPIRED` | The same cancel: `NEEDS_REFUND` with that email if part of the total arrived, otherwise `EXPIRED` | 3.12 |
 | `PENDING`, `EXPIRED` | `NEEDS_REFUND` | A transfer for an order of a cancelled show, whatever its amount | 3.12 |
 
