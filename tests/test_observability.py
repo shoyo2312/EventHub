@@ -60,6 +60,9 @@ async def test_a_500_is_logged_with_its_request_id(make_user, monkeypatch, caplo
     assert (r.status_code, r.json()["error"]["code"]) == (500, "INTERNAL_ERROR")
     assert "exploded" not in r.text
     assert r.headers["x-request-id"] == "req-500"
+    # Without these two a browser hides the answer, and the website sees only a network error.
+    assert r.headers["access-control-allow-origin"] == "*"
+    assert r.headers["access-control-expose-headers"] == "X-Request-ID"
     [error] = [rec for rec in caplog.records if rec.exc_info]
     assert error.request_id == "req-500"
     assert "exploded" in json.loads(observability.JsonFormatter().format(error))["exception"]

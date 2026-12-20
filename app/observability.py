@@ -164,7 +164,13 @@ class RequestMiddleware:
                     "message": "Something went wrong on our side. Please try again.",
                 }
             }
-            await JSONResponse(body, status_code=500)(scope, receive, send_tagged)
+            # By hand, because this answer is made outside CORSMiddleware: without them a browser
+            # hides it, and the website sees only a network error.
+            cors = {
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "X-Request-ID",
+            }
+            await JSONResponse(body, status_code=500, headers=cors)(scope, receive, send_tagged)
         finally:
             route = getattr(scope.get("route"), "path", None) or "(no route)"
             seconds = time.perf_counter() - started

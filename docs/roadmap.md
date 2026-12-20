@@ -1202,6 +1202,7 @@ app.add_middleware(
 **Kiểm tra.**
 - [x] `test_browsers_may_call_the_api_from_any_origin`: request `OPTIONS` được phép, `Access-Control-Allow-Origin` là `*`, **không** có `Access-Control-Allow-Credentials`.
 - [ ] Từ một trang ở tên miền bất kỳ, mở console trình duyệt và `fetch` danh sách show thành công.
+- [x] 20/12/2026, Chrome trên máy dev: trang ở origin khác đọc được mã lỗi và `X-Request-ID` của lỗi 500, và của 413, 503 do nginx tự trả (cả `Retry-After`). Trước đó lỗi 500 được tạo bên ngoài `CORSMiddleware` nên không có header CORS, frontend chỉ thấy `TypeError: Failed to fetch`.
 
 **Đạt khi** frontend chạy trọn luồng mua vé ở staging.
 

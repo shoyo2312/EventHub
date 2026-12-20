@@ -19,7 +19,7 @@ FastAPI also generates an interactive OpenAPI page at `/docs`. This document is 
 | Pagination | `?limit=20&cursor=<opaque>`. `limit` is 1–50, default 20. Responses return `{ "items": [...], "next_cursor": "..." }`, and `next_cursor` is `null` on the last page. The cursor is opaque: clients pass it back unchanged |
 | Idempotency | `POST /holds` and `POST /orders` require an `Idempotency-Key` header (1–64 characters, a new UUID per user action). Repeating a request with the same key returns the original result and creates nothing new. The same key with a different request (another show or set of seats, another hold) is `422 VALIDATION_ERROR` pointing at the header |
 | Waiting room | For shows with `queue_enabled`, `POST /holds` also requires an `Admission-Token` header (US-30, US-31) |
-| Request ID | Every response carries `X-Request-ID`: the one nginx sent, or a new one. The app's log lines for the request carry it too, so quote it when reporting a problem. Responses are `Cache-Control: no-store` unless they say otherwise |
+| Request ID | Every response carries `X-Request-ID`: the one nginx sent, or a new one. The app's log lines for the request carry it too, so quote it when reporting a problem. A browser client can read it on every answer, errors included. Responses are `Cache-Control: no-store` unless they say otherwise |
 
 ### 1.1 Errors
 

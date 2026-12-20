@@ -85,3 +85,6 @@ jobs:
             test "$(status $path)" = 404
           done
           test "$(status /health/live)" = 503 # passed on to the API, which is not running here
+          # nginx made that 503 itself: a browser may read when to retry and the request ID.
+          curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live |
+            grep -qi '^access-control-expose-headers: retry-after, x-request-id'
