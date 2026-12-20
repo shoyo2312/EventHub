@@ -615,6 +615,7 @@ class SepayApiTransfer(BaseModel):
 
 
 SEPAY_PAGE_PAUSE = 0.4  # seconds between pages: v2 allows 3 requests a second per IP
+SEPAY_PATIENCE = 120  # seconds for all the pages; then reconciliation goes on without them
 
 
 async def find_transfers(since: datetime) -> list[Transfer]:
@@ -646,7 +647,8 @@ async def find_transfers(since: datetime) -> list[Transfer]:
                 try:  # one transaction SePay sent oddly must not hide the others
                     t = SepayApiTransfer.model_validate(row)
                 except ValidationError:
-                    log.warning("SePay transaction %s could not be read; skipped", row.get("id"))
+                    which = row.get("id") if isinstance(row, dict) else type(row).__name__
+                    log.warning("SePay transaction %s could not be read; skipped", which)
                     continue
                 # Same rule as the webhook: the main account or its virtual account (#108).
                 ours = settings.bank_account_number in (t.account_number, t.va)
@@ -656,7 +658,9 @@ async def find_transfers(since: datetime) -> list[Transfer]:
                         t.reference_number, t.transaction_date, content
                     )
                     transfers.append(Transfer(t.id, t.amount_in, content, bank_reference, row))
-            if not body.get("meta", {}).get("pagination", {}).get("has_more"):
+            # `or {}`: a key sent as null is there, so a default for a missing one does not help.
+            pagination = (body.get("meta") or {}).get("pagination") or {}
+            if not pagination.get("has_more"):
                 return transfers
 
 
@@ -749,7 +753,12 @@ async def reconcile_payments() -> int:
     # extras are flagged. A SePay outage counts as "no transfer yet": holds still use up their
     # extensions and expire instead of blocking seats until SePay recovers. A transfer that
     # arrives later is still recorded by the webhook or by sweep_transfers (US-22).
-    await _record_missing(min(d.created_at for d in due))
+    try:
+        async with asyncio.timeout(SEPAY_PATIENCE):
+            await _record_missing(min(d.created_at for d in due))
+    except Exception:
+        # Whatever SePay sent, or never finished sending: the seats below do not wait for it.
+        log.exception("could not check SePay for transfers; overdue orders are handled without")
     for order_id, _, hold_id in due:
         try:  # one broken order must not keep the others' seats off sale
             async with SessionLocal() as session:

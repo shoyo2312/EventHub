@@ -12,6 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 from sqlalchemy import func, select, update
 
 from app.db import SessionLocal
@@ -394,6 +395,64 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
     await payments.reconcile_payments()
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "EXPIRED"
     assert (await statuses(client, show))[0] == "AVAILABLE"
+
+
+def sepay_answers(monkeypatch, answer) -> None:
+    """SePay's transactions API returns this, whatever page is asked for."""
+    real = httpx.AsyncClient
+    mock = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
+    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+
+
+def api_row(content, amount, reference) -> dict:
+    return {
+        "id": "0b6a0f9e",
+        "account_number": "0123456789",
+        "amount_in": amount,
+        "transaction_content": content,
+        "reference_number": reference,
+    }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param({"data": [], "meta": None}, id="meta-null"),
+        pytest.param([], id="not-an-object"),
+        pytest.param({"data": [None]}, id="transaction-null"),
+        pytest.param({"data": [api_row("\x00", 1_000, None)]}, id="postgres-cannot-store-it"),
+        pytest.param({"data": [], "meta": {"pagination": {"has_more": True}}}, id="never-ends"),
+    ],
+)
+async def test_no_answer_of_sepay_keeps_seats_off_sale(
+    client, make_user, show, monkeypatch, answer
+):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    await overdue(order["hold_id"], extensions=3)
+    sepay_answers(monkeypatch, answer)
+    monkeypatch.setattr(payments, "SEPAY_PAGE_PAUSE", 0)
+    monkeypatch.setattr(payments, "SEPAY_PATIENCE", 0.2)
+
+    await asyncio.wait_for(payments.reconcile_payments(), 5)
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "EXPIRED"
+    assert (await statuses(client, show))[0] == "AVAILABLE"
+
+
+async def test_a_transfer_is_recorded_however_odd_the_answer_around_it(
+    client, make_user, show, monkeypatch
+):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    await overdue(order["hold_id"], extensions=3)
+    transfer = api_row(order["payment"]["reference"], order["total"], "FT1")
+    sepay_answers(monkeypatch, {"data": [None, transfer], "meta": None})
+
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
 
 
 async def test_late_transfer_sells_seats_only_if_still_free(client, make_user, show, monkeypatch):

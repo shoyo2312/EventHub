@@ -434,6 +434,8 @@ curl -s -H "Authorization: Bearer $SEPAY_API_TOKEN" \
 
 - [x] Đã thử ngày 17/12/2026 với giao dịch thật 2.000đ vào VA BIDV: `id`, `transaction_date`, `account_number`, `va`, `transaction_content`, `reference_number` là chuỗi, `amount_in` là số, `meta.pagination.has_more` có mặt. `find_transfers` gọi API thật trả đúng giao dịch đó.
 
+**20/12/2026:** bước nhả ghế không còn phụ thuộc vào bước hỏi SePay. Trước đó, câu trả lời có `"meta": null`, một giao dịch `null`, ký tự NUL hay `has_more` mãi là `true` làm dừng cả lượt, và ghế của mọi đơn quá hạn bị giữ (`test_no_answer_of_sepay_keeps_seats_off_sale`). Nếu chỉ là `null`, các giao dịch khác trong câu trả lời vẫn được ghi (`test_a_transfer_is_recorded_however_odd_the_answer_around_it`).
+
 ### 1.3 Đăng nhập dồn không làm sập máy chủ
 
 🔴 🧪 · 0,25 ngày
