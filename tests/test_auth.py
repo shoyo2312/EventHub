@@ -297,6 +297,8 @@ PRODUCTION_REQUIRED = {
     "bank_account_number": "1",
     "bank_bin": "970422",
     "smtp_host": "smtp.example.com",
+    "smtp_user": "resend",
+    "smtp_password": "re_x",
     "mail_from": "EventHub <ve@mail.eventhub.example>",
     "frontend_url": "https://eventhub.example",
     "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",

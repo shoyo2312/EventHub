@@ -85,12 +85,15 @@ class Settings(BaseSettings):
     def _production_needs_real_settings(self):
         # Without these, webhooks are rejected, reconciliation expires paid orders unchecked,
         # and ticket emails are only logged, yet marked sent, or refused for an unverified sender.
+        # Without smtp_user, app/mailer.py neither logs in nor encrypts: it starts TLS to log in.
         required = (
             "sepay_webhook_secret",
             "sepay_api_token",
             "bank_account_number",
             "bank_bin",
             "smtp_host",
+            "smtp_user",
+            "smtp_password",
             "resend_webhook_secret",
             "mail_from",
             "s3_endpoint_url",

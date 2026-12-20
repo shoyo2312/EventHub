@@ -544,6 +544,7 @@ Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email
 
 **Kiểm tra.**
 - [x] `test_production_requires_real_settings`: cấu hình đủ thì khởi tạo được; bỏ từng biến một thì `ValidationError` phải nêu đúng tên biến đó.
+- [x] 20/12/2026: thêm `SMTP_USER` và `SMTP_PASSWORD`, đã có ở Phụ lục B nhưng code bỏ sót. Thiếu `SMTP_USER` thì email chứa link và mã vé được gửi không mã hoá, không đăng nhập.
 
 **Đạt khi** test đạt.
 
