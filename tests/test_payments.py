@@ -233,6 +233,15 @@ async def test_webhook_with_non_ascii_headers_is_a_401(client):
         assert r.status_code == 401
 
 
+@pytest.mark.parametrize("digits", [400, 5_000])  # too big for a float, too long for int()
+@pytest.mark.parametrize("path", ["/payments/sepay/webhook", "/webhooks/resend"])
+async def test_a_webhook_timestamp_anyone_can_forge_is_a_401(client, monkeypatch, path, digits):
+    monkeypatch.setattr(payments.settings, "resend_webhook_secret", "whsec_c2VjcmV0")
+    headers = dict.fromkeys(("X-SePay-Timestamp", "svix-timestamp"), "9" * digits)
+    r = await client.post(path, content=b"{}", headers=headers)
+    assert (r.status_code, r.json()["error"]["code"]) == (401, "INVALID_SIGNATURE")
+
+
 async def test_checkout_needs_an_active_hold(client, make_user, show):
     _, h = await make_user()
     _, other_h = await make_user()

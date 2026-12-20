@@ -376,7 +376,8 @@ SIGNATURE_MAX_AGE = 5 * 60  # seconds, as for SePay's webhook
 def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
     """Resend signs webhooks the Svix way: HMAC-SHA256 of "{id}.{timestamp}.{raw body}"."""
     msg_id, ts = headers.get("svix-id", ""), headers.get("svix-timestamp", "")
-    if not (ts.isdecimal() and abs(time.time() - int(ts)) <= SIGNATURE_MAX_AGE):
+    digits = len(ts) <= 12 and ts.isdecimal()  # as for SePay: anyone can send thousands
+    if not (digits and abs(time.time() - int(ts)) <= SIGNATURE_MAX_AGE):
         return False
     key = base64.b64decode(secret.removeprefix("whsec_"))
     mac = hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()
