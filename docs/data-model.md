@@ -64,7 +64,7 @@ erDiagram
 | `full_name` | `text` | NOT NULL | |
 | `role` | `text` | NOT NULL, CHECK in (`customer`, `organizer`, `admin`) | US-06 |
 | `email_undeliverable_at` | `timestamptz` | NULL | Set by the Resend webhook on a hard bounce, a spam complaint or a suppressed address (#142). `GET /me` shows it as `email_undeliverable` |
-| `tokens_valid_after` | `timestamptz` | NULL | Access tokens issued before this are refused. Set by a password change, a password reset and `POST /auth/logout-all` (#17) |
+| `tokens_valid_after` | `timestamptz` | NULL | Access tokens and password reset links issued before this are refused. Set by a password change, a password reset and `POST /auth/logout-all` (#17) |
 | `email_verified_at` | `timestamptz` | NULL | NULL until the customer opens the link in the verification email. Needed to queue or hold seats, to scan tickets at a gate, and to become organizer or admin. Accounts older than the column count as verified |
 | `terms_version`, `terms_accepted_at` | `text`, `timestamptz` | NULL | The version of the terms the user last accepted, and when: the proof of consent. NULL until they accept one. `GET /me` compares it with `TERMS_VERSION` as `terms_outdated` |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | `updated_at` changes when the password is reset |
@@ -80,7 +80,7 @@ Organizers are users with the `organizer` role. There is no separate `organizers
 | `token_hash` | `text` | NOT NULL, UNIQUE | SHA-256 of the token. The plain token only exists in the email, and is made when the email is sent, not stored in the outbox |
 | `expires_at` | `timestamptz` | NOT NULL | Created at plus 30 minutes (US-07) |
 | `used_at` | `timestamptz` | NULL | Set when used. A used token is rejected |
-| `created_at` | `timestamptz` | NOT NULL | |
+| `created_at` | `timestamptz` | NOT NULL | A token older than `users.tokens_valid_after` is rejected |
 
 ### 3.3 `venues`
 

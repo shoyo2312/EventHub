@@ -236,7 +236,7 @@ Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-res
 { "token": "x9F2...", "new_password": "a new long password" }
 ```
 
-`204` on success, and every device is signed out. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used.
+`204` on success, and every device is signed out. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used, or if the password was changed or every device signed out since the link was sent.
 
 ### `POST /auth/verify-email`
 

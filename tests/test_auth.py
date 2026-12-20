@@ -506,6 +506,51 @@ async def test_password_change_ends_every_other_session(client, make_user):
     assert (await client.get("/me", headers=new_h)).status_code == 401
 
 
+async def _reset_link(client, user, sent: list[str]) -> str:
+    await client.post("/auth/password-reset/request", json={"email": user.email})
+    await worker.send_emails()
+    return sent[-1]
+
+
+@pytest.mark.parametrize("secured_by", ["/me/password", "/auth/logout-all"])
+async def test_securing_the_account_ends_reset_links_sent_before(
+    client, make_user, monkeypatch, secured_by
+):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    old = await _reset_link(client, user, sent)
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    assert (await client.post(secured_by, json=body, headers=h)).is_success
+
+    confirm = {"token": old, "new_password": "someone else's password"}
+    r = await client.post("/auth/password-reset/confirm", json=confirm)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "INVALID_RESET_TOKEN")
+    confirm = {"token": await _reset_link(client, user, sent), "new_password": "one more password"}
+    assert (await client.post("/auth/password-reset/confirm", json=confirm)).status_code == 204
+
+
+async def test_a_password_change_wins_over_a_reset_link_in_use(client, make_user, monkeypatch):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    thiefs = {"token": await _reset_link(client, user, sent), "new_password": "a thief's password"}
+    hashing, go, real = asyncio.Event(), asyncio.Event(), auth_router.in_hash_thread
+
+    async def slow(function, *args):
+        if args == (thiefs["new_password"],):
+            hashing.set()
+            await go.wait()
+        return await real(function, *args)
+
+    monkeypatch.setattr(auth_router, "in_hash_thread", slow)
+    using = asyncio.create_task(client.post("/auth/password-reset/confirm", json=thiefs))
+    await asyncio.wait_for(hashing.wait(), 5)  # the link was accepted, its password not yet saved
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    assert (await client.post("/me/password", json=body, headers=h)).status_code == 200
+    go.set()
+    assert (await using).status_code == 422
+    assert (await _login(client, user.email, "a brand new password")).status_code == 200
+
+
 async def test_password_change_needs_the_current_password(client, make_user):
     _, h = await make_user()
     body = {"current_password": "not my password", "new_password": "a brand new password"}

@@ -1063,6 +1063,8 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 
 **Đạt khi** test đạt. Đổi #17, #22 thành ✅.
 
+**20/12/2026:** link đặt lại mật khẩu cũng theo `tokens_valid_after` (`test_securing_the_account_ends_reset_links_sent_before`). Trước đó, link gửi trước khi đổi mật khẩu vẫn dùng được tới hết 30 phút. Điều kiện nằm trong lệnh `UPDATE users`, nên đổi mật khẩu đúng lúc link đang được dùng thì lần đổi đó thắng (`test_a_password_change_wins_over_a_reset_link_in_use`).
+
 ### 3.6 Điều khoản và đồng ý xử lý dữ liệu
 
 🔴 · 0,25 ngày

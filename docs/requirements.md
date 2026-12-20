@@ -73,7 +73,7 @@ As a user, I want to create an account and log in so that I can buy tickets.
 
 **US-07: Reset password**
 As a user, I want to reset my password by email so that I can recover my account.
-- The reset link expires after 30 minutes and works only once.
+- The reset link expires after 30 minutes and works only once. Changing the password or signing out everywhere ends it too.
 - The response is the same whether or not the email exists, so accounts cannot be discovered.
 
 **US-08: View revenue**

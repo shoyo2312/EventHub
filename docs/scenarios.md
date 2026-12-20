@@ -26,7 +26,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
 | 15 | Gửi email reset thất bại (SMTP lỗi) | ✅ (đã sửa) Yêu cầu chỉ ghi sự kiện `PasswordResetRequested` `{user_id}` vào outbox. Worker tạo token, gửi email, và thử lại theo outbox nếu SMTP lỗi; mỗi lần thử một token mới, nên outbox không bao giờ chứa token | — |
 | 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password?token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
-| 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay | — |
+| 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay. (đã sửa) Link đặt lại mật khẩu gửi trước thời điểm đó cũng bị từ chối, kể cả khi đang được dùng đúng lúc chủ tài khoản đổi mật khẩu | Nếu kẻ gian còn đọc được hộp thư thì vẫn xin được link mới: phải bảo vệ hộp thư trước |
 
 ## 2. Token và phân quyền (`app/auth/security.py`)
 

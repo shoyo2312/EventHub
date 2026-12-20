@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -340,24 +340,35 @@ async def confirm_password_reset(
     body: ResetConfirmIn, session: AsyncSession = Depends(get_session)
 ) -> Response:
     # One conditional UPDATE: two concurrent uses of the same token cannot both succeed.
-    user_id = await session.scalar(
-        update(PasswordResetToken)
-        .where(
-            PasswordResetToken.token_hash == _token_hash(body.token),
-            PasswordResetToken.used_at.is_(None),
-            PasswordResetToken.expires_at > func.now(),
+    link = (
+        await session.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.token_hash == _token_hash(body.token),
+                PasswordResetToken.used_at.is_(None),
+                PasswordResetToken.expires_at > func.now(),
+            )
+            .values(used_at=func.now())
+            .returning(PasswordResetToken.user_id, PasswordResetToken.created_at)
         )
-        .values(used_at=func.now())
-        .returning(PasswordResetToken.user_id)
+    ).first()
+    invalid = AppError(422, "INVALID_RESET_TOKEN", "Reset link is wrong, expired or already used.")
+    if link is None:
+        raise invalid
+    new_hash = await in_hash_thread(hash_password, body.new_password)
+    # A password change or a sign-out everywhere ends older links, as it ends access tokens (#17).
+    # Checked by the UPDATE itself, so one that happens during the slow hash counts too.
+    user_id = await session.scalar(
+        update(User)
+        .where(
+            User.id == link.user_id,
+            or_(User.tokens_valid_after.is_(None), User.tokens_valid_after <= link.created_at),
+        )
+        .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
+        .returning(User.id)
     )
     if user_id is None:
-        raise AppError(422, "INVALID_RESET_TOKEN", "Reset link is wrong, expired or already used.")
-    new_hash = await in_hash_thread(hash_password, body.new_password)
-    await session.execute(
-        update(User)
-        .where(User.id == user_id)
-        .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
-    )
+        raise invalid
     # Any other outstanding links for this account stop working too.
     await session.execute(
         update(PasswordResetToken)
