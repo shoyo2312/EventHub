@@ -14,7 +14,7 @@ from app.db import SessionLocal, engine
 from app.models import Event, Order, Outbox, Seat, Show, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
-from tests.test_booking import seat_map
+from tests.test_booking import hold, seat_map
 from tests.test_catalog import CATEGORIES, VENUE, in_days, make_event, make_venue, publish
 from tests.test_payments import (
     capture_emails,
@@ -702,3 +702,29 @@ async def test_no_invitation_slips_out_while_the_show_is_being_cancelled(client,
         await admin.commit()
     r = await invite
     assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_CANCELLED")
+
+
+async def test_no_order_stays_open_when_its_show_is_cancelled_during_checkout(
+    client, make_user, published
+):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    held = (await hold(client, h, show, [seat])).json()
+    # The checkout stops just before it writes its order, and the cancel goes as far as it can.
+    async with stalled("SELECT 1 FROM hold_seats FOR UPDATE"):
+        key = {"Idempotency-Key": "k"}
+        buying = asyncio.ensure_future(
+            client.post("/orders", json={"hold_id": held["id"]}, headers=h | key)
+        )
+        await blocked_or_done(buying, 1)
+        url = f"/admin/shows/{show}/cancel"
+        cancelling = asyncio.ensure_future(
+            client.post(url, json={"reason": "The singer is ill"}, headers=admin_h)
+        )
+        await blocked_or_done(cancelling, 2)
+    bought, cancelled = await asyncio.gather(buying, cancelling)
+    assert (bought.status_code, cancelled.status_code) == (201, 200)
+    assert cancelled.json()["orders_expired"] == 1
+    order = (await client.get(f"/orders/{bought.json()['id']}", headers=h)).json()
+    assert (order["status"], order["payment"]) == ("EXPIRED", None)

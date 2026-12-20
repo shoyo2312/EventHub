@@ -1264,6 +1264,8 @@ app.add_middleware(
 
 **20/12/2026:** sửa số tiền hoàn sau khi huỷ show (`test_every_dong_goes_back_exactly_once`). `amount_received` phía admin và email `OrderRefunded` không còn gồm phần dư `OVERPAID`, vốn được trả riêng theo giao dịch. Email báo huỷ không còn gồm giao dịch `DUPLICATE_PAYMENT`.
 
+Cùng ngày: checkout cũng khoá `FOR SHARE` dòng show, như đường nhận tiền (`test_no_order_stays_open_when_its_show_is_cancelled_during_checkout`). Trước đó, khi thử 24 khách checkout gần như cùng lúc trên máy dev, 26 trên 40 lần huỷ show để lại đơn `PENDING` không bao giờ tự đóng.
+
 ### 3.13 Tự sinh QR chuyển khoản
 
 🟡 · 0,5 ngày · phần thuật toán đã 🧪

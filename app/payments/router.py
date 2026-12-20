@@ -220,9 +220,18 @@ async def create_order(
     hold = await session.get(Hold, body.hold_id)
     if hold is None or hold.user_id != user.id:
         raise not_found("Hold")
-    if await _show_cancelled(session, hold.show_id):
+    # FOR SHARE, as in _lock_order: an admin cancelling the show holds its row. So this waits for
+    # the cancel and then sees it, or the cancel waits for this order and then expires it.
+    show = (
+        await session.execute(
+            select(Show.cancelled_at, Show.starts_at)
+            .where(Show.id == hold.show_id)
+            .with_for_update(read=True)
+        )
+    ).one()
+    if show.cancelled_at is not None:
         raise show_cancelled()
-    if await _show_started(session, hold.show_id):  # held before the start, paid after
+    if show.starts_at <= datetime.now(UTC):  # held before the start, paid after
         raise invalid_state("This show has already started.")
 
     # HELD → PAYING. Competes with the cleanup job and with a second checkout on the same row.

@@ -77,7 +77,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 50 | Đổi giá hạng vé khi show đang bán | ✅ Từ lúc gửi duyệt, organizer nhận 409; chỉ admin đổi được bằng `PATCH /admin/ticket-categories/{id}`, có ghi nhật ký. Vé đã bán giữ giá cũ. Khách đang giữ ghế sẽ thấy giá mới lúc thanh toán (`total` khác `estimated_total`) | — |
 | 51 | Xoá show đã có đơn `PAID` | ✅ 409 `SHOW_HAS_SALES` | — |
 | 52 | Xoá show của sự kiện đã publish | ✅ 409, theo cùng quy tắc với việc thêm show | — |
-| 53 | Huỷ một show đã bán vé (ví dụ ca sĩ ốm) | ✅ `POST /admin/shows/{id}/cancel`, trong một transaction: đơn có tiền thành `NEEDS_REFUND` và khách nhận email `MoneyToReturn`, đơn chưa có tiền thành `EXPIRED`, khách mời nhận email `ShowCancelled`. Tiền tới sau đó đều thành `NEEDS_REFUND`. Huỷ cả sự kiện là huỷ từng show | — |
+| 53 | Huỷ một show đã bán vé (ví dụ ca sĩ ốm) | ✅ `POST /admin/shows/{id}/cancel`, trong một transaction: đơn có tiền thành `NEEDS_REFUND` và khách nhận email `MoneyToReturn`, đơn chưa có tiền thành `EXPIRED`, khách mời nhận email `ShowCancelled`. Tiền tới sau đó đều thành `NEEDS_REFUND`. (đã sửa) Khách checkout đúng lúc đó thì nhận 409 `SHOW_CANCELLED`, hoặc đơn vừa tạo thành `EXPIRED`. Huỷ cả sự kiện là huỷ từng show | — |
 | 54 | Xem doanh thu show của mình, hoặc admin xem doanh thu bất kỳ | ✅ Chỉ tính đơn `PAID`, theo giá đã chốt lúc bán | — |
 | 55 | Xem doanh thu show của người khác | ✅ 404 | — |
 

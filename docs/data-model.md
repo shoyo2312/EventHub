@@ -362,6 +362,7 @@ These are the constraints and locks that make the core features correct. Each on
 | The cleanup job expires a hold at the moment the customer checks out | Both use `UPDATE holds ... WHERE status = 'HELD'`. Only one changes the row, the other sees 0 rows | US-13, US-20 |
 | A webhook is delivered twice at the same time | `UNIQUE (provider, provider_transaction_id)` on `payment_events`. The second insert does nothing | US-21 |
 | The webhook and reconciliation record the same transfer under different SePay IDs | Unique index on `(provider, bank_reference, amount)`. The second insert does nothing | US-21, US-23 |
+| An admin cancels a show while a customer checks out or a transfer arrives | The cancel updates the show row first, and checkout and `confirm_payment` take `FOR SHARE` on it, so one waits for the other. No order is left `PENDING` or `PAID` on a cancelled show | US-20, US-21, 3.12 |
 | The same ticket is scanned at two gates | `UPDATE tickets SET checked_in_at = now() WHERE code = $1 AND checked_in_at IS NULL` | US-26 |
 | The worker issues tickets twice after a crash | `UNIQUE (show_id, seat_id)` on `tickets`, with `INSERT ... ON CONFLICT DO NOTHING` | US-24 |
 | Two workers process the same outbox event | `SELECT ... FOR UPDATE SKIP LOCKED` | US-24 |

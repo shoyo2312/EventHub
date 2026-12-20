@@ -121,7 +121,7 @@ stateDiagram-v2
 | `PENDING` | `NEEDS_REFUND` or `EXPIRED` | The same cancel: `NEEDS_REFUND` with that email if part of the total arrived, otherwise `EXPIRED` | 3.12 |
 | `PENDING`, `EXPIRED` | `NEEDS_REFUND` | A transfer for an order of a cancelled show, whatever its amount | 3.12 |
 
-Cancelling a show and a transfer for one of its orders never interleave. The cancel updates the show row first; a transfer takes `FOR SHARE` on that row before it locks the order. So either the transfer waits and then finds the show cancelled, or the cancel waits and then finds the order `PAID`. Neither leaves a `PAID` order on a cancelled show.
+Cancelling a show and a transfer for one of its orders never interleave. The cancel updates the show row first; a transfer takes `FOR SHARE` on that row before it locks the order. So either the transfer waits and then finds the show cancelled, or the cancel waits and then finds the order `PAID`. Neither leaves a `PAID` order on a cancelled show. A checkout takes the same lock: either the cancel waits and then expires its order, or the checkout waits and gets `409 SHOW_CANCELLED`. So no order stays `PENDING` on a cancelled show either.
 
 The hold and the order always change together, in the same transaction:
 
