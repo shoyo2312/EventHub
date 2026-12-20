@@ -261,12 +261,14 @@ _REFUND_ON_CANCEL = text("""
     GROUP BY r.id, r.total
 """)
 
-# Buyers of a show and the guests it invited, told that it moved.
+# Told that a show moved: its buyers, customers who saw the old time and may still pay or be
+# accepted, and the guests it invited.
 _TELL_SHOW_CHANGED = text("""
     INSERT INTO outbox (event_type, aggregate_id, payload)
     SELECT 'ShowChanged', id, jsonb_build_object(
-        'order_id', id, 'show_id', show_id, 'before', CAST(:before AS text))
-    FROM orders WHERE show_id = :show_id AND status = 'PAID'
+        'order_id', id, 'show_id', show_id, 'before', CAST(:before AS text),
+        'unpaid', status <> 'PAID')
+    FROM orders WHERE show_id = :show_id AND status IN ('PAID', 'PENDING', 'NEEDS_REVIEW')
     UNION ALL
     SELECT 'ShowChanged', id, jsonb_build_object(
         'ticket_id', id, 'show_id', show_id, 'before', CAST(:before AS text))

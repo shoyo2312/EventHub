@@ -272,11 +272,15 @@ async def _owned_show(
 
 
 async def _has_ticket_holders(session: AsyncSession, show_id: uuid.UUID) -> bool:
-    """Buyers, whose tickets may not be issued yet, or invited guests, who have no order."""
+    """Buyers, whose tickets may not be issued yet, customers whose money may be on its way or
+    came short, or invited guests, who have no order."""
     return await session.scalar(
         select(
             or_(
-                exists().where(Order.show_id == show_id, Order.status == "PAID"),
+                exists().where(
+                    Order.show_id == show_id,
+                    Order.status.in_(("PAID", "PENDING", "NEEDS_REVIEW")),
+                ),
                 exists().where(Ticket.show_id == show_id),
             )
         )
@@ -786,7 +790,9 @@ async def update_show(
         raise show_cancelled()
     if body.starts_at not in (None, show.starts_at):
         if await _has_ticket_holders(session, show_id):  # #49: they must hear, see 3.12
-            raise invalid_state("People have tickets for this show: ask an admin to move it.")
+            raise invalid_state(
+                "People have tickets for this show or are paying for them: ask an admin to move it."
+            )
         _future(body.starts_at)
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:

@@ -1169,10 +1169,64 @@ async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
     await ticketing.process_outbox()
     assert sorted(to for to, *_ in sent) == sorted([buyer.email, "guest@example.com"])
     assert all("đổi giờ" in mail.text for _, mail, *_ in sent)
+    assert all("Vé của bạn vẫn dùng được" in mail.text for _, mail, *_ in sent)
     [action] = (
         await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
     ).json()["items"]
     assert action["action"] == "reschedule_show"
+
+
+@pytest.mark.parametrize("status", ["PENDING", "NEEDS_REVIEW"])  # the second came short
+async def test_customers_still_paying_hear_that_their_show_moves(
+    client, make_user, published, monkeypatch, status
+):
+    sent = capture_emails(monkeypatch)
+    no_transfers(monkeypatch)
+    show = published["show_id"]
+    user, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    if status == "NEEDS_REVIEW":
+        await webhook(client, 1_000, order["payment"]["reference"])
+        await overdue(order["hold_id"], extensions=3)
+        await payments.reconcile_payments()
+    assert await db(select(Order.status).where(Order.id == order["id"])) == status
+    await ticketing.process_outbox()
+    sent.clear()
+
+    later = {"starts_at": in_days(45)}
+    r = await client.patch(f"/shows/{show}", json=later, headers=published["organizer"])
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    r = await client.patch(f"/admin/shows/{show}", json=later, headers=published["admin"])
+    assert r.status_code == 200, r.text
+
+    await ticketing.process_outbox()
+    [(to, mail, *_)] = sent
+    assert to == user.email
+    for body in (mail.text, mail.html):  # no ticket yet, so nothing that "still works"
+        assert "chưa thanh toán xong" in body and "Vé của bạn" not in body
+
+
+async def test_organizer_moves_a_show_nobody_is_paying_for(
+    client, make_user, published, monkeypatch
+):
+    show = published["show_id"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+
+    async def move(days) -> int:
+        body = {"starts_at": in_days(days)}
+        r = await client.patch(f"/shows/{show}", json=body, headers=published["organizer"])
+        return r.status_code
+
+    _, h = await make_user()
+    assert (await hold(client, h, show, seats[:1])).status_code == 201
+    assert await move(45) == 200  # only a hold: checking out shows the new time
+    _, h = await make_user()
+    order = await checkout(client, h, show, seats[1:2])
+    assert await move(46) == 409
+    no_transfers(monkeypatch)
+    await overdue(order["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    assert await move(46) == 200  # nobody paid in time
 
 
 async def test_funnel_counts_each_step_of_a_sale(client, make_user, published):

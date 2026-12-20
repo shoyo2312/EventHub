@@ -277,7 +277,7 @@ Events written in the same transaction as the data change, then processed by a w
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7, so ordering by `id` is ordering by time |
-| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `InvitationIssued` (email an invitation to its guest: `{ticket_id}`), `InvitationCancelled` (tell a guest it was withdrawn: `{show_id, email, name}`, because the ticket is deleted), `ShowCancelled` (tell an invited guest: `{ticket_id}`), `ShowChanged` (tell a ticket holder that an admin moved the show: `{order_id or ticket_id, show_id, before}`), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`), `PasswordResetRequested` (email a reset link: `{user_id}`), `EmailVerificationRequested` (email a verification link: `{user_id}`), `EmailChangeRequested` (email a link to the new address: `{user_id, old, new, asked}`) or `EmailChanged` (tell the old address: `{user_id, old}`) |
+| `event_type` | `text` | NOT NULL | `OrderPaid` (issue tickets), `TicketsIssued` (send the email), `InvitationIssued` (email an invitation to its guest: `{ticket_id}`), `InvitationCancelled` (tell a guest it was withdrawn: `{show_id, email, name}`, because the ticket is deleted), `ShowCancelled` (tell an invited guest: `{ticket_id}`), `ShowChanged` (tell a ticket holder, or a customer still paying, that an admin moved the show: `{order_id, unpaid, show_id, before}` or `{ticket_id, show_id, before}`), `MoneyToReturn` (tell the customer money goes back: `{order_id, amount, reason}`), `OrderRefunded` (tell them it was sent: `{order_id, amount}`), `PasswordResetRequested` (email a reset link: `{user_id}`), `EmailVerificationRequested` (email a verification link: `{user_id}`), `EmailChangeRequested` (email a link to the new address: `{user_id, old, new, asked}`) or `EmailChanged` (tell the old address: `{user_id, old}`) |
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
@@ -337,7 +337,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON venues (lower(city))` | City filter, any letter case (#28) | US-01 |
 | `ON orders (user_id, created_at, id)` | A customer's orders and tickets, newest first, with cursor `(created_at, id)` | US-25 |
 | `ON orders (status) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders | US-22 |
-| `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show, and the `SHOW_HAS_SALES` check | US-03, US-08 |
+| `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show | US-08 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
 | `ON payment_events (order_id)` | Payment history of an order | US-22 |
 | `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |

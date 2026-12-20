@@ -1266,6 +1266,8 @@ app.add_middleware(
 
 Cùng ngày: checkout cũng khoá `FOR SHARE` dòng show, như đường nhận tiền (`test_no_order_stays_open_when_its_show_is_cancelled_during_checkout`). Trước đó, khi thử 24 khách checkout gần như cùng lúc trên máy dev, 26 trên 40 lần huỷ show để lại đơn `PENDING` không bao giờ tự đóng.
 
+Cùng ngày: khách đang trả tiền cũng được tính khi đổi giờ (`test_customers_still_paying_hear_that_their_show_moves`). Đơn `PENDING` hoặc `NEEDS_REVIEW` chặn organizer đổi `starts_at`, và nhận email `ShowChanged` khi admin đổi. Trước đó chỉ đơn `PAID` được tính, nên khách chuyển tiền cho giờ cũ mà nhận vé giờ mới, không được báo.
+
 ### 3.13 Tự sinh QR chuyển khoản
 
 🟡 · 0,5 ngày · phần thuật toán đã 🧪

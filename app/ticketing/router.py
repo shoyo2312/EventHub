@@ -319,8 +319,16 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
     email, name = person
     title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
     before = datetime.fromisoformat(payload["before"])
+    # As it was when the show moved: a retry must send the same text (see _key).
+    unpaid = payload.get("unpaid", False)
     mail = render(
-        "show_changed", name=name, title=title, venue=venue, before=before, after=starts_at
+        "show_changed",
+        name=name,
+        title=title,
+        venue=venue,
+        before=before,
+        after=starts_at,
+        unpaid=unpaid,
     )
     await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
 
