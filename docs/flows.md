@@ -30,16 +30,15 @@ stateDiagram-v2
 | From | To | Triggered by | Story |
 | --- | --- | --- | --- |
 | `AVAILABLE` | `HELD` | Customer holds seats | US-10 |
-| `HELD` | `AVAILABLE` | Customer releases the hold, cleanup job, reconciliation finds no transfer, or the amount is wrong | US-12, US-13, US-22, US-23 |
+| `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, reconciliation finds no transfer, the amount is wrong, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
 | `HELD` | `SOLD` | `confirm_payment` | US-21, US-23 |
 | `AVAILABLE` | `SOLD` | `confirm_payment` for a late transfer while the seat is still free. The seats to sell come from `hold_seats`, because `show_seats.hold_id` was cleared when the hold expired | US-22 |
-
 | `AVAILABLE` | `BLOCKED` | Organizer takes the seat off sale: behind a pillar, for a camera, for a sponsor. All the seats asked for, or `409` and none: a seat someone holds is never taken from them | 3.15 |
 | `BLOCKED` | `AVAILABLE` | Organizer puts it back on sale | 3.15 |
 | `BLOCKED` | `INVITED` | Organizer issues an invitation: a ticket at price 0 with no order, emailed to the guest | 3.15 |
 | `INVITED` | `BLOCKED` | Organizer withdraws the invitation of a guest who has not come in: the ticket is deleted and the guest emailed | 3.15 |
 
-`SOLD` is final: the seat never returns to sale, because cancelling paid orders is out of scope. An `INVITED` seat is not `BLOCKED`, so unblocking cannot sell it a second time: its invitation must be withdrawn first.
+`SOLD` is final: the seat never returns to sale. A customer cannot cancel a paid order, and a cancelled show keeps its `SOLD` seats, since it sells nothing more. An `INVITED` seat is not `BLOCKED`, so unblocking cannot sell it a second time: its invitation must be withdrawn first.
 
 ---
 
@@ -160,7 +159,7 @@ stateDiagram-v2
 | `PENDING_REVIEW` | `REJECTED` | Admin rejects with a reason | US-04 |
 | `REJECTED` | `DRAFT` | Organizer edits the event | US-04 |
 
-Only `PUBLISHED` events are visible to customers. A show with any `PAID` order cannot be cancelled or deleted (409 `SHOW_HAS_SALES`).
+Only `PUBLISHED` events are visible to customers. A show with any `PAID` order or invited guest cannot be deleted (409 `SHOW_HAS_SALES`). Only an admin can cancel it (3.12).
 
 ---
 
