@@ -613,7 +613,8 @@ async def check_in_summary(
             func.count(Ticket.id).label("tickets"),
             func.count(Ticket.checked_in_at).label("checked_in"),
         )
-        .outerjoin(Ticket, Ticket.category_id == TicketCategory.id)
+        # show_id too, though the category implies it: tickets are indexed by show, not by category.
+        .outerjoin(Ticket, and_(Ticket.category_id == TicketCategory.id, Ticket.show_id == show_id))
         .where(TicketCategory.show_id == show_id)
         .group_by(TicketCategory.id, TicketCategory.name)
         .order_by(TicketCategory.id)

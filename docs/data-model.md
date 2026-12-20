@@ -316,7 +316,9 @@ Who scans tickets at the gates of one event with their own account, besides its 
 
 ## 4. Indexes
 
-Primary keys and `UNIQUE` constraints create their own indexes and are not repeated here.
+Primary keys and `UNIQUE` constraints create their own indexes and are not repeated here. `UNIQUE (show_id, seat_id)` on `tickets` also finds the tickets of one show: every query about a show's tickets names the `show_id`, even when it already names their category.
+
+A query that needs one of the `WHERE status = ...` indexes below has to carry the status in its SQL text, not as a parameter, if PostgreSQL may reuse its plan for other values.
 
 | Index | Purpose | Story |
 | --- | --- | --- |

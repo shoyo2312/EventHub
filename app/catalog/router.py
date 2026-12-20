@@ -1147,7 +1147,10 @@ async def show_revenue(
     session: AsyncSession = Depends(get_session),
 ) -> RevenueOut:
     await _reported_show(session, show_id, user)
-    paid_order_ids = select(Order.id).where(Order.show_id == show_id, Order.status == "PAID")
+    # 'PAID' written into the SQL: as a parameter, a plan PostgreSQL reuses for every show could
+    # not use ix_orders_paid_by_show, and would read every order.
+    paid = literal("PAID", literal_execute=True)
+    paid_order_ids = select(Order.id).where(Order.show_id == show_id, Order.status == paid)
     rows = await session.execute(
         select(
             TicketCategory.id,
@@ -1160,6 +1163,7 @@ async def show_revenue(
             Ticket,
             and_(
                 Ticket.category_id == TicketCategory.id,
+                Ticket.show_id == show_id,  # for the index, as in check_in_summary
                 Ticket.order_id.in_(paid_order_ids) | Ticket.order_id.is_(None),
             ),
         )

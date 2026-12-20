@@ -2173,6 +2173,8 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
 | `outbox`, `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá dòng đã xử lý quá 90 ngày |
 | Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
+| `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
+| ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
 
 **Kiểm tra.** Với mục nào đã làm: chạy lại đúng phép đo đã khiến bạn chọn nó, và `check.sql`.
 

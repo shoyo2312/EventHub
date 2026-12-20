@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import event, insert, select, text, update
 
 from app import storage
 from app.catalog import router as catalog
@@ -118,6 +118,42 @@ async def test_event_page_query_count_does_not_grow_with_shows(client, make_user
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", record)
     assert counts[0] == counts[1]
+
+
+# The plan PostgreSQL reuses whatever the show, for a statement as the app sends it.
+GENERIC_PLAN = """
+CREATE FUNCTION pg_temp.generic_plan(query text) RETURNS SETOF text LANGUAGE plpgsql AS $$
+BEGIN RETURN QUERY EXECUTE 'EXPLAIN (GENERIC_PLAN, COSTS OFF) ' || query; END $$
+"""
+
+
+async def test_reports_read_the_tickets_and_orders_of_their_show_only(client, published):
+    """Both are kept for ever, so a report that reads them all gets slower for ever."""
+    queries, plans = [], []
+
+    def record(conn, cursor, statement, *_):
+        if "JOIN tickets" in statement:
+            queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        for report in ("revenue", "check-ins/summary"):
+            url = f"/shows/{published['show_id']}/{report}"
+            assert (await client.get(url, headers=published["organizer"])).status_code == 200
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    async with engine.connect() as conn:
+        await conn.exec_driver_sql(GENERIC_PLAN)
+        # The tables of a test are so small that PostgreSQL would rather read them whole.
+        await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+        for query in queries:
+            rows = await conn.scalars(text("SELECT pg_temp.generic_plan(:query)"), {"query": query})
+            plans.append("\n".join(rows))
+        await conn.rollback()
+    revenue, summary = plans
+    assert "uq_tickets_show_id_seat_id" in revenue and "uq_tickets_show_id_seat_id" in summary
+    assert "ix_orders_paid_by_show" in revenue
 
 
 async def test_submit_needs_a_show_and_only_admins_review(client, make_user):
