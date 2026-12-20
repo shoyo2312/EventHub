@@ -91,6 +91,9 @@ async def get_optional_user(
     user = await session.get(User, user_id)
     if user is None or (user.tokens_valid_after and issued < user.tokens_valid_after.timestamp()):
         return None
+    # exp was set for the role at sign-in. After a promotion, the shorter limit of staff applies.
+    if datetime.now(UTC).timestamp() - issued > token_seconds(user.role):
+        return None
     return user
 
 

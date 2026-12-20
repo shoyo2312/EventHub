@@ -35,8 +35,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 18 | Không có token, hoặc token sai hay hết hạn, khi gọi API cần đăng nhập | ✅ 401 `UNAUTHENTICATED` | — |
 | 19 | Token hết hạn khi xem trang công khai | ✅ Được coi là khách vãng lai, không báo lỗi | — |
 | 20 | Gọi API của role khác, ví dụ customer gọi `/admin/*` | ✅ 403 `FORBIDDEN` | — |
-| 21 | Admin đổi role của user | ✅ Có hiệu lực ngay ở request kế tiếp, vì role được đọc từ DB mỗi lần | — |
-| 22 | Token hết hạn giữa lúc đang thanh toán | ✅ Token của khách sống 7 ngày, organizer và admin 12 giờ; vẫn thu hồi được ngay (#17) | — |
+| 21 | Admin đổi role của user | ✅ Có hiệu lực ngay ở request kế tiếp, vì role được đọc từ DB mỗi lần. (đã sửa) Chỉ user đã xác minh email mới lên được organizer hoặc admin, nếu không thì 409: người đăng ký trước một địa chỉ chưa chắc là chủ của nó. Hạ về customer thì luôn được | — |
+| 22 | Token hết hạn giữa lúc đang thanh toán | ✅ Token của khách sống 7 ngày, organizer và admin 12 giờ; vẫn thu hồi được ngay (#17). (đã sửa) Hạn tính theo role hiện tại, nên khách được lên organizer hoặc admin không mang theo token 7 ngày | — |
 | 23 | Admin tự hạ role của chính mình | ✅ (đã sửa) 409. Hai admin hạ role nhau cùng lúc thì một người thành công, người kia nhận 403, nên luôn còn ít nhất một admin | — |
 | 24 | Đổi customer thành organizer khi người đó đang có đơn | ✅ `GET /orders/{id}`, `/me/orders`, `/me/tickets` mở cho mọi role, vẫn chỉ trả đơn và vé của chính người gọi | — |
 

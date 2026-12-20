@@ -428,11 +428,16 @@ async def set_role(
         )
         if admin.id not in set(admins):
             raise forbidden()
+    # Whoever registered an address first may not be its owner: staff must have verified theirs.
+    # Never asked of a demotion, so power can always be taken away.
+    owner = [] if body.role == "customer" else [User.email_verified_at.is_not(None)]
     user = await session.scalar(
-        update(User).where(User.id == user_id).values(role=body.role).returning(User)
+        update(User).where(User.id == user_id, *owner).values(role=body.role).returning(User)
     )
     if user is None:
-        raise not_found("User")
+        if await session.get(User, user_id) is None:
+            raise not_found("User")
+        raise invalid_state("This user must verify their email before they get this role.")
     audit("set_role", user_id, role=body.role)
     await session.commit()
     return user

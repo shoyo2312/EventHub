@@ -204,7 +204,7 @@ Logs in. Uses the OAuth2 password form (`application/x-www-form-urlencoded`, fie
 { "access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 604800 }
 ```
 
-A customer token lasts 7 days (`JWT_EXPIRES_SECONDS`), an organizer or admin token 12 hours (`JWT_STAFF_EXPIRES_SECONDS`). Every token is refused at once after a password change, a password reset or `POST /auth/logout-all`, except by the queue poll below, which checks only the signature.
+A customer token lasts 7 days (`JWT_EXPIRES_SECONDS`), an organizer or admin token 12 hours (`JWT_STAFF_EXPIRES_SECONDS`). The limit follows the role the caller has now: a customer made organizer or admin signs in again once their last sign-in is 12 hours old. Every token is refused at once after a password change, a password reset or `POST /auth/logout-all`, except by the queue poll below, which checks only the signature.
 
 `401 INVALID_CREDENTIALS` for a wrong email or password, with the same message for both.
 
@@ -303,6 +303,8 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 ```json
 { "role": "organizer" }
 ```
+
+Only a user who verified their email can become organizer or admin, otherwise `409 INVALID_STATE`: whoever registered an address first may not be its owner. Going back to `customer` asks nothing.
 
 An admin cannot remove their own admin role (`409 INVALID_STATE`), so only another admin can, and there is always one left. Of two admins removing each other's role at once, one succeeds and the other gets `403 FORBIDDEN`.
 

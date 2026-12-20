@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -521,6 +522,55 @@ async def test_staff_sessions_are_shorter_than_customers(client, make_user, role
     assert r.json()["expires_in"] == seconds
     claims = jwt.decode(r.json()["access_token"], options={"verify_signature": False})
     assert seconds - 1 < claims["exp"] - claims["iat"] <= seconds  # exp is whole seconds
+
+
+def _issued_earlier(headers: dict, hours: int) -> dict:
+    """The same token, had the customer signed in that many hours earlier."""
+    token = headers["Authorization"].removeprefix("Bearer ")
+    claims = jwt.decode(token, options={"verify_signature": False})
+    claims |= {name: claims[name] - hours * 3600 for name in ("iat", "exp")}
+    return {"Authorization": f"Bearer {jwt.encode(claims, settings.jwt_secret)}"}
+
+
+async def test_a_promotion_brings_the_shorter_session_of_staff(client, make_user):
+    user, h = await make_user()
+    _, admin_h = await make_user("admin")
+    recent, old = _issued_earlier(h, 11), _issued_earlier(h, 13)
+    assert (await client.get("/me", headers=old)).status_code == 200  # a customer's: 7 days
+
+    r = await client.patch(f"/admin/users/{user.id}", json={"role": "admin"}, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert (await client.get("/admin/events", headers=recent)).status_code == 200
+    assert (await client.get("/admin/events", headers=old)).status_code == 401
+
+
+async def test_staff_must_have_verified_their_email(client, make_user):
+    """Whoever registered a colleague's address first may not be the colleague."""
+    _, admin_h = await make_user("admin")
+    email = "colleague@example.com"
+    body = {"email": email, "password": PASSWORD, "full_name": "Someone Else"} | TERMS
+    user_id = (await client.post("/auth/register", json=body)).json()["id"]
+
+    async def give(role, to=user_id):
+        return await client.patch(f"/admin/users/{to}", json={"role": role}, headers=admin_h)
+
+    for role in ("organizer", "admin"):
+        r = await give(role)
+        assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    token = (await _login(client, email, PASSWORD)).json()["access_token"]
+    me = await client.get("/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.json()["role"] == "customer"
+    assert (await give("admin", to=uuid.uuid4())).status_code == 404
+
+    link = {"token": auth_router.verification_token(user_id, email)}
+    assert (await client.post("/auth/verify-email", json=link)).status_code == 204
+    assert (await give("admin")).status_code == 200
+
+    # Power can always be taken away: the admins app.seed creates never verified an email.
+    async with SessionLocal() as session:
+        await session.execute(update(User).where(User.id == user_id).values(email_verified_at=None))
+        await session.commit()
+    assert (await give("customer")).status_code == 200
 
 
 def capture_verify_links(monkeypatch) -> list[str]:
