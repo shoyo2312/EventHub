@@ -2102,6 +2102,20 @@ Trên VPS các số này sẽ cao hơn. Đây **không phải** kết quả đ�
 - Khi quá tải, nghẽn nằm ở CPU của hai process API, không ở câu SQL (trung bình dưới 0,4 ms). Request lỗi là 503 do chờ kết nối DB quá 3 giây, và chỉ gặp ở lượt đầu sau khi khởi động lại. Vì vậy giữ mặc định 20, và không khởi động lại API ngay trước giờ mở bán.
 - Đã sửa: worker phát tối đa 100 đơn rồi nghỉ 2 giây dù còn đơn chờ. Nay một lượt phát tới 1.000 đơn. Ở mức 200, đo xen kẽ ba cặp: vé ra sau 2,5 giây thay vì 8,4, lâu nhất 5 giây thay vì 16. Test: `test_a_burst_of_payments_gets_tickets_in_one_run`.
 
+**Đo lại ngày 21/12/2026**, sau đợt sửa các điểm nghẽn tìm thấy khi đo tải. Cùng máy dev, cùng cụm như trên (nginx, hai API 768 MB, worker, user `eventhub_app`). Code cũ là `dab4cf2`, code mới là `88c5d5b`, hai image build từ hai commit đó và đo xen kẽ trên cùng DB:
+
+| Bài đo | Code cũ | Code mới |
+| --- | --- | --- |
+| Redis đứng 20 giây giữa lúc 900 khách mua, không bật hàng chờ | 163 lượt giữ ghế và 326 lượt xem trang sự kiện nhận 503, 737/900 khách trả được tiền | 0 lỗi, 900/900 trả được tiền; giữ ghế lâu nhất 1,2 giây, webhook p95 71 ms |
+| Postgres đứng 10 giây, 300 lượt poll mỗi giây | Poll p95 6,2 giây, p99 8,1 giây | Poll p95 1,7 ms, p99 2,3 ms; chỉ một lượt mỗi process chờ DB |
+| 5.000 người vào hàng chờ đúng giờ mở bán (4.000 vào sớm) | Lượt poll đầu sau giờ mở bán p95 2,2 giây, CPU API 93% | p95 0,73 giây, trung vị 29 ms, CPU API 61% |
+| Hai API đứng 60 giây khi 3.000 người đang chờ | 5 giây sau khi API chạy lại cho vào 1.299 người; giữ ghế p95 1,8 giây, 43 lượt giữ ghế và 16 lượt tạo đơn nhận 503 | Cho vào 392 người; giữ ghế p95 172 ms, 0 lỗi |
+| 200 lượt xem trang sự kiện đã có trong cache, khách đã đăng nhập | 199 lần đọc bảng `users` | 0 |
+
+- Huỷ show ngay sau khi đơn được trả tiền, worker chưa chạy: code cũ để lại một ghế `SOLD` không có vé, `check.sql` báo mãi; code mới phát vé (hiện là đã huỷ) và `check.sql` không tăng. Đổi `sale_starts_at` khi đang bán: cũ 200, mới 409. Show tạo qua API không gửi `queue_enabled`: cũ tắt, mới bật. Hai giao dịch khác đơn trùng mã ngân hàng và số tiền: cũ im lặng, mới có một dòng log `ERROR`.
+- Không đổi, vì không có gì để đổi: 2.000 khách cùng giữ ghế khi **tắt** hàng chờ vẫn như lần kiểm tra trước (222 người bỏ cuộc, 13% lượt giữ ghế và 6,5% webhook nhận 503, do CPU hai API chạm 100%). Cũng 2.000 khách đó khi **bật** hàng chờ, nay là mặc định: 2.000 người có vé, 0 request lỗi, p95 giữ ghế 8,8 ms. 1.000 khách mua trọn luồng: 1.000 người có vé, 0 lỗi, p95 giữ ghế 8,5 ms, tiền về tới lúc có vé 2 giây.
+- `check.sql` bằng 0 sau mọi bài, trừ đúng ghế do bài huỷ show trên code cũ để lại. Không container nào khởi động lại. Kịch bản và lệnh chạy nằm ngoài repo; số trên máy dev không dùng làm bằng chứng cho README.
+
 **Kiểm tra.**
 - [ ] Mọi ngưỡng đạt ở cả ba lần.
 - [ ] `check.sql` toàn số 0 ở cả ba lần.
