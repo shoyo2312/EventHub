@@ -1,0 +1,3 @@
+# Findings of `gitleaks git` that are not secrets (docs/roadmap.md, 0.3 and 7.3).
+# The example webhook secret published in Svix's docs, a test vector for _verify_svix.
+140e3442ce8e76bdbd6b873cc56d069bfb1fb47a:tests/test_mailer.py:generic-api-key:185

@@ -1,0 +1,6 @@
+{% set subject = "Vé mời đã được thu hồi: " ~ title %}
+Chào {{ name }},
+
+Ban tổ chức đã thu hồi vé mời của bạn cho {{ title }} tại {{ venue }}, {{ starts_at | when }}. Mã QR bạn đã nhận không còn dùng được.
+
+Nếu bạn nghĩ đây là nhầm lẫn, hãy liên hệ người đã mời bạn.

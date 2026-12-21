@@ -1,0 +1,10 @@
+{% set subject = "Đổi giờ diễn: " ~ title %}
+Chào {{ name }},
+
+{{ title }} tại {{ venue }} đổi giờ diễn từ {{ before | when }} sang {{ after | when }}.
+
+{% if unpaid %}
+Đơn của bạn chưa thanh toán xong. Nếu không thể đến vào giờ mới, đừng chuyển tiền. Nếu đã chuyển, hãy trả lời email này.
+{% else %}
+Vé của bạn vẫn dùng được như cũ, không cần làm gì thêm. Nếu không thể đến vào giờ mới, hãy trả lời email này.
+{% endif %}

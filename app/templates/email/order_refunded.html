@@ -1,0 +1,5 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="margin:0 0 16px">Chúng tôi đã chuyển lại <strong>{{ amount | vnd }}</strong> cho đơn <strong>{{ reference }}</strong> ({{ title }}).</p>
+<p style="margin:0">Nếu chưa nhận được tiền, hãy trả lời email này.</p>
+{% endblock %}

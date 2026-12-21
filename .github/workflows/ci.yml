@@ -1,0 +1,90 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: eventhub
+          POSTGRES_PASSWORD: eventhub
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U eventhub" --health-interval 2s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+    env:
+      JWT_SECRET: ci-only-secret-that-is-at-least-32-chars
+      DATABASE_URL: postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Not a service: GitHub Actions services cannot pass MinIO its `server` command.
+      - run: docker compose run --rm minio-init
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: shellcheck ops/deploy.sh
+      - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
+      - name: Models and migrations agree, and every migration can be undone
+        run: |
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: Known vulnerabilities in dependencies
+        run: uv audit --no-dev --preview-features audit-command
+      - name: OpenAPI schema, for the frontend to generate its client from
+        run: uv run python -c "import json; from app.main import app; print(json.dumps(app.openapi(), indent=2))" > openapi.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openapi
+          path: openapi.json
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t eventhub:ci .
+      - name: The image starts without a database and answers
+        run: |
+          docker run -d --name app -p 8000:8000 -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci
+          for _ in $(seq 20); do curl -fsS localhost:8000/health/live && exit 0; sleep 1; done
+          docker logs app; exit 1
+      - name: The worker's code loads in the image, with the files it reads
+        run: docker run --rm -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci python -c "import app.worker"
+      - name: The production Compose file is valid
+        env: { IMAGE_OWNER: ci, TAG: ci, TUNNEL_TOKEN: ci, MIGRATE_DATABASE_URL: ci }
+        run: |
+          touch .env.app .env.postgres .env.alloy
+          docker compose -f compose.prod.yml config -q
+      - name: nginx starts with its config and hides the internal paths
+        run: |
+          docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
+            nginx:1.30-alpine nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
+          status() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.example.com' "localhost:8080$1"; }
+          curl -s --retry 5 --retry-all-errors -H 'Host: api.example.com' localhost:8080/metrics
+          for path in /metrics /docs /redoc /openapi.json /api/v1/admin/events; do
+            test "$(status $path)" = 404
+          done
+          test "$(status /health/live)" = 503 # passed on to the API, which is not running here
+          # nginx made that 503 itself: a browser may read when to retry and the request ID.
+          curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live |
+            grep -qi '^access-control-expose-headers: retry-after, x-request-id'

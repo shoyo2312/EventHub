@@ -1,0 +1,5 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="margin:0 0 16px"><strong>{{ title }}</strong> tại {{ venue }} đổi giờ diễn từ {{ before | when }} sang <strong>{{ after | when }}</strong>.</p>
+<p style="margin:0">{{ 'Đơn của bạn chưa thanh toán xong. Nếu không thể đến vào giờ mới, đừng chuyển tiền. Nếu đã chuyển, hãy trả lời email này.' if unpaid else 'Vé của bạn vẫn dùng được như cũ, không cần làm gì thêm. Nếu không thể đến vào giờ mới, hãy trả lời email này.' }}</p>
+{% endblock %}

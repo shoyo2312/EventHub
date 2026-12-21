@@ -1,0 +1,12 @@
+{% set subject = "Vé của bạn: " ~ title %}
+Chào {{ name }},
+
+Đây là vé của bạn cho {{ title }}, {{ starts_at | when }}, tại {{ venue }}.
+Ở cổng, đưa mã QR của từng ghế cho nhân viên soát vé. Mỗi mã chỉ dùng được một lần.
+
+{% for t in tickets %}
+Vé {{ loop.index }}: ghế {{ t.seat }}, {{ t.category }}, {{ t.price | vnd if t.price else "vé mời" }}
+Mã vé: {{ t.code }}
+
+{% endfor %}
+Ảnh QR của từng vé được đính kèm email này.

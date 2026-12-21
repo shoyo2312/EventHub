@@ -1,0 +1,5 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="margin:0 0 16px">Chúng tôi sẽ chuyển lại <strong>{{ amount | vnd }}</strong> bạn đã chuyển cho đơn <strong>{{ reference }}</strong> ({{ title }}), vì {{ reason }}.</p>
+<p style="margin:0">Hãy trả lời email này, ghi rõ ngân hàng, số tài khoản và tên chủ tài khoản. Chúng tôi sẽ chuyển tiền rồi báo lại cho bạn.</p>
+{% endblock %}

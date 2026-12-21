@@ -1,0 +1,185 @@
+"""Worker: jobs never wait on each other, and parallel outbox runs never duplicate work."""
+
+import asyncio
+import contextlib
+import logging
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, select, update
+
+from app import worker
+from app.db import SessionLocal
+from app.models import Hold, Outbox, Ticket
+from app.ticketing import router as ticketing
+from tests.test_booking import hold, seat_map, statuses
+from tests.test_observability import metric
+from tests.test_payments import capture_emails, checkout, db, pay, webhook
+
+
+async def test_a_slow_job_does_not_hold_up_the_others():
+    runs = []
+
+    async def slow():
+        await asyncio.sleep(10)
+
+    async def fast():
+        runs.append(1)
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(
+            asyncio.gather(worker.run_every(slow, 0), worker.run_every(fast, 0.01)), 0.2
+        )
+    assert len(runs) >= 5
+
+
+async def test_a_failing_job_keeps_running():
+    runs = []
+
+    async def broken():
+        runs.append(1)
+        raise RuntimeError("database blip")
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(broken, 0.01), 0.1)
+    assert len(runs) >= 3
+
+
+async def test_parallel_outbox_runs_issue_and_email_each_order_once(
+    client, make_user, show, monkeypatch
+):
+    sent = capture_emails(monkeypatch)
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    for seat in seats[:4]:
+        _, h = await make_user()
+        await pay(client, await checkout(client, h, show, [seat]))
+
+    senders = 3
+    runs = await asyncio.gather(
+        worker.issue_tickets(), *(worker.send_emails() for _ in range(senders))
+    )
+    # the emails of the tickets issued above
+    runs += await asyncio.gather(*(worker.send_emails() for _ in range(senders)))
+    assert sum(runs) == 8  # 4 OrderPaid, then 4 TicketsIssued
+    assert await db(select(func.count()).select_from(Ticket)) == 4
+    assert len(sent) == 4
+    assert len({to for to, *_ in sent}) == 4  # one email per customer
+
+
+async def test_a_burst_of_payments_gets_tickets_in_one_run(client, monkeypatch):
+    """After a run the worker pauses, so whatever a run leaves behind waits for the next one."""
+
+    async def issue(session, event):
+        pass
+
+    monkeypatch.setitem(ticketing.HANDLERS, "OrderPaid", issue)
+    async with SessionLocal() as session:
+        session.add_all(
+            Outbox(event_type="OrderPaid", aggregate_id=uuid.uuid4(), payload={})
+            for _ in range(250)
+        )
+        await session.commit()
+    assert await worker.issue_tickets() == 250
+
+
+async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, show, monkeypatch):
+    """Twelve emails are queued, more than there are senders, and each takes a second to send.
+    Seats of an expired hold go back on sale, and a new payment gets its tickets, at once."""
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    _, h = await make_user()
+    earlier = await checkout(client, h, show, seats[:1])
+    await pay(client, earlier)
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(processed_at=func.now()))
+        session.add_all(
+            Outbox(
+                event_type="TicketsIssued",
+                aggregate_id=uuid.UUID(earlier["id"]),
+                payload={"order_id": earlier["id"]},
+                next_attempt_at=datetime.now(UTC) - timedelta(minutes=1),
+            )
+            for _ in range(12)
+        )
+        await session.commit()
+    _, other = await make_user()
+    expired = (await hold(client, other, show, seats[1:2])).json()["id"]
+    async with SessionLocal() as session:
+        past = datetime.now(UTC) - timedelta(seconds=1)
+        await session.execute(update(Hold).where(Hold.id == expired).values(expires_at=past))
+        await session.commit()
+    _, buyer = await make_user()
+    paid = await checkout(client, buyer, show, seats[2:3])
+    await pay(client, paid)
+    monkeypatch.setattr(ticketing, "send_email", lambda *args, **kwargs: time.sleep(1))
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.main(), 0.8)
+    assert (await statuses(client, show))[1] == "AVAILABLE"
+    tickets = select(func.count()).where(Ticket.order_id == uuid.UUID(paid["id"]))
+    assert await db(tickets) == 1
+
+
+async def test_only_a_successful_run_marks_the_worker_alive(tmp_path, monkeypatch):
+    """Docker reads the age of this file to tell whether the worker is still running."""
+    alive = tmp_path / "worker-alive"
+    monkeypatch.setattr(worker, "ALIVE_FILE", alive)
+
+    async def broken():
+        raise RuntimeError("database blip")
+
+    async def fine():
+        return 0
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(broken, 0.01), 0.05)
+    assert not alive.exists()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(fine, 0.01), 0.05)
+    assert alive.exists()
+    assert metric("worker_job_last_success_timestamp_seconds", job="fine") > time.time() - 60
+    assert metric("worker_job_last_success_timestamp_seconds", job="broken") == 0
+
+
+async def test_worker_measures_what_needs_attention(client):
+    assert (await webhook(client, 50_000, "no order reference")).status_code == 200  # UNMATCHED
+    async with SessionLocal() as session:
+        session.add(
+            Outbox(event_type="X", aggregate_id=uuid.uuid4(), payload={}, failed_at=func.now())
+        )
+        await session.commit()
+
+    await worker.measure()
+
+    assert metric("outbox_failed") == 1
+    assert metric("payments_flagged") == 1
+    assert metric("orders_flagged") == 0
+    assert metric("sales_invariant_violations", check="outbox events given up on") == 1
+    assert metric("sales_invariant_violations", check="seats with two tickets") == 0
+
+
+async def test_seats_waiting_for_their_tickets_raise_no_alarm(
+    client, make_user, show, monkeypatch, caplog
+):
+    """Seats are sold with the payment, and the worker issues their tickets seconds later. An
+    alarm meaning "stop the sale" (roadmap 5.5) must not go off during every sale."""
+    monkeypatch.setattr(worker, "_reported", {})
+    caplog.set_level(logging.ERROR, logger="eventhub.worker")
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    await pay(client, await checkout(client, h, show, seats[:2]))  # no tickets yet
+
+    await worker.measure()
+    assert metric("sales_invariant_violations", check="sold seats without a ticket") == 0
+
+    # As if the worker had skipped them, as it did for an order of a cancelled show.
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(processed_at=func.now()))
+        await session.commit()
+    await worker.measure()
+    await worker.measure()  # not fixed yet: reported once, or Sentry's monthly quota goes in days
+
+    assert metric("sales_invariant_violations", check="sold seats without a ticket") == 2
+    assert [r.getMessage() for r in caplog.records if r.name == "eventhub.worker"] == [
+        "check.sql: 2 sold seats without a ticket. Stop the sale: roadmap D.5"
+    ]
