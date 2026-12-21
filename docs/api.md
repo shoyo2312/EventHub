@@ -576,13 +576,13 @@ Joins the queue. Calling it again returns the same number. Customers who join be
 { "status": "WAITING", "position": 4120, "poll_after_ms": 5000 }
 ```
 
-Before on-sale time `position` is left out, since numbers are not drawn yet. `poll_after_ms` is about half the expected wait, between 1 and 10 seconds.
+Before on-sale time `position` is left out, since numbers are not drawn yet, and `poll_after_ms` is the time left plus up to 3 seconds at random, so that early joiners do not all poll at the same second. Their numbers are drawn together, so polling a little later costs no place. After on-sale time `poll_after_ms` is about half the expected wait. Either way it is between 1 and 10 seconds.
 
 ```json
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }
 ```
 
-Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
+Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
 
 `404` if the token is not the caller's, or the queue was lost (join again).
 

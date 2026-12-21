@@ -139,6 +139,25 @@ async def test_admitted_at_a_fixed_rate_then_can_hold(client, make_user, queued,
     assert r.status_code == 401
 
 
+async def test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once(
+    client, make_user, queued, monkeypatch
+):
+    monkeypatch.setattr(settings, "queue_admit_per_second", 1)
+    users = [(await make_user())[1] for _ in range(16)]
+    tokens = [(await _join(client, h, queued))["queue_token"] for h in users]
+    await _rewind_queue(queued, 120)  # nobody could poll for two minutes
+    assert (await _status(client, users[15], tokens[15]))["position"] == 1  # 15 let in, not 16
+
+
+async def test_early_joiners_do_not_all_poll_at_on_sale_time(client, make_user, queued):
+    await _set_show(queued, sale_starts_at=datetime.now(UTC) + timedelta(seconds=5))
+    _, h = await make_user()
+    token = (await _join(client, h, queued))["queue_token"]
+    waits = [(await _status(client, h, token))["poll_after_ms"] for _ in range(20)]
+    assert 4_000 <= min(waits) and max(waits) <= 8_000
+    assert max(waits) - min(waits) > 1_000  # spread over 3 seconds after on-sale time
+
+
 async def test_used_up_admission_sends_you_to_the_back(client, make_user, queued, monkeypatch):
     monkeypatch.setattr(settings, "queue_admit_per_second", 1)
     a_user, a = await make_user()

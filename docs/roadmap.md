@@ -2139,6 +2139,10 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Lượt poll không còn kiểm tra vai trò: queue token chỉ được cấp cho khách đã xác minh email, và token đó ghi tên họ.
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
 
+**21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
+- Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây, dài hơn 10 giây tối đa giữa hai lượt poll, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
+- Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Nay hẹn thêm 0 tới 3 giây ngẫu nhiên (`test_early_joiners_do_not_all_poll_at_on_sale_time`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
+
 ### 6.4 Tách trạng thái ghế khỏi sơ đồ ghế
 
 🟡 · 1 ngày

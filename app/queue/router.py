@@ -26,6 +26,7 @@ from app.models import Event, Show, User
 from app.schemas import LocalDatetime
 
 ADMISSION_MINUTES = 10
+EARLY_POLL_SPREAD_MS = 3000
 # Its own key, so a queue or admission token can never pass as an access token.
 _KEY = settings.jwt_secret + ":waiting-room"
 
@@ -63,11 +64,13 @@ local function open()
 end
 
 -- Moves serving forward at `rate` per second, never past the last number given out, so a
--- burst of joiners after a quiet spell is still let in at the fixed rate.
+-- burst of joiners after a quiet spell is still let in at the fixed rate. Counts at most 15
+-- seconds since the last move, more than the 10 a client waits between polls: after an outage
+-- nobody could poll through, that many are let in at once, not everyone due meanwhile.
 local function advance()
   local s = tonumber(redis.call('GET', serving) or '0')
   local l = tonumber(redis.call('GET', last) or tostring(now))
-  s = math.min(s + (now - l) * rate, tonumber(redis.call('GET', seq) or '0'))
+  s = math.min(s + math.min(now - l, 15) * rate, tonumber(redis.call('GET', seq) or '0'))
   redis.call('SET', serving, tostring(s))
   redis.call('SET', last, tostring(now))
   return s
@@ -250,7 +253,10 @@ async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user
         raise not_found("Queue entry")
     if len(result) == 1:  # joined early, numbers are drawn at on-sale time
         until_sale = (show.sale_starts_at - datetime.now(UTC)).total_seconds()
-        return StatusOut(status="WAITING", poll_after_ms=_clamp_ms(until_sale * 1000))
+        # Up to 3 seconds late, at random: else everyone who joined early polls at the very same
+        # second. Numbers are drawn for all of them at once, so polling later costs no place.
+        wait_ms = until_sale * 1000 + secrets.randbelow(EARLY_POLL_SPREAD_MS)
+        return StatusOut(status="WAITING", poll_after_ms=_clamp_ms(wait_ms))
     if len(result) == 2:
         position = int(result[0]) - int(result[1])
         # About half the expected wait: often enough to notice the turn, no more.
