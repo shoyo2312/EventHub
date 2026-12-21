@@ -184,7 +184,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev; còn tạo Environments trên GitHub và thử ở staging
 - [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; còn đo k6 trong lúc thêm index ở staging
-- [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪
+- [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; còn bucket R2 và diễn tập ở staging, trên VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
@@ -1789,6 +1789,15 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres_new:/var/lib/
 ```
 
 Sau đó trỏ volume `postgres` trong compose sang volume mới (`postgres: { name: eventhub-prod_postgres_new, external: true }`), khởi động, rồi làm theo [D.6](#d6-khôi-phục-dữ-liệu) để đối soát lại với SePay. **Giữ volume cũ** tới khi chắc chắn.
+
+**Diễn tập ngày 21/12/2026** trên máy dev, bằng đúng `ops/postgres/` của repo và các lệnh ở trên, với MinIO có TLS thay cho R2:
+- **Lỗi tìm thấy:** `stanza-create` thất bại với `role "postgres" does not exist`. pgBackRest kết nối bằng user `postgres`, mà image tạo `POSTGRES_USER`, ở đây là `eventhub`. Làm đúng theo các bước trên VPS cũng sẽ hỏng ở đây, và không có bản sao lưu nào. Đã sửa: `pg1-user=eventhub` trong `pgbackrest.conf`. Lần thử ngày 13/12 chạy trong một bản clone tạm, không trên file của repo.
+- Dữ liệu là bản chép của `eventhub_bench`: 553 MB, 202.000 đơn, 400.000 vé. Sao lưu đầy đủ mất 3 giây.
+- Ghi thêm 10 dòng sau bản sao lưu, lấy mốc thời gian, ghi thêm 5 dòng, rồi xoá hết vé. Không ép đẩy WAL: chờ 70 giây để `archive_timeout=60` tự đẩy, như ở production.
+- Khôi phục về mốc bằng lệnh `restore` ở trên, vào volume mới, rồi trỏ compose sang volume đó: đúng 202.000 đơn, 400.000 vé, 10 dòng ghi trước mốc còn đủ, 5 dòng ghi sau mốc không có. DB nhận ghi bình thường.
+- Từ lúc xoá tới lúc DB nhận ghi lại: 74 giây, trong đó 70 giây là cố ý chờ WAL. Riêng phần khôi phục khoảng 4 giây. Đây **không** phải RTO thật: R2 ở xa, dữ liệu thật lớn hơn, và còn thời gian người phát hiện sự cố.
+- File trên kho đã được mã hoá: `backup.info` bắt đầu bằng `Salted__`, `pgbackrest info` báo `cipher: aes-256-cbc`.
+- Chỉ khác lệnh ở trên một chỗ: `docker run` của bước khôi phục cần thêm `--network` để gặp MinIO trong mạng của Docker. R2 nằm trên internet nên không cần.
 
 **Kiểm tra.** Bản sao lưu chưa từng khôi phục thử thì coi như chưa có.
 - [ ] Trên staging: ghi lại số đơn và giờ hiện tại, xoá bảng `tickets`, khôi phục về trước đó một phút. Số vé và số đơn khớp.
