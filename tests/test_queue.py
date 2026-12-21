@@ -209,7 +209,14 @@ async def test_waiting_on_redis_keeps_no_database_connection(
     monkeypatch.setattr(queue_router, "_JOIN", note)
     assert (await hold(client, h, queued, [str(uuid.uuid4())])).status_code == 403
     assert (await client.post(f"/shows/{queued}/queue", headers=h)).status_code == 200
-    assert in_use == [0, 0]
+
+    # Public pages read PostgreSQL first, then write the cache: the connection goes back before.
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    monkeypatch.setattr(redis_client, "set", note)
+    event_id = (await client.get("/shows")).json()["items"][0]["event"]["id"]
+    for path in (f"/events/{event_id}", f"/shows/{queued}/seats", f"/shows/{queued}/seats/status"):
+        assert (await client.get(path, headers=h)).status_code == 200, path
+    assert in_use == [0] * 6
 
 
 async def test_a_silent_redis_costs_a_call_one_second(monkeypatch):

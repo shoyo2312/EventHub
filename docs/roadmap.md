@@ -649,8 +649,9 @@ class Audit:
 - Mỗi lệnh Redis chờ tối đa 1 giây (`socket_timeout`, `socket_connect_timeout` trong `app/db.py`). Test: `test_a_silent_redis_costs_a_call_one_second`, dùng một server nhận kết nối mà không trả lời.
 - `POST /holds` đếm giới hạn tần suất theo token, **trước** khi đọc DB.
 - `POST /shows/{id}/queue` trả kết nối DB về pool trước khi gọi script Redis.
+- Danh sách show, trang sự kiện, sơ đồ ghế và trạng thái ghế đọc DB rồi mới ghi cache: `cache_put` và `cached` đóng session trước khi ghi. Chỗ này tìm thấy khi chuẩn bị bài đo Redis treo, sau commit đầu.
 
-Test `test_waiting_on_redis_keeps_no_database_connection` đếm kết nối DB đang bị giữ lúc gọi Redis ở hai luồng này: phải bằng 0. Thời gian chờ lấy kết nối từ pool Redis vẫn là 5 giây: khi CPU đầy, request xếp hàng chờ kết nối lâu hơn bình thường dù Redis vẫn khoẻ, và hạ xuống 1 giây sẽ làm hàng chờ trả 503 oan.
+Test `test_waiting_on_redis_keeps_no_database_connection` đếm kết nối DB đang bị giữ lúc gọi Redis ở các luồng này: phải bằng 0. Thời gian chờ lấy kết nối từ pool Redis vẫn là 5 giây: khi CPU đầy, request xếp hàng chờ kết nối lâu hơn bình thường dù Redis vẫn khoẻ, và hạ xuống 1 giây sẽ làm hàng chờ trả 503 oan.
 
 ### 1.10 Dùng lại Idempotency-Key cho yêu cầu khác phải báo lỗi
 

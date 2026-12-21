@@ -92,9 +92,16 @@ async def cache_get(key: str, stale_ok: int = 0) -> Response | None:
     return None if raw is None else _public(raw, stale_ok)
 
 
-async def cache_put(key: str, data: Any, stale_ok: int = 0) -> Response:
+async def cache_put(
+    key: str, data: Any, stale_ok: int = 0, session: AsyncSession | None = None
+) -> Response:
     """Stores data for CACHE_TTL_SECONDS and returns it as the response. Only for data that
-    anyone may see: Cloudflare keeps the response too (see _public)."""
+    anyone may see: Cloudflare keeps the response too (see _public).
+
+    `session`, the one data was read with, is closed first, so its connection is back in the
+    pool before Redis is called: a Redis that hangs would keep it a second (see redis_client)."""
+    if session is not None:
+        await session.close()
     raw = to_json(data)
     if settings.cache_ttl_seconds > 0:
         try:
@@ -107,17 +114,20 @@ async def cache_put(key: str, data: Any, stale_ok: int = 0) -> Response:
 _building: dict[str, asyncio.Task[bytes]] = {}
 
 
-async def cached(key: str, build: Callable[[], Awaitable[Any]]) -> Response:
+async def cached(
+    key: str, build: Callable[[], Awaitable[Any]], session: AsyncSession | None = None
+) -> Response:
     """The cached response, or build()'s result, shared by every request that misses meanwhile.
 
     Not for endpoints that query PostgreSQL first (get_optional_user does): the waiting requests
-    could hold every pooled connection while build() needs one."""
+    could hold every pooled connection while build() needs one. `session`, the one build()
+    reads with, is closed before the cache is written, as in cache_put."""
     if hit := await cache_get(key):
         return hit
     if (task := _building.get(key)) is None:
 
         async def run() -> bytes:
-            return (await cache_put(key, await build())).body
+            return (await cache_put(key, await build(), session=session)).body
 
         task = _building[key] = asyncio.create_task(run())
         task.add_done_callback(lambda _: _building.pop(key))

@@ -431,7 +431,7 @@ async def list_shows(
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
     page = Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
-    return await cache_put(key, page, STALE_OK)
+    return await cache_put(key, page, STALE_OK, session)
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -458,7 +458,7 @@ async def get_event(
     )
     if event.status != "PUBLISHED":
         return detail
-    return await cache_put(f"event:{event_id}", detail, STALE_OK)
+    return await cache_put(f"event:{event_id}", detail, STALE_OK, session)
 
 
 class SeatOut(BaseModel):
@@ -494,7 +494,7 @@ async def seat_map(
 ) -> Response | dict:
     # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
     try:
-        return await cached(f"seats:{show_id}", lambda: _public_seat_map(session, show_id))
+        return await cached(f"seats:{show_id}", lambda: _public_seat_map(session, show_id), session)
     except AppError:  # not published: only its organizer and admins see it, never from the cache
         # Asked only now: as a dependency, every customer's token would cost a query (see cached).
         user = await get_optional_user(token, session)
@@ -565,7 +565,7 @@ class SeatStatusOut(BaseModel):
 async def seat_status(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Response:
     """Only what changes while customers pick seats: 20 KB for 20,000 seats, against 2.7 MB for
     the full map, which a page loads once."""
-    return await cached(f"seat-status:{show_id}", lambda: _seat_status(session, show_id))
+    return await cached(f"seat-status:{show_id}", lambda: _seat_status(session, show_id), session)
 
 
 async def _seat_status(session: AsyncSession, show_id: uuid.UUID) -> dict:
