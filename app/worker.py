@@ -71,8 +71,14 @@ _ATTENTION = select(
 )
 
 
+# Each check as last measured: a problem not fixed yet is logged once, not every minute, which would
+# use up Sentry's monthly quota in days. A restarted worker logs it again.
+_reported: dict[str, int] = {}
+
+
 async def measure() -> int:
-    """Sets the gauges the dashboards and alerts read. Changes nothing, so it logs nothing."""
+    """Sets the gauges the dashboards and alerts read. Wrong sales data is also logged as an error,
+    so Sentry raises the alert without Grafana (roadmap 5.5)."""
     async with SessionLocal() as session:
         counts = (await session.execute(_ATTENTION)).mappings().one()
         checks = (await session.execute(CHECKS)).all()
@@ -80,6 +86,10 @@ async def measure() -> int:
         observability.ATTENTION[name].set(value)
     for problem, value in checks:
         observability.INVARIANTS.labels(problem).set(value)
+        # Each event given up on logged its own error, and stopping the sale sends no email.
+        if problem != "outbox events given up on" and value > _reported.get(problem, 0):
+            log.error("check.sql: %d %s. Stop the sale: roadmap D.5", value, problem)
+        _reported[problem] = value
     return 0
 
 

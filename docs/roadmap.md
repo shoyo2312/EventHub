@@ -192,7 +192,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong; còn tạo project Sentry và thử ở staging
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · nhịp tim của đối soát xong (code và test); còn tạo Uptime Monitor và thử hai cảnh báo ở staging
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
-- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴
+- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · cảnh báo dữ liệu bán vé sai qua Sentry xong (code và test); còn đặt các cảnh báo và gây thử từng sự cố ở staging
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
@@ -1985,7 +1985,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 | 🔴 | API không trả lời | Uptime hỏng 3 lần liên tiếp | [D.1](#d1-api-không-trả-lời) |
 | 🔴 | Đối soát ngừng chạy | Cron Monitor lỡ 3 nhịp | [D.2](#d2-worker-ngừng-chạy) |
 | 🔴 | Lỗi mới | Sentry: lỗi lần đầu xuất hiện | Đọc báo cáo |
-| 🔴 | Dữ liệu bán vé sai | `sales_invariant_violations > 0`. Chưa có 5.4 thì cho worker ghi `log.error`, Sentry sẽ báo | [D.5](#d5-dữ-liệu-bán-vé-sai). **Dừng bán** |
+| 🔴 | Dữ liệu bán vé sai | `sales_invariant_violations > 0`, trừ dòng `outbox events given up on` (đã có cảnh báo email tồn đọng). Không cần Grafana: worker ghi `log.error` khi một dòng tăng lên, và Sentry báo như một lỗi mới | [D.5](#d5-dữ-liệu-bán-vé-sai). **Dừng bán** |
 | 🟡 | Nhiều lỗi 5xx | Trên 1% trong 5 phút | [D.1](#d1-api-không-trả-lời) |
 | 🟡 | Chậm | p95 của `POST /holds` trên 1 giây trong 5 phút | [D.3](#d3-hệ-thống-chậm-trong-lúc-bán) |
 | 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
@@ -1994,6 +1994,10 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 | 🟡 | Sắp hết đĩa | Còn dưới 20% | Dọn image cũ, tăng đĩa |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` | [D.8](#d8-redis-hỏng-hoặc-đầy) |
 | 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc WAL không đẩy được quá 10 phút | Chạy `pgbackrest check`, xem lại token R2 |
+
+**Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
+- `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
+- Lúc viết code, tìm ra một báo động giả. Dòng `sold seats without a ticket` lớn hơn 0 trong **mọi** đợt bán: ghế thành `SOLD` cùng lúc với thanh toán, còn vé do worker phát vài giây sau từ sự kiện `OrderPaid`. Cảnh báo `> 0` với lời dặn "dừng bán" sẽ kêu đúng lúc bán đông nhất. Dòng này giờ bỏ qua ghế có sự kiện `OrderPaid` đang chờ xử lý. Ghế vẫn bị đếm nếu sự kiện đã xử lý mà không có vé, như lỗi huỷ show đã sửa ở [3.12](#312-huỷ-show-và-đổi-giờ-diễn), hoặc nếu sự kiện đã bỏ cuộc. Test: `test_seats_waiting_for_their_tickets_raise_no_alarm`. Với `check.sql` cũ, test thấy 2 ghế "sai" ngay sau khi trả tiền.
 
 **Kiểm tra.** Gây từng sự cố 🔴 trên staging và xác nhận điện thoại báo.
 
@@ -2683,7 +2687,7 @@ Các file này được chép tự động từ bản đã chạy thử hoặc �
 
 ### C.8 Kiểm tra dữ liệu
 
-Ở [`ops/load/check.sql`](../ops/load/check.sql) (bước [6.1](#61-kịch-bản-mở-bán-bằng-k6)). Mỗi dòng là một bất biến và phải bằng 0, dù bài đo đã làm gì.
+Ở [`ops/load/check.sql`](../ops/load/check.sql) (bước [6.1](#61-kịch-bản-mở-bán-bằng-k6)). Mỗi dòng là một bất biến và phải bằng 0, dù bài đo đã làm gì. Ghế vừa bán mà worker chưa kịp phát vé không bị tính ([5.5](#55-cảnh-báo)). Worker chạy file này mỗi phút và báo lên Sentry khi một dòng tăng.
 
 ### C.9 Báo cáo
 

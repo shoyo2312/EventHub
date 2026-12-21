@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -155,3 +156,30 @@ async def test_worker_measures_what_needs_attention(client):
     assert metric("orders_flagged") == 0
     assert metric("sales_invariant_violations", check="outbox events given up on") == 1
     assert metric("sales_invariant_violations", check="seats with two tickets") == 0
+
+
+async def test_seats_waiting_for_their_tickets_raise_no_alarm(
+    client, make_user, show, monkeypatch, caplog
+):
+    """Seats are sold with the payment, and the worker issues their tickets seconds later. An
+    alarm meaning "stop the sale" (roadmap 5.5) must not go off during every sale."""
+    monkeypatch.setattr(worker, "_reported", {})
+    caplog.set_level(logging.ERROR, logger="eventhub.worker")
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    await pay(client, await checkout(client, h, show, seats[:2]))  # no tickets yet
+
+    await worker.measure()
+    assert metric("sales_invariant_violations", check="sold seats without a ticket") == 0
+
+    # As if the worker had skipped them, as it did for an order of a cancelled show.
+    async with SessionLocal() as session:
+        await session.execute(update(Outbox).values(processed_at=func.now()))
+        await session.commit()
+    await worker.measure()
+    await worker.measure()  # not fixed yet: reported once, or Sentry's monthly quota goes in days
+
+    assert metric("sales_invariant_violations", check="sold seats without a ticket") == 2
+    assert [r.getMessage() for r in caplog.records if r.name == "eventhub.worker"] == [
+        "check.sql: 2 sold seats without a ticket. Stop the sale: roadmap D.5"
+    ]
