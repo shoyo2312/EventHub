@@ -435,18 +435,20 @@ async def list_shows(
 @router.get("/events/{event_id}", response_model=EventDetail)
 async def get_event(
     event_id: uuid.UUID,
-    user: User | None = Depends(get_optional_user),
+    token: str | None = Depends(oauth2_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> EventDetail:
     # Only published events are cached, and those look the same to everyone.
     if hit := await cache_get(f"event:{event_id}", STALE_OK):
         return hit
     event = await session.get(Event, event_id)
-    # Admins see unpublished events too, so they can check shows and prices before approving.
-    can_see_draft = user is not None and (
-        user.role == "admin" or (event is not None and user.id == event.organizer_id)
-    )
-    if event is None or (event.status != "PUBLISHED" and not can_see_draft):
+    if event is not None and event.status != "PUBLISHED":
+        # Asked only now: as a dependency, every customer's token would cost a query.
+        user = await get_optional_user(token, session)
+        # Admins see unpublished events too, so they can check shows and prices before approving.
+        if user is None or (user.role != "admin" and user.id != event.organizer_id):
+            event = None
+    if event is None:
         raise not_found("Event")
     detail = EventDetail(
         **EventOut.model_validate(event).model_dump(),

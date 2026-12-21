@@ -241,6 +241,26 @@ async def test_public_pages_are_cached_briefly(client, make_user, published, mon
     assert (await client.get(f"/events/{draft_id}")).status_code == 404
 
 
+async def test_a_cached_event_page_costs_signed_in_customers_no_query(
+    client, make_user, published, monkeypatch
+):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    _, h = await make_user()
+    event_id = (await client.get("/shows")).json()["items"][0]["event"]["id"]
+    assert (await client.get(f"/events/{event_id}")).status_code == 200  # now cached
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        assert (await client.get(f"/events/{event_id}", headers=h)).status_code == 200
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert statements == []
+
+
 async def test_only_public_pages_may_be_cached(client, published, monkeypatch):
     monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
     show, org_h = published["show_id"], published["organizer"]
