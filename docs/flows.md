@@ -197,9 +197,9 @@ sequenceDiagram
     end
 
     W->>DB: Take OrderPaid from outbox FOR UPDATE SKIP LOCKED
-    W->>DB: Insert one ticket per row in hold_seats, add TicketsIssued to outbox, mark OrderPaid processed
+    W->>DB: Insert one ticket per row in hold_seats (even if the show was cancelled since), add TicketsIssued to outbox, mark OrderPaid processed
     W->>DB: Take TicketsIssued from outbox FOR UPDATE SKIP LOCKED
-    W->>E: Send the ticket email
+    W->>E: Send the ticket email, if the order is still PAID
     W->>DB: Mark TicketsIssued processed
 ```
 

@@ -1279,6 +1279,8 @@ Cùng ngày: checkout cũng khoá `FOR SHARE` dòng show, như đường nhận 
 
 Cùng ngày: khách đang trả tiền cũng được tính khi đổi giờ (`test_customers_still_paying_hear_that_their_show_moves`). Đơn `PENDING` hoặc `NEEDS_REVIEW` chặn organizer đổi `starts_at`, và nhận email `ShowChanged` khi admin đổi. Trước đó chỉ đơn `PAID` được tính, nên khách chuyển tiền cho giờ cũ mà nhận vé giờ mới, không được báo.
 
+**21/12/2026:** đơn vừa trả tiền mà worker chưa kịp phát vé thì vẫn được phát vé sau khi show bị huỷ, hiện là vé đã huỷ, và không gửi email vé (`test_an_order_paid_just_before_its_show_is_cancelled_still_gets_its_tickets`). Trước đó worker bỏ qua đơn không còn `PAID`, nên ghế `SOLD` không có vé mãi mãi. `check.sql` báo "sold seats without a ticket" mỗi phút, tức cảnh báo "Dừng bán" kêu giả cho tới khi có người sửa tay.
+
 ### 3.13 Tự sinh QR chuyển khoản
 
 🟡 · 0,5 ngày · phần thuật toán đã 🧪

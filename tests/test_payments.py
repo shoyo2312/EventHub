@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select, update
 
+from app import worker
 from app.db import SessionLocal
 from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket
 from app.payments import router as payments
@@ -1122,6 +1123,28 @@ async def test_cancelling_a_show_sends_each_order_where_it_belongs(
     assert [(a["action"], a["details"]) for a in actions] == [
         ("cancel_show", {"reason": "Ca sĩ ốm", "orders_to_refund": 2, "orders_expired": 1})
     ]
+
+
+async def test_an_order_paid_just_before_its_show_is_cancelled_still_gets_its_tickets(
+    client, make_user, published, monkeypatch
+):
+    """Else its sold seats have no ticket, and check.sql raises the alarm every minute."""
+    sent = capture_emails(monkeypatch)
+    show = published["show_id"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await pay(client, order)  # the worker has not issued its tickets yet
+    url = f"/admin/shows/{show}/cancel"
+    r = await client.post(url, json={"reason": "Ca sĩ ốm"}, headers=published["admin"])
+    assert r.json()["orders_to_refund"] == 1
+    await ticketing.process_outbox()
+
+    [ticket] = (await client.get("/me/tickets", headers=h)).json()["items"]
+    assert ticket["cancelled_at"] is not None
+    # Told that the money goes back, never sent tickets for a show that will not happen.
+    assert [mail.text.count("suất diễn đã bị huỷ") for _, mail, *_ in sent] == [1]
+    async with SessionLocal() as session:
+        assert {n for _, n in await session.execute(worker.CHECKS)} == {0}
 
 
 async def test_transfers_arriving_while_a_show_is_cancelled_never_end_paid(

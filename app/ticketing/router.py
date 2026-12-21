@@ -158,8 +158,9 @@ async def order_tickets(session: AsyncSession, order_id: uuid.UUID) -> list[Tick
 async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
     payload = event.payload
     order = await session.get(Order, uuid.UUID(payload["order_id"]))
-    if order.status != "PAID":  # its show was cancelled before the worker got here
-        return
+    # Issued even if its show was cancelled before the worker got here, and the order now waits
+    # for a refund: its seats were sold to it, so they have tickets, shown as cancelled. The
+    # email goes only to a PAID order (_email_tickets).
     seats = (
         await session.execute(
             select(HoldSeat.show_id, HoldSeat.seat_id, HoldSeat.price, ShowSeat.category_id)
