@@ -9,6 +9,7 @@ import pytest
 from redis.asyncio import BlockingConnectionPool, Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import event, update
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import db
 from app.booking import router as booking_router
@@ -371,6 +372,29 @@ async def test_redis_outage_degrades_only_the_waiting_room(client, make_user, sh
     r = await client.post(f"/shows/{show}/queue", headers=h)
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+
+async def test_polls_go_on_with_the_old_copy_of_the_show_while_postgresql_is_busy(
+    client, make_user, queued, monkeypatch
+):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 2)
+    _, h = await make_user()
+    token = (await _join(client, h, queued))["queue_token"]
+    await _status(client, h, token)  # the show is read and kept
+    show_id = uuid.UUID(queued)
+
+    async def busy(*args):
+        raise PoolTimeoutError("every connection is in use")
+
+    def expire():
+        queue_router._polled[show_id] = (0, queue_router._polled[show_id][1])
+
+    monkeypatch.setattr(queue_router, "_find_published", busy)
+    expire()
+    await _status(client, h, token)  # 200, not 503
+    expire()
+    async with queue_router._polled_lock:  # another poll is reading the show: no waiting
+        await asyncio.wait_for(_status(client, h, token), timeout=1)
 
 
 async def test_polling_does_not_read_postgresql(client, make_user, queued, monkeypatch):

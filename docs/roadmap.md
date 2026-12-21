@@ -2143,6 +2143,8 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây, dài hơn 10 giây tối đa giữa hai lượt poll, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
 - Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Nay hẹn thêm 0 tới 3 giây ngẫu nhiên (`test_early_joiners_do_not_all_poll_at_on_sale_time`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
 
+Cùng ngày: DB bận thì lượt poll dùng tạm thông tin show đã có (`test_polls_go_on_with_the_old_copy_of_the_show_while_postgresql_is_busy`). Trước đó, khi bản trong RAM hết hạn, mọi lượt poll của process xếp hàng chờ một lượt đọc DB. Lượt đó lỗi thì không lưu gì, nên từng lượt sau lần lượt đọc lại và đều nhận 503. Nay một lượt đọc, các lượt khác trả ngay từ bản cũ. Đọc lỗi thì giữ bản cũ thêm `CACHE_TTL_SECONDS`. Chỉ khi chưa từng có bản nào thì mới trả lỗi.
+
 ### 6.4 Tách trạng thái ghế khỏi sơ đồ ghế
 
 🟡 · 1 ngày

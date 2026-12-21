@@ -7,6 +7,7 @@ positions, never seats, because holds are decided by PostgreSQL.
 """
 
 import asyncio
+import logging
 import secrets
 import time
 import uuid
@@ -16,6 +17,7 @@ import jwt
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import token_user_id, verified_customer
@@ -31,6 +33,7 @@ EARLY_POLL_SPREAD_MS = 3000
 _KEY = settings.jwt_secret + ":waiting-room"
 
 router = APIRouter(tags=["queue"])
+log = logging.getLogger("eventhub")
 
 # KEYS: num (hash user -> number), pre (set of users who joined before on-sale), seq (last
 # number given out; exists once the sale is open), serving (float), last (time serving was
@@ -195,18 +198,28 @@ async def _find_published(session: AsyncSession, show_id: uuid.UUID) -> Show | N
 
 # Polls are the one load that grows with the number of people waiting, so they read neither
 # the user nor the show from PostgreSQL. Each process keeps the show CACHE_TTL_SECONDS, and
-# one request refreshes it while the others wait. A show cancelled or unpublished meanwhile
-# keeps answering polls that long; POST /holds reads PostgreSQL and refuses it.
+# one request refreshes it while the others answer from the old copy, or wait if there is
+# none. A show cancelled or unpublished meanwhile keeps answering polls that long;
+# POST /holds reads PostgreSQL and refuses it. If PostgreSQL is too busy to answer, polls
+# keep the old copy: the queue lives in Redis, and only holds need the database.
 _polled: dict[uuid.UUID, tuple[float, Show | None]] = {}
 _polled_lock = asyncio.Lock()
 
 
 async def _polled_show(show_id: uuid.UUID) -> Show:
     if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
+        if hit is not None and _polled_lock.locked():
+            return _open(hit[1])  # being read by another request
         async with _polled_lock:
             if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
-                async with SessionLocal() as session:
-                    show = await _find_published(session, show_id)
+                try:
+                    async with SessionLocal() as session:
+                        show = await _find_published(session, show_id)
+                except (SQLAlchemyError, OSError):
+                    if hit is None:
+                        raise
+                    log.warning("Show %s could not be read; polls go on with the old copy", show_id)
+                    show = hit[1]
                 hit = _polled[show_id] = (time.monotonic() + settings.cache_ttl_seconds, show)
     return _open(hit[1])
 
