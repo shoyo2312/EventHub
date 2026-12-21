@@ -1798,6 +1798,7 @@ Sau đó trỏ volume `postgres` trong compose sang volume mới (`postgres: { n
 - Từ lúc xoá tới lúc DB nhận ghi lại: 74 giây, trong đó 70 giây là cố ý chờ WAL. Riêng phần khôi phục khoảng 4 giây. Đây **không** phải RTO thật: R2 ở xa, dữ liệu thật lớn hơn, và còn thời gian người phát hiện sự cố.
 - File trên kho đã được mã hoá: `backup.info` bắt đầu bằng `Salted__`, `pgbackrest info` báo `cipher: aes-256-cbc`.
 - Chỉ khác lệnh ở trên một chỗ: `docker run` của bước khôi phục cần thêm `--network` để gặp MinIO trong mạng của Docker. R2 nằm trên internet nên không cần.
+- **Lỗi tìm thấy ở staging, 21/12/2026:** với R2 thật, `stanza-create` báo `[095] unable to verify certificate`. Image Postgres không có `ca-certificates`, vì gói này chỉ là gợi ý của `pgbackrest` và bị `--no-install-recommends` bỏ qua. Buổi diễn tập không thấy lỗi, vì MinIO dùng chứng chỉ riêng. Đã thêm gói vào `ops/postgres/Dockerfile`; CI build image này và gọi một kho S3 công khai bằng khoá giả: phải nhận 403, không phải lỗi chứng chỉ.
 
 **Kiểm tra.** Bản sao lưu chưa từng khôi phục thử thì coi như chưa có.
 - [ ] Trên staging: ghi lại số đơn và giờ hiện tại, xoá bảng `tickets`, khôi phục về trước đó một phút. Số vé và số đơn khớp.
