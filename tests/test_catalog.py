@@ -328,9 +328,17 @@ async def test_poster_upload_checks_content_and_size(client, make_user):
     assert got.status_code == 200 and got.content == png
     assert got.headers["content-type"] == "image/png"
 
-    # A text file renamed to .jpg is still rejected.
-    r = await client.post(url, files={"file": ("p.jpg", b"hello", "image/jpeg")}, headers=org_h)
-    assert r.json()["error"]["code"] == "UNSUPPORTED_FILE"
+    # A text file renamed to .jpg is still rejected. So are an SVG and a page named .png: served
+    # from the media domain, either could run a script (roadmap 7.3).
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    page = b"<!DOCTYPE html><html><script>alert(1)</script></html>"
+    for name, data, kind in [
+        ("p.jpg", b"hello", "image/jpeg"),
+        ("p.svg", svg, "image/svg+xml"),
+        ("p.png", page, "image/png"),
+    ]:
+        r = await client.post(url, files={"file": (name, data, kind)}, headers=org_h)
+        assert r.json()["error"]["code"] == "UNSUPPORTED_FILE", name
 
     big = b"\xff\xd8\xff" + b"\x00" * (5 * 1024 * 1024)
     r = await client.post(url, files={"file": ("big.jpg", big, "image/jpeg")}, headers=org_h)

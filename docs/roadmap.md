@@ -205,7 +205,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 7: Ra mắt** (3 ngày, cộng thời gian chờ)
 - [ ] [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) Kiểm chứng SePay bằng tiền thật 🔴
 - [ ] [7.2](#72-pháp-lý-và-kế-toán) Pháp lý và kế toán 🔴
-- [ ] [7.3](#73-rà-soát-bảo-mật) Rà soát bảo mật 🔴
+- [ ] [7.3](#73-rà-soát-bảo-mật) Rà soát bảo mật 🔴 · phần làm được trong repo xong (quyền theo `{id}`, token, upload, thư viện, bí mật trong git); còn các ô phải làm trên production
 - [ ] [7.4](#74-diễn-tập-sự-cố) Diễn tập sự cố 🔴
 - [ ] [7.5](#75-bán-thử) Bán thử 🔴
 - [ ] [7.6](#76-ngày-mở-bán-lớn) Ngày mở bán lớn 🔴
@@ -2328,14 +2328,14 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 
 - [ ] **Cổng mở:** `nmap -Pn -p- <IP>` chỉ thấy 22.
 - [ ] **TLS:** https://www.ssllabs.com/ssltest đạt A trở lên.
-- [ ] **Thư viện:** `uv audit --no-dev --preview-features audit-command` không có lỗ hổng (ngày 13/12/2026: 73 gói, sạch).
+- [x] **Thư viện:** `uv audit --no-dev --preview-features audit-command` không có lỗ hổng (ngày 13/12/2026: 73 gói, sạch; ngày 21/12/2026: 80 gói, sạch). CI chạy lệnh này ở mỗi lần push.
 - [ ] **Image:** `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:<digest> image --severity HIGH,CRITICAL --ignore-unfixed <image>` không có gì. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
-- [ ] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch).
+- [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài.
 - [ ] **Quyền DB:** app không đổi được cấu trúc bảng, không chạy được lệnh trên máy chủ ([4.2](#42-compose-cho-production)).
 - [x] **Xem dữ liệu của người khác:** với mỗi endpoint có `{id}`, có một test gọi bằng tài khoản khác và nhận 404 hoặc 403. Liệt kê từng endpoint và tên test vào một bảng; dòng nào trống thì viết thêm test. **Đã làm ngày 21/12/2026:** bảng là `ROUTES` trong `tests/test_access.py`, đủ 45 endpoint. Mỗi endpoint được gọi bằng organizer khác, khách khác, nhân viên soát vé, và cả organizer của show với những thứ của khách và của admin, luôn kèm body hợp lệ để lỗi 422 không che mất kiểm tra quyền (`test_no_one_reaches_what_is_not_theirs`). `test_every_endpoint_with_an_id_has_a_row` làm CI hỏng khi có endpoint mới mà chưa có dòng. Đã thử ngược: bỏ kiểm tra chủ sự kiện, chủ hold, chủ đơn hoặc quyền admin thì test hỏng. Token hàng chờ có hai lớp bảo vệ, chỉ bỏ cả hai thì mới lộ.
-- [ ] **Token:** token hết hạn, token sửa một ký tự, token `alg: none`, token hàng chờ dùng làm token đăng nhập đều nhận 401.
-- [ ] **Upload:** file SVG, file HTML đổi đuôi thành `.png`, ảnh 6 MB đều bị từ chối.
-- [ ] **Giới hạn tần suất:** lần đăng nhập sai thứ 11 nhận 429, đúng từ một IP thật.
+- [x] **Token:** token hết hạn, token sửa một ký tự, token `alg: none`, token hàng chờ dùng làm token đăng nhập đều nhận 401. `test_forged_expired_and_borrowed_tokens_do_not_sign_in` thử thêm token ký bằng khoá khác và token xác minh email. Đã thử ngược: bỏ kiểm tra hạn, hoặc bỏ kiểm tra chữ ký, thì test hỏng.
+- [x] **Upload:** file SVG, file HTML đổi đuôi thành `.png`, ảnh 6 MB đều bị từ chối. `test_poster_upload_checks_content_and_size`: loại ảnh đoán theo nội dung tệp, không theo tên hay `Content-Type`, và mọi tệp trên 5 MB nhận `FILE_TOO_LARGE`. Đã thử ngược: để hàm đoán loại nhận mọi tệp thì test hỏng.
+- [ ] **Giới hạn tần suất:** lần đăng nhập sai thứ 11 nhận 429, đúng từ một IP thật. Đã có test (`test_wrong_passwords_block_that_ip_but_not_the_account_owner`); còn thử qua nginx và Cloudflare ở production.
 - [ ] **Làm sập bằng đăng nhập:** gửi 100 request đăng nhập cùng lúc từ một máy. Không container nào khởi động lại ([1.3](#13-đăng-nhập-dồn-không-làm-sập-máy-chủ)).
 - [ ] **CodeQL và Dependabot** trên GitHub không còn cảnh báo mở.
 - [ ] Nhờ **một người khác** thử phá trong nửa ngày.

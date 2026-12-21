@@ -86,6 +86,32 @@ async def test_me_requires_valid_token(client):
     assert r.status_code == 401
 
 
+async def test_forged_expired_and_borrowed_tokens_do_not_sign_in(client, make_user):
+    """Roadmap 7.3. Each is a token someone could hold or make without the user's password."""
+    from app.queue.router import _sign
+
+    user, h = await make_user()
+    assert (await client.get("/me", headers=h)).status_code == 200
+    token = h["Authorization"].removeprefix("Bearer ")
+    head, body, signature = token.split(".")
+    now = datetime.now(UTC)
+    claims = {"sub": str(user.id), "iat": now.timestamp(), "exp": now + timedelta(hours=1)}
+    bad = {
+        "expired": jwt.encode(
+            claims | {"exp": now - timedelta(seconds=1)}, settings.jwt_secret, algorithm="HS256"
+        ),
+        # One character of the signature changed. Not the last: its low bits are padding.
+        "edited": ".".join([head, body, signature[:5] + "AB"[signature[5] == "A"] + signature[6:]]),
+        "unsigned": jwt.encode(claims, None, algorithm="none"),
+        "signed with another key": jwt.encode(claims, "x" * 32, algorithm="HS256"),
+        "waiting room": _sign({"typ": "queue", "sub": str(user.id), "show": str(uuid.uuid4())}),
+        "email verification": auth_router.verification_token(user.id, user.email),
+    }
+    for name, forged in bad.items():
+        r = await client.get("/me", headers={"Authorization": f"Bearer {forged}"})
+        assert r.status_code == 401, name
+
+
 def capture_reset_links(monkeypatch) -> list[str]:
     """Reset tokens from the emails the worker sends, after checking where each link goes."""
     tokens = []
