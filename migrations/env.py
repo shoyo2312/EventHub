@@ -66,6 +66,10 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # A migration waiting for a table's lock makes every query on that table wait behind it:
+        # better it fails and the deploy stops (docs/data-model.md, section 8). Migrations run as
+        # the owner, whose role sets no limit.
+        connect_args={"server_settings": {"lock_timeout": "3s"}},
     )
 
     async with connectable.connect() as connection:

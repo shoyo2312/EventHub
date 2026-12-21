@@ -434,3 +434,30 @@ class Hold(Base):
 Because `id` comes from the database, it is only known after `session.flush()`. SQLAlchemy reads it back with `RETURNING` automatically.
 
 Use the `postgres:18` image in Docker Compose. `uuidv7()` does not exist in earlier versions.
+
+---
+
+## 8. Migration rules
+
+`ops/deploy.sh` migrates **before** it replaces the containers, so for a few seconds the old code runs on the new schema. Going back to the previous release ([roadmap 4.6](roadmap.md#46-deploy-tự-động-và-quay-lui)) keeps the new schema. Every migration must leave a database the previous release still works with, and must not hold up customers' queries while it runs.
+
+1. **Expand, then contract.** Renaming or dropping a column takes three releases: add the new column and write both; read the new one; drop the old one.
+2. **A new column allows NULL or has a default.** A constant default, or `now()`, rewrites nothing. A volatile one such as `uuidv7()` rewrites the whole table under an exclusive lock.
+3. **A migration gives up on a lock after 3 seconds.** `migrations/env.py` connects with `lock_timeout = 3s`. If a long transaction holds a lock the migration needs, the migration fails, none of it is kept, and `deploy.sh` stops before replacing a container: deploy again later. Without the limit the migration would wait, and every query on that table would queue behind it. Migrations connect as the database owner, which has no `statement_timeout`.
+4. **Indexes on large tables are built concurrently**: `holds`, `hold_seats`, `show_seats`, `orders`, `payment_events`, `outbox`, `tickets`, `users`. Autogenerate does not write this, so edit the file:
+
+   ```python
+   def upgrade() -> None:
+       with op.get_context().autocommit_block():
+           # The build waits for transactions older than itself; that wait blocks no query.
+           op.execute("SET lock_timeout = 0")
+           op.create_index("ix_orders_...", "orders", ["..."], postgresql_concurrently=True)
+           op.execute("SET lock_timeout = '3s'")
+   ```
+
+   With the 3-second limit, the build fails whenever a transaction older than it is still open, such as the worker's while it sends an email (measured on 21/12/2026). A build that fails leaves an `INVALID` index, and the next run stops on its name. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, remove it with `DROP INDEX CONCURRENTLY`, and deploy again. Do not pass `if_not_exists=True`: it would skip the broken index and leave the table without a working one. `downgrade()` drops indexes the same way.
+5. **New constraints on large tables take two steps.** `ADD CONSTRAINT ... NOT VALID` is instant: it checks new rows only. `VALIDATE CONSTRAINT` then reads the whole table but blocks no writes. Run it inside an `autocommit_block()` or in a later release: Alembic runs all pending migrations of a deploy in one transaction, so the first step's exclusive lock would last through the second. For `SET NOT NULL`, which reads the whole table under an exclusive lock, add and validate `CHECK (column IS NOT NULL) NOT VALID` first; PostgreSQL then trusts it and skips the read.
+6. **No release with a migration from 24 hours before a sale until it ends.** A release without one can still go out.
+7. **A deployed migration file is never deleted or edited**, even when its commit is reverted. The database records its revision, and Alembic refuses to run without that file. Undo it with a new migration.
+
+The migrations up to `362f64ba5e4d` were written before these rules. Four build indexes on large tables without `CONCURRENTLY`: `a3f19c5e7b24` on `hold_seats`, `c81d4e6f2a95` on `payment_events`, `7052d3820487` on `orders`, and `c73b9c88ad2b` on `outbox` and `users`. `d8b5f1cbac75` adds a `CHECK` to `hold_seats` without `NOT VALID`. They are safe only because staging and production start with empty tables. Do not copy them.

@@ -183,7 +183,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev; còn tạo Environments trên GitHub và thử ở staging
-- [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴
+- [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; còn đo k6 trong lúc thêm index ở staging
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
@@ -1717,25 +1717,34 @@ Staging chạy trên máy ở nhà thì GitHub Actions không SSH thẳng vào �
 
 **Vì sao.** Migration chạy **trước** khi thay container, nên trong vài giây code cũ chạy với DB mới. Nếu bản mới hỏng và phải quay về bản cũ thì tình trạng đó kéo dài. DB mới phải luôn dùng được với code cũ.
 
-**Cách làm.** Thêm mục "Quy tắc migration" vào `data-model.md`:
+**Cách làm.** Đã ghi thành mục 8 "Migration rules" trong `data-model.md` (21/12/2026). Tóm tắt:
 
 1. **Thêm trước, xoá sau.** Đổi tên hay xoá cột cần ba lần deploy: thêm cột mới và ghi cả hai; chuyển sang đọc cột mới; xoá cột cũ.
 2. **Cột mới phải có giá trị mặc định hoặc cho phép NULL.**
-3. **Index trên bảng lớn** (`holds`, `hold_seats`, `show_seats`, `orders`, `payment_events`, `outbox`, `tickets`) phải tạo không khoá:
+3. **Index trên bảng lớn** (`holds`, `hold_seats`, `show_seats`, `orders`, `payment_events`, `outbox`, `tickets`, `users`) phải tạo không khoá:
 
 ```python
 def upgrade() -> None:
     with op.get_context().autocommit_block():
-        op.create_index("ix_...", "orders", ["..."], postgresql_concurrently=True, if_not_exists=True)
+        # The build waits for transactions older than itself; that wait blocks no query.
+        op.execute("SET lock_timeout = 0")
+        op.create_index("ix_orders_...", "orders", ["..."], postgresql_concurrently=True)
+        op.execute("SET lock_timeout = '3s'")
 ```
 
-4. **Mỗi migration mở đầu bằng** `op.execute("SET lock_timeout = '3s'")`. Thà migration thất bại còn hơn chặn mọi giao dịch.
+4. **Migration bỏ cuộc sau 3 giây chờ khoá.** `migrations/env.py` đặt `lock_timeout = 3s` cho mọi kết nối của migration, nên không file nào phải tự viết. Thà migration thất bại còn hơn chặn mọi giao dịch.
 5. **Không deploy có migration** từ 24 giờ trước tới khi kết thúc một đợt mở bán.
-6. Ràng buộc mới trên bảng lớn: `ADD CONSTRAINT ... NOT VALID` trước, `VALIDATE CONSTRAINT` sau.
+6. Ràng buộc mới trên bảng lớn: `ADD CONSTRAINT ... NOT VALID` trước, `VALIDATE CONSTRAINT` sau, trong `autocommit_block()` hoặc ở lần deploy sau. Alembic chạy mọi migration của một lần deploy trong cùng một transaction, nên khoá của bước đầu sẽ kéo dài sang bước sau.
 7. **Không bao giờ xoá một file migration đã deploy**, kể cả khi `git revert` ([4.6](#46-deploy-tự-động-và-quay-lui)).
 
+**Chạy thử ngày 21/12/2026**, trên Postgres 18 ở máy dev:
+- Một transaction giữ khoá đọc trên `users`, rồi chạy `alembic downgrade -1` (cần `ALTER TABLE users`): migration bỏ cuộc sau 3 giây với `lock timeout`, DB vẫn ở `head`. Trước khi sửa, migration ở CI và production không có giới hạn này và sẽ chờ mãi; ở dev nó thừa hưởng 5 giây từ role `eventhub`.
+- Bản mẫu ban đầu ở trên dùng `if_not_exists=True` và giữ 3 giây cho cả lúc tạo index. Chạy thử thì hỏng: `CREATE INDEX CONCURRENTLY` phải chờ mọi transaction cũ hơn nó (như transaction worker giữ lúc gửi email), và với 3 giây thì nó thất bại, để lại một index `INVALID`. Lần chạy lại với `if_not_exists=True` sẽ bỏ qua index hỏng đó. Vì thế trong khối autocommit đặt `lock_timeout = 0`: lúc chờ, nó không chặn đọc hay ghi.
+- Migration mẫu ở trên, chạy thật bằng Alembic trong lúc một transaction cũ còn mở: chờ 7 giây rồi xong, index hợp lệ, `downgrade` xoá được.
+
 **Kiểm tra.**
-- [ ] CI lùi toàn bộ migration về `base` rồi tiến lại (đã có ở 2.2).
+- [x] CI lùi toàn bộ migration về `base` rồi tiến lại (đã có ở 2.2).
+- [x] `test_migrations_give_up_on_a_lock_after_3_seconds`: mọi kết nối của migration có `lock_timeout = 3s`.
 - [ ] Trên staging, chạy bài k6 trong lúc migration thêm một index vào `orders`: p95 của `POST /orders` không đổi.
 
 **Đạt khi** quy tắc đã ghi vào `data-model.md`, và hai migration index hiện có được ghi chú là chỉ an toàn khi bảng còn nhỏ.
