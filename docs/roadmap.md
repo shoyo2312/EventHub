@@ -205,7 +205,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 7: Ra mắt** (3 ngày, cộng thời gian chờ)
 - [ ] [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) Kiểm chứng SePay bằng tiền thật 🔴
 - [ ] [7.2](#72-pháp-lý-và-kế-toán) Pháp lý và kế toán 🔴
-- [ ] [7.3](#73-rà-soát-bảo-mật) Rà soát bảo mật 🔴 · phần làm được trong repo xong (quyền theo `{id}`, token, upload, thư viện, bí mật trong git); còn các ô phải làm trên production
+- [ ] [7.3](#73-rà-soát-bảo-mật) Rà soát bảo mật 🔴 · phần làm được trong repo xong (quyền theo `{id}`, token, upload, thư viện, bí mật trong git); quét image trên máy dev: sạch, trừ alloy (chờ bản mới) và `gosu` (ngoại lệ: không gọi tới code lỗi); còn các ô phải làm trên production
 - [ ] [7.4](#74-diễn-tập-sự-cố) Diễn tập sự cố 🔴
 - [ ] [7.5](#75-bán-thử) Bán thử 🔴
 - [ ] [7.6](#76-ngày-mở-bán-lớn) Ngày mở bán lớn 🔴
@@ -2373,7 +2373,14 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 - [ ] **Cổng mở:** `nmap -Pn -p- <IP>` chỉ thấy 22.
 - [ ] **TLS:** https://www.ssllabs.com/ssltest đạt A trở lên.
 - [x] **Thư viện:** `uv audit --no-dev --preview-features audit-command` không có lỗ hổng (ngày 13/12/2026: 73 gói, sạch; ngày 21/12/2026: 80 gói, sạch). CI chạy lệnh này ở mỗi lần push.
-- [ ] **Image:** `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:<digest> image --severity HIGH,CRITICAL --ignore-unfixed <image>` không có gì. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
+- [ ] **Image:** `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:<digest> image --severity HIGH,CRITICAL --ignore-unfixed <image>` không có gì, với cả sáu image trong `compose.prod.yml`. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
+  - **21/12/2026, máy dev.** Trivy 0.77.0 (`sha256:6c905f47…7f54a36`, cùng digest ở Docker Hub và GHCR), quét file của `docker save` bằng `--input` thay vì cho Trivy mở `docker.sock`. Image app và Postgres build từ HEAD, trên base image mới nhất (19/12).
+    - App: 5 lỗi, đều ở bản pip có sẵn trong base image (`pip/_vendor`: urllib3 2.7.0, msgpack 1.1.2, setuptools 70.3.0). `.venv` của app sạch, khớp `uv audit`. Đã gỡ pip khỏi image chạy: còn 0. Image vẫn qua hai bước kiểm tra của CI.
+    - nginx: bản alpine có 9 lỗi ở busybox, bản Debian `nginx:1.30` không có lỗi nào, cùng nginx 1.30.9 và cùng module. Đã đổi sang bản Debian, cả trong CI; bước kiểm tra nginx của CI cho kết quả như cũ.
+    - cloudflared: 9 lỗi ở 2026.12.0, 0 ở 2026.12.2. alloy: 10 lỗi ở v1.22.1, 3 ở v1.23.0; `alloy validate` với cấu hình của mình đạt. redis 8: 0.
+    - Postgres: base image mới đã sửa hết lỗi ở gói Debian. Còn 30, đều là thư viện chuẩn Go trong `gosu` (bản mới nhất, 1.20, vẫn build bằng Go 1.24.6). `govulncheck -mode=binary` với gosu: 0 lỗi nằm trên đường code gosu gọi tới. Coi là ngoại lệ: quét image Postgres với `--skip-files usr/local/bin/gosu`, rồi chạy govulncheck cho gosu.
+    - Còn lại, chờ upstream: alloy v1.23.0 có `golang.org/x/net` 0.63.0 (CVE-2026-97044, tốn CPU khi xử lý tên miền; govulncheck xác nhận alloy có gọi tới), và `login`, `passwd` của Ubuntu (CVE-2026-150246). Rủi ro thấp: alloy không nhận kết nối từ ngoài, chỉ gọi tới các địa chỉ trong cấu hình. Dependabot đề xuất bản mới mỗi tuần.
+    - Quét lại trước khi mở bán: base image đổi mỗi tuần.
 - [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài.
 - [ ] **Quyền DB:** app không đổi được cấu trúc bảng, không chạy được lệnh trên máy chủ ([4.2](#42-compose-cho-production)).
 - [x] **Xem dữ liệu của người khác:** với mỗi endpoint có `{id}`, có một test gọi bằng tài khoản khác và nhận 404 hoặc 403. Liệt kê từng endpoint và tên test vào một bảng; dòng nào trống thì viết thêm test. **Đã làm ngày 21/12/2026:** bảng là `ROUTES` trong `tests/test_access.py`, đủ 45 endpoint. Mỗi endpoint được gọi bằng organizer khác, khách khác, nhân viên soát vé, và cả organizer của show với những thứ của khách và của admin, luôn kèm body hợp lệ để lỗi 422 không che mất kiểm tra quyền (`test_no_one_reaches_what_is_not_theirs`). `test_every_endpoint_with_an_id_has_a_row` làm CI hỏng khi có endpoint mới mà chưa có dòng. Đã thử ngược: bỏ kiểm tra chủ sự kiện, chủ hold, chủ đơn hoặc quyền admin thì test hỏng. Token hàng chờ có hai lớp bảo vệ, chỉ bỏ cả hai thì mới lộ.

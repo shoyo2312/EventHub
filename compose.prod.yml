@@ -97,7 +97,7 @@ services:
       retries: 20
 
   nginx:
-    image: nginx:1.30-alpine
+    image: nginx:1.30 # Debian: the busybox in the alpine image keeps failing scans (roadmap 7.3)
     restart: unless-stopped
     command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
@@ -106,7 +106,7 @@ services:
     depends_on: [api_a, api_b]
 
   cloudflared: # the only way in; the server opens no port for the web
-    image: cloudflare/cloudflared:2026.12.0
+    image: cloudflare/cloudflared:2026.12.2
     restart: unless-stopped
     command: [tunnel, --no-autoupdate, run]
     environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?}" }
@@ -114,7 +114,7 @@ services:
     depends_on: [nginx]
 
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     restart: unless-stopped
     command: [run, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
     env_file: .env.alloy

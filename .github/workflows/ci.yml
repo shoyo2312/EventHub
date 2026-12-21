@@ -87,7 +87,7 @@ jobs:
       - name: nginx starts with its config and hides the internal paths
         run: |
           docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
-            nginx:1.30-alpine nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
+            nginx:1.30 nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
           status() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.example.com' "localhost:8080$1"; }
           curl -s --retry 5 --retry-all-errors -H 'Host: api.example.com' localhost:8080/metrics
           for path in /metrics /docs /redoc /openapi.json /api/v1/admin/events; do
