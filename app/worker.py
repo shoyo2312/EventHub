@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 
 from prometheus_client import start_http_server
+from sentry_sdk.crons import monitor
 from sqlalchemy import func, select, text
 
 from app import observability
@@ -82,13 +83,26 @@ async def measure() -> int:
     return 0
 
 
+# A worker that died or hangs cannot report it: Sentry raises an alert after three check-ins in a
+# row are missing or failed (roadmap 5.3). The free plan has one monitor; reconciliation matters
+# most. Without SENTRY_DSN nothing is sent.
+_HEARTBEAT = monitor(
+    monitor_slug="reconcile-payments",
+    monitor_config={
+        "schedule": {"type": "interval", "value": 1, "unit": "minute"},
+        "checkin_margin": 3,  # minutes
+        "max_runtime": 5,
+        "failure_issue_threshold": 3,
+    },
+)
+
 # (job, seconds between runs)
 JOBS = [
     # US-24: tickets a few seconds after payment, however slow the mail server is
     (issue_tickets, TICK_SECONDS),
     *[(send_emails, TICK_SECONDS)] * EMAIL_SENDERS,
     (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
-    (reconcile_payments, 60),  # US-23: every minute
+    (_HEARTBEAT(reconcile_payments), 60),  # US-23: every minute
     (sweep_transfers, 600),  # US-22: late transfers whose webhook was lost
     (measure, 60),  # dashboards and alerts (roadmap 5.4)
 ]

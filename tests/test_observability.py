@@ -87,19 +87,25 @@ class _Captured(Transport):
 
     def __init__(self, options=None):
         super().__init__(options)
-        self.events = []
+        self.events, self.check_ins = [], []
 
     def capture_envelope(self, envelope):
         self.events += [i.payload.json for i in envelope.items if i.type == "event"]
+        self.check_ins += [i.payload.json for i in envelope.items if i.type == "check_in"]
 
 
 @pytest.fixture
-def sentry(monkeypatch):
+def sentry_transport(monkeypatch):
     monkeypatch.setattr(observability.settings, "sentry_dsn", "http://key@127.0.0.1:9/1")
     transport = _Captured()
     observability.start_sentry(transport=transport)
-    yield transport.events
+    yield transport
     sentry_sdk.init()  # no DSN: nothing is sent again
+
+
+@pytest.fixture
+def sentry(sentry_transport):
+    return sentry_transport.events
 
 
 def test_logged_errors_reach_sentry_without_local_values(sentry):
@@ -145,6 +151,21 @@ async def test_customer_mistakes_are_not_sent(sentry, client):
     assert (await client.post("/auth/token", json={})).status_code == 422
     sentry_sdk.flush()
     assert sentry == []
+
+
+async def test_reconciliation_checks_in_with_sentry_every_run(sentry_transport):
+    # A worker that died or hangs cannot report it: Sentry notices the missing check-ins.
+    from app import worker
+
+    [job] = [job for job, _ in worker.JOBS if job.__name__ == "reconcile_payments"]
+    await job()
+    sentry_sdk.flush()
+    assert [(c["monitor_slug"], c["status"]) for c in sentry_transport.check_ins] == [
+        ("reconcile-payments", "in_progress"),
+        ("reconcile-payments", "ok"),
+    ]
+    # Creates the monitor on the first check-in, so nothing is set up by hand in Sentry.
+    assert sentry_transport.check_ins[0]["monitor_config"]["schedule"]["value"] == 1
 
 
 def metric(name: str, **labels) -> float:

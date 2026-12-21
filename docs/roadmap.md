@@ -190,7 +190,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong; còn tạo project Sentry và thử ở staging
-- [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴
+- [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · nhịp tim của đối soát xong (code và test); còn tạo Uptime Monitor và thử hai cảnh báo ở staging
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
 - [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
@@ -1911,22 +1911,20 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 
 **Cách làm.**
 1. **Uptime:** Sentry → Uptime Monitor (gói miễn phí có 1): `https://api.<domain>/health/ready`, mỗi phút.
-2. **Nhịp tim của worker:** Sentry → Cron Monitor (gói miễn phí có 1). Gắn vào việc quan trọng nhất là đối soát:
+2. **Nhịp tim của worker:** Sentry → Cron Monitor (gói miễn phí có 1). Gắn vào việc quan trọng nhất là đối soát. **Đã làm** (21/12/2026) trong `app/worker.py`, ở chỗ khai báo lịch 60 giây của nó trong `JOBS`, chứ không gắn vào hàm, để test gọi thẳng `reconcile_payments()` không gửi nhịp nào:
 
 ```python
-from sentry_sdk.crons import monitor
-
-@monitor(
+_HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
         "checkin_margin": 3, "max_runtime": 5, "failure_issue_threshold": 3,
     },
 )
-async def reconcile_payments() -> int: ...
+JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 ```
 
-   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả.
+   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
 3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Vì vậy vẫn cần mục 2.
 
