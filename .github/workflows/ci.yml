@@ -75,6 +75,15 @@ jobs:
         run: |
           touch .env.app .env.postgres .env.alloy
           docker compose -f compose.prod.yml config -q
+      - name: pgBackRest in the Postgres image verifies TLS (a fake key gets 403, not a certificate error)
+        run: |
+          docker build -q -t eventhub-postgres:ci ops/postgres
+          out=$(docker run --rm -u postgres --entrypoint pgbackrest \
+            -e PGBACKREST_REPO1_S3_KEY=ci -e PGBACKREST_REPO1_S3_KEY_SECRET=ci -e PGBACKREST_REPO1_CIPHER_PASS=ci \
+            eventhub-postgres:ci --stanza=ci --repo1-s3-endpoint=s3.us-east-1.amazonaws.com --repo1-s3-region=us-east-1 \
+            --repo1-s3-bucket=pgbackrest-ci-probe repo-ls 2>&1 || true)
+          echo "$out" | grep ERROR
+          grep -q 'HTTP request failed with 403' <<< "$out"
       - name: nginx starts with its config and hides the internal paths
         run: |
           docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
