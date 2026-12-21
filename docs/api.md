@@ -429,7 +429,7 @@ Creates a show, its ticket categories and one `show_seats` row per seat of the v
 {
   "venue_id": "0193f2a0-...",
   "starts_at": "2026-12-20T20:00:00+07:00",
-  "queue_enabled": false,
+  "queue_enabled": true,
   "sale_starts_at": "2026-12-01T10:00:00+07:00",
   "categories": [
     { "name": "VIP", "price": 2500000, "sections": ["A", "B"] },
@@ -438,7 +438,7 @@ Creates a show, its ticket categories and one `show_seats` row per seat of the v
 }
 ```
 
-Every section of the venue must be assigned to exactly one category (`422 VALIDATION_ERROR` otherwise). `sale_starts_at` is optional (default `null`: on sale once published) and must be before `starts_at`. Before it, `POST /holds` returns `409 INVALID_STATE`.
+Every section of the venue must be assigned to exactly one category (`422 VALIDATION_ERROR` otherwise). `queue_enabled` is optional and defaults to `true`, so an organizer who forgets it still gets a waiting room; a small show's queue lets everyone straight in. `sale_starts_at` is optional (default `null`: on sale once published) and must be before `starts_at`. Before it, `POST /holds` returns `409 INVALID_STATE`.
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 

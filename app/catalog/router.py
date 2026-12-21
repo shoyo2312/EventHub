@@ -150,7 +150,9 @@ class CategoryIn(BaseModel):
 class ShowIn(BaseModel):
     venue_id: uuid.UUID
     starts_at: AwareDatetime
-    queue_enabled: bool = False
+    # On unless turned off: an organizer who forgets it gets a waiting room, not thousands of
+    # customers racing for seats at once. A small show's queue lets everyone straight in.
+    queue_enabled: bool = True
     sale_starts_at: AwareDatetime | None = None
     categories: list[CategoryIn] = Field(min_length=1, max_length=20)
 

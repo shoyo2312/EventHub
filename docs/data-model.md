@@ -134,7 +134,7 @@ One night of an event.
 | `event_id` | `uuid` | NOT NULL, FK → `events` | |
 | `venue_id` | `uuid` | NOT NULL, FK → `venues` | |
 | `starts_at` | `timestamptz` | NOT NULL | Used by the date filter and cursor pagination (US-01) |
-| `queue_enabled` | `boolean` | NOT NULL, default `false` | When true, holding seats requires an admission token (US-30) |
+| `queue_enabled` | `boolean` | NOT NULL, default `false` | When true, holding seats requires an admission token (US-30). `POST /events/{id}/shows` sets it to true unless the organizer turns it off |
 | `sale_starts_at` | `timestamptz` | NULL, CHECK `sale_starts_at < starts_at` | On-sale time. Holds are refused before it. Waiting-room joiners before it are numbered in random order at it (US-30). NULL: on sale once published |
 | `cancelled_at`, `cancel_reason` | `timestamptz`, `text` | NULL | Set once when an admin cancels the show (3.12), never cleared. A cancelled show is not listed, sells nothing and admits nobody at the gate |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |

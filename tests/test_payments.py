@@ -634,6 +634,7 @@ async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, mo
         "venue_id": venue["id"],
         "starts_at": in_days(5),
         "categories": [{"name": "GA", "price": 300_000, "sections": ["A"]}],
+        "queue_enabled": False,
     }
     r = await client.post(f"/events/{event_id}/shows", json=body, headers=org_h)
     show = r.json()["id"]

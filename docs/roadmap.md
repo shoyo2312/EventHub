@@ -2147,6 +2147,8 @@ Cùng ngày: DB bận thì lượt poll dùng tạm thông tin show đã có (`t
 
 Cùng ngày: không đổi được `sale_starts_at` khi show đã mở bán (sự kiện `PUBLISHED`, giờ mở bán đã qua hoặc để trống), mã `409 INVALID_STATE` (`test_sale_must_start_before_the_show`). Trước đó, dời giờ mở bán khi hàng chờ đã mở thì hàng chờ vẫn cho khách vào, nhưng `POST /holds` từ chối vì chưa tới giờ, và khách mất dần 10 phút được vào mà không giữ được ghế. Muốn ngừng bán giữa chừng thì cần một tính năng riêng, chưa làm.
 
+Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_waiting_room_unless_its_organizer_turns_it_off`). Lý do: khi đo 2.000 khách cùng giữ ghế mà không bật hàng chờ, 221 người bỏ cuộc, 13% lượt giữ ghế và 7% webhook thanh toán nhận 503; organizer chỉ cần quên bật là gặp đúng cảnh đó. Show nhỏ vẫn chạy được với hàng chờ: ở mức 20 người mỗi giây, khách vào gần như ngay. Organizer vẫn tắt được. Chỉ đổi mặc định trong API, không đổi mặc định của cột, nên không cần migration.
+
 ### 6.4 Tách trạng thái ghế khỏi sơ đồ ghế
 
 🟡 · 1 ngày

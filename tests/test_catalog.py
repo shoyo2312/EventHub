@@ -46,6 +46,7 @@ async def make_event(client, org_h, venue_id, days=(30,)) -> tuple[str, list[dic
     shows = []
     for d in days:
         body = {"venue_id": venue_id, "starts_at": in_days(d), "categories": CATEGORIES}
+        body["queue_enabled"] = False  # tests that need the waiting room turn it on
         r = await client.post(f"/events/{event_id}/shows", json=body, headers=org_h)
         assert r.status_code == 201, r.text
         shows.append(r.json())
@@ -194,6 +195,17 @@ async def test_every_section_needs_exactly_one_category(client, make_user):
     past = {"venue_id": venue["id"], "starts_at": in_days(-1), "categories": CATEGORIES}
     r = await client.post(f"/events/{event_id}/shows", json=past, headers=org_h)
     assert r.status_code == 422
+
+
+async def test_a_new_show_has_a_waiting_room_unless_its_organizer_turns_it_off(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    body = {"venue_id": venue["id"], "starts_at": in_days(5), "categories": CATEGORIES}
+    for extra, queue in (({}, True), ({"queue_enabled": False}, False)):
+        r = await client.post(f"/events/{event_id}/shows", json=body | extra, headers=org_h)
+        assert (r.status_code, r.json()["queue_enabled"]) == (201, queue)
 
 
 async def test_organizers_only_touch_their_own_events(client, make_user):
