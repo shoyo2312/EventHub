@@ -2145,6 +2145,8 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 
 Cùng ngày: DB bận thì lượt poll dùng tạm thông tin show đã có (`test_polls_go_on_with_the_old_copy_of_the_show_while_postgresql_is_busy`). Trước đó, khi bản trong RAM hết hạn, mọi lượt poll của process xếp hàng chờ một lượt đọc DB. Lượt đó lỗi thì không lưu gì, nên từng lượt sau lần lượt đọc lại và đều nhận 503. Nay một lượt đọc, các lượt khác trả ngay từ bản cũ. Đọc lỗi thì giữ bản cũ thêm `CACHE_TTL_SECONDS`. Chỉ khi chưa từng có bản nào thì mới trả lỗi.
 
+Cùng ngày: không đổi được `sale_starts_at` khi show đã mở bán (sự kiện `PUBLISHED`, giờ mở bán đã qua hoặc để trống), mã `409 INVALID_STATE` (`test_sale_must_start_before_the_show`). Trước đó, dời giờ mở bán khi hàng chờ đã mở thì hàng chờ vẫn cho khách vào, nhưng `POST /holds` từ chối vì chưa tới giờ, và khách mất dần 10 phút được vào mà không giữ được ghế. Muốn ngừng bán giữa chừng thì cần một tính năng riêng, chưa làm.
+
 ### 6.4 Tách trạng thái ghế khỏi sơ đồ ghế
 
 🟡 · 1 ngày

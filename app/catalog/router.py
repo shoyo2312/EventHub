@@ -799,7 +799,12 @@ async def update_show(
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:
         show.queue_enabled = body.queue_enabled
-    if "sale_starts_at" in body.model_fields_set:
+    if "sale_starts_at" in body.model_fields_set and body.sale_starts_at != show.sale_starts_at:
+        # Once on sale, the waiting room has opened: moving the time on would keep letting
+        # customers in, to holds refused until then.
+        opened = show.sale_starts_at is None or show.sale_starts_at <= datetime.now(UTC)
+        if opened and (await session.get(Event, show.event_id)).status == "PUBLISHED":
+            raise invalid_state("This show is already on sale: its sale start can no longer move.")
         show.sale_starts_at = body.sale_starts_at
     _sale_before_show(show)
     await session.commit()

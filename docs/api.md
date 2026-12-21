@@ -442,7 +442,7 @@ Every section of the venue must be assigned to exactly one category (`422 VALIDA
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order or invited guest.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order or invited guest.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 

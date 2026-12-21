@@ -336,6 +336,7 @@ async def test_simultaneous_seat_map_requests_share_one_build(client, show, monk
 async def test_sale_must_start_before_the_show(client, published):
     org_h = published["organizer"]
     show = published["show_id"]  # starts in 30 days
+    await _set_show(show, sale_starts_at=datetime.now(UTC) + timedelta(days=2))
     r = await client.patch(f"/shows/{show}", json={"sale_starts_at": in_days(40)}, headers=org_h)
     assert r.status_code == 422
     r = await client.patch(f"/shows/{show}", json={"sale_starts_at": in_days(1)}, headers=org_h)
@@ -343,6 +344,15 @@ async def test_sale_must_start_before_the_show(client, published):
     assert r.json()["sale_starts_at"].endswith("+07:00")
     r = await client.patch(f"/shows/{show}", json={"sale_starts_at": None}, headers=org_h)
     assert r.json()["sale_starts_at"] is None
+
+    # On sale now, and the waiting room may have opened: it would keep letting customers in
+    # to holds refused until the new time.
+    r = await client.patch(f"/shows/{show}", json={"sale_starts_at": in_days(1)}, headers=org_h)
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "INVALID_STATE"
+    # Sending the time it already has changes nothing, and the rest still goes through.
+    body = {"sale_starts_at": None, "queue_enabled": True}
+    assert (await client.patch(f"/shows/{show}", json=body, headers=org_h)).status_code == 200
 
     venue = await make_venue(client, published["admin"], name="Small Hall")
     event_id = (await client.post("/events", json={"title": "Another"}, headers=org_h)).json()["id"]
