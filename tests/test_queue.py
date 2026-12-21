@@ -1,17 +1,22 @@
 """US-30 waiting room, US-31 admission, US-32 rate limits, and phase F caching."""
 
 import asyncio
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from redis.asyncio import BlockingConnectionPool, Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import event, update
 
+from app import db
+from app.booking import router as booking_router
 from app.config import settings
 from app.db import SessionLocal, engine, rate_limit, redis_client
 from app.errors import AppError
 from app.models import Show
+from app.queue import router as queue_router
 from app.queue.router import _sign, check_admission
 from tests.test_booking import hold, seat_map
 from tests.test_catalog import CATEGORIES, in_days, make_event, make_venue
@@ -167,6 +172,43 @@ async def test_rate_limit_holds_when_calls_outnumber_redis_connections():
     calls = (rate_limit("burst", 10, 3600) for _ in range(300))
     results = await asyncio.gather(*calls, return_exceptions=True)
     assert sum(not isinstance(r, AppError) for r in results) == 10
+
+
+async def test_waiting_on_redis_keeps_no_database_connection(
+    client, make_user, queued, monkeypatch
+):
+    """A Redis that hangs must not tie up the pooled connections payment webhooks need."""
+    _, h = await make_user()
+    in_use = []
+
+    async def note(*args, **kwargs):
+        in_use.append(engine.pool.checkedout())
+        return 1
+
+    monkeypatch.setattr(booking_router, "rate_limit", note)
+    monkeypatch.setattr(queue_router, "_JOIN", note)
+    assert (await hold(client, h, queued, [str(uuid.uuid4())])).status_code == 403
+    assert (await client.post(f"/shows/{queued}/queue", headers=h)).status_code == 200
+    assert in_use == [0, 0]
+
+
+async def test_a_silent_redis_costs_a_call_one_second(monkeypatch):
+    writers = []
+
+    async def silent(reader, writer):  # accepts the connection, never answers
+        writers.append(writer)
+        await asyncio.sleep(30)
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    pool, kwargs = redis_client.connection_pool, redis_client.connection_pool.connection_kwargs
+    url = f"redis://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    timeouts = {k: kwargs[k] for k in ("socket_timeout", "socket_connect_timeout") if k in kwargs}
+    hung = Redis.from_pool(BlockingConnectionPool.from_url(url, timeout=pool.timeout, **timeouts))
+    monkeypatch.setattr(db, "redis_client", hung)
+    started = time.monotonic()
+    assert await rate_limit("hung", 1, 60) is None  # let through, as when Redis is down
+    assert time.monotonic() - started < 1.5
+    server.close()
 
 
 async def test_public_pages_are_cached_briefly(client, make_user, published, monkeypatch):

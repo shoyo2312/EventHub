@@ -231,6 +231,8 @@ async def join_queue(
         raise AppError(409, "QUEUE_DISABLED", "This show does not use a waiting room.")
     if show.starts_at <= datetime.now(UTC):
         raise invalid_state("This show has already started.")
+    # Gives the pooled connection back before Redis, which may hang: payment webhooks need it.
+    await session.close()
     number = await _JOIN(keys=_keys(show.id), args=_args(show, user.id))
     token = _sign({"typ": "queue", "sub": str(user.id), "show": str(show.id)})
     return JoinOut(queue_token=token, number=number)

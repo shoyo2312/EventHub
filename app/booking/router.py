@@ -10,7 +10,7 @@ from sqlalchemy import and_, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import get_current_user, verified_customer
+from app.auth.security import get_current_user, token_user_id, verified_customer
 from app.db import get_session, rate_limit
 from app.errors import (
     AppError,
@@ -144,8 +144,10 @@ async def _hold_out(session: AsyncSession, hold: Hold) -> HoldOut:
     )
 
 
-async def _hold_rate_limit(user: User = Depends(get_current_user)) -> None:
-    await rate_limit(f"holds:{user.id}", HOLDS_PER_MINUTE, 60)
+async def _hold_rate_limit(user_id: uuid.UUID = Depends(token_user_id)) -> None:
+    # From the token alone, before anything reads PostgreSQL: a Redis that hangs must not keep
+    # a pooled connection waiting, since payment webhooks need one too.
+    await rate_limit(f"holds:{user_id}", HOLDS_PER_MINUTE, 60)
 
 
 _HOLD_RESULTS = {
@@ -171,8 +173,8 @@ async def create_hold(
     body: HoldIn,
     idempotency_key: str = Header(min_length=1, max_length=64),
     admission_token: str | None = Header(default=None),
+    _: None = Depends(_hold_rate_limit),  # first: see there
     user: User = Depends(verified_customer),
-    _: None = Depends(_hold_rate_limit),
     __: None = Depends(_count_hold),
     session: AsyncSession = Depends(get_session),
 ) -> HoldOut:

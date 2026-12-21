@@ -237,7 +237,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 |---|---|---|---|
 | 156 | Lỗi không lường trước | ✅ 500 `INTERNAL_ERROR`, không lộ chi tiết, traceback nằm trong log. (đã sửa) Có header CORS, nên frontend đọc được mã lỗi và mã request thay vì chỉ thấy lỗi mạng | — |
 | 157 | DB hoặc Redis sập | ✅ DB sập thì `/health/ready` trả 503. Redis sập thì trả 200 `degraded` (#158) | — |
-| 158 | Redis sập | ✅ Cache và giới hạn tần suất bị bỏ qua, hàng chờ ảo trả 503. `/health/ready` vẫn trả 200 với `"status": "degraded"`, để bộ cân bằng tải không ngắt mọi bản API cùng lúc | — |
+| 158 | Redis sập | ✅ Cache và giới hạn tần suất bị bỏ qua, hàng chờ ảo trả 503. `/health/ready` vẫn trả 200 với `"status": "degraded"`, để bộ cân bằng tải không ngắt mọi bản API cùng lúc. (đã sửa) Redis treo thì mỗi lệnh chờ tối đa 1 giây, và giữ ghế, vào hàng chờ không giữ kết nối DB trong lúc chờ, nên webhook thanh toán vẫn có kết nối | — |
 | 159 | Thiếu `JWT_SECRET`, hoặc production thiếu cấu hình SePay | ✅ App không khởi động | — |
 
 ---

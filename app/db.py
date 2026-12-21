@@ -28,8 +28,17 @@ engine = create_async_engine(
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 # Calls beyond max_connections wait for a free one. The default pool raises instead, and the
 # helpers below would take that for an outage and let the call past the rate limit.
+# A Redis that hangs costs a call a second, not redis-py's default 5, and frees its connection
+# for the next caller. Requests on the busy paths call Redis before they take a PostgreSQL
+# connection, or after giving it back: payment webhooks need one too.
 redis_client = redis.Redis.from_pool(
-    redis.BlockingConnectionPool.from_url(settings.redis_url, max_connections=100, timeout=5)
+    redis.BlockingConnectionPool.from_url(
+        settings.redis_url,
+        max_connections=100,
+        timeout=5,
+        socket_timeout=1,
+        socket_connect_timeout=1,
+    )
 )
 
 
