@@ -451,6 +451,27 @@ async def test_no_answer_of_sepay_keeps_seats_off_sale(
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
+async def test_a_transfer_lost_as_a_repeat_of_another_orders_is_reported(
+    client, make_user, show, caplog
+):
+    """Two transfers with one bank reference and amount: the second is not recorded (roadmap
+    7.1 finds out whether banks do that). At least it must not vanish without a word."""
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    (_, a), (_, b) = [await make_user() for _ in range(2)]
+    first = await checkout(client, a, show, [seats[0]])
+    second = await checkout(client, b, show, [seats[1]])
+    amount, ref = first["total"], first["payment"]["reference"]
+
+    # Delivered twice, then seen again under another ID, as the API shows it: no alarm.
+    for transaction_id in (9_001, 9_001, 9_002):
+        await webhook(client, amount, ref, transaction_id, reference_code="FT77")
+    assert "was not recorded" not in caplog.text
+    # Another customer's transfer, same bank reference and amount.
+    await webhook(client, amount, second["payment"]["reference"], 9_003, reference_code="FT77")
+    assert "SePay transaction 9003 was not recorded" in caplog.text
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 1
+
+
 async def test_a_transfer_is_recorded_however_odd_the_answer_around_it(
     client, make_user, show, monkeypatch
 ):

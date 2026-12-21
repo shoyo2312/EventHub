@@ -376,6 +376,8 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 
 **Đạt khi** test trên đạt. Giả định "hai mã tham chiếu giống nhau" vẫn phải kiểm chứng bằng tiền thật ở [bước 7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
 
+**21/12/2026:** cái giá của cách chống trùng này: nếu ngân hàng dùng lại một mã tham chiếu cho hai lần chuyển cùng số tiền, lần sau không được ghi. Chưa biết có ngân hàng nào làm vậy không ([7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) sẽ cho biết). Trước đó việc này xảy ra không để lại dấu vết gì. Nay webhook ghi log mức `ERROR`, tức có trên Sentry, khi giao dịch bị bỏ qua thuộc một đơn khác với giao dịch đã lưu (`test_a_transfer_lost_as_a_repeat_of_another_orders_is_reported`). Cùng một lần chuyển, thấy qua webhook rồi qua API với ID khác, thì cùng đơn nên không báo. Chưa phát hiện được hai trường hợp: hai lần chuyển cùng không khớp đơn nào, và giao dịch chỉ đến qua đối soát, vì đối soát bỏ qua mọi cặp mã và số tiền đã có trước khi gọi `record_payment`.
+
 ### 1.2 Đối soát qua API v2, không bỏ sót, không kẹt
 
 🔴 🧪 · 1 ngày · sau 1.1

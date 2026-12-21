@@ -548,6 +548,25 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
         .returning(PaymentEvent.id)
     )
     if event_id is None:
+        # A transfer stored before, by its ID, or seen once through the webhook and once
+        # through the API, whose IDs differ. Unless the stored one paid another order: then a
+        # bank reused its reference for the same amount, and this money is recorded nowhere.
+        earlier = (
+            await session.execute(
+                select(PaymentEvent.order_id).where(
+                    PaymentEvent.provider == "sepay",
+                    PaymentEvent.bank_reference == transfer.bank_reference,
+                    PaymentEvent.amount == transfer.amount,
+                )
+            )
+        ).first()
+        if earlier is not None and earlier.order_id != order_id:
+            log.error(
+                "SePay transaction %s was not recorded: an earlier transfer to another order has"
+                " its bank reference %r and amount. Check it by hand.",
+                transfer.transaction_id,
+                transfer.bank_reference,
+            )
         return None
     outcome = "UNMATCHED" if order_id is None else await confirm_payment(session, order_id)
     if outcome == "DUPLICATE_PAYMENT":  # confirm_payment does not know this transfer's amount
