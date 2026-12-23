@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -10,8 +11,8 @@ from sqlalchemy import event, insert, select, text, update
 from app import storage
 from app.catalog import router as catalog
 from app.config import settings
-from app.db import SessionLocal, engine
-from app.models import Hold, HoldSeat, Order, ShowSeat, Ticket
+from app.db import SessionLocal, engine, redis_client
+from app.models import Hold, HoldSeat, Order, Show, ShowSeat, Ticket
 from tests.test_storage import PNG, FakeS3
 
 VENUE = {
@@ -280,7 +281,8 @@ async def test_reject_then_edit_goes_back_to_draft(client, make_user):
     assert r.status_code == 200
 
 
-async def test_list_shows_filters_and_paginates(client, make_user):
+async def test_list_shows_filters_and_paginates(client, make_user, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)  # no page may pass for another
     _, admin_h = await make_user("admin")
     _, org_h = await make_user("organizer")
     hanoi = await make_venue(client, admin_h)
@@ -301,6 +303,7 @@ async def test_list_shows_filters_and_paginates(client, make_user):
             break
     expected = [hanoi_shows[0]["id"], saigon_show["id"], hanoi_shows[1]["id"], hanoi_shows[2]["id"]]
     assert seen == expected
+    assert [i["show_id"] for i in (await client.get("/shows")).json()["items"]] == expected
 
     r = await client.get("/shows", params={"city": "Ho Chi Minh City"})
     assert [i["show_id"] for i in r.json()["items"]] == [saigon_show["id"]]
@@ -311,6 +314,155 @@ async def test_list_shows_filters_and_paginates(client, make_user):
     r = await client.get("/shows", params={"to": in_days(16)})
     assert [i["show_id"] for i in r.json()["items"]] == [hanoi_shows[0]["id"], saigon_show["id"]]
     assert (await client.get("/shows", params={"cursor": "garbage"})).status_code == 422
+
+
+@contextmanager
+def recorded_queries():
+    """The SQL sent to PostgreSQL meanwhile."""
+    queries = []
+
+    def record(conn, cursor, statement, *_):
+        queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        yield queries
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+
+async def test_a_list_page_no_cache_has_does_not_count_the_seats_again(
+    client, published, monkeypatch
+):
+    """Anyone can ask for a page that is not cached, as often as they like: another `from`,
+    another cursor. Counting every show's free seats each time slowed down a whole sale."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    with recorded_queries() as queries:
+        for days in range(1, 11):
+            r = await client.get("/shows", params={"from": in_days(days), "limit": days})
+            assert [i["available_seats"] for i in r.json()["items"]] == [9], r.text
+    assert len([q for q in queries if "show_seats" in q]) == 1
+
+
+async def test_simultaneous_list_requests_share_the_work(client, published, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    with recorded_queries() as queries:
+        same = [client.get("/shows") for _ in range(20)]
+        assert {r.status_code for r in await asyncio.gather(*same)} == {200}
+        assert len(queries) == 2, queries  # the page, and its free seats
+        queries.clear()
+        catalog._free_seats.clear()
+        others = [client.get("/shows", params={"from": in_days(d)}) for d in range(20)]
+        assert {r.status_code for r in await asyncio.gather(*others)} == {200}
+    assert len([q for q in queries if "show_seats" in q]) == 1
+
+
+async def test_simultaneous_event_pages_share_the_work(client, make_user, published, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    [item] = (await client.get("/shows")).json()["items"]
+    _, h = await make_user()
+    with recorded_queries() as queries:
+        # Signed in or not: a published event looks the same to everyone.
+        same = [
+            client.get(f"/events/{item['event']['id']}", headers=h if i % 2 else {})
+            for i in range(20)
+        ]
+        assert {r.status_code for r in await asyncio.gather(*same)} == {200}
+    assert len(queries) == 3, queries  # the event, its shows, their prices
+
+
+async def test_an_unpublished_event_many_ask_for_at_once_stays_private(
+    client, make_user, published, monkeypatch
+):
+    """They share the look at whether it is published, never what its organizer and admins see."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    org_h, admin_h = published["organizer"], published["admin"]
+    venue = await make_venue(client, admin_h, name="Small Hall")
+    draft, _ = await make_event(client, org_h, venue["id"])
+    _, customer_h = await make_user()
+    _, other_h = await make_user("organizer")
+    everyone = [({}, 404), (org_h, 200), (customer_h, 404), (admin_h, 200), (other_h, 404)]
+    for asked in (everyone * 3, everyone[::-1] * 3):  # whoever comes first
+        pages = await asyncio.gather(*(client.get(f"/events/{draft}", headers=h) for h, _ in asked))
+        assert [r.status_code for r in pages] == [status for _, status in asked]
+        assert {r.headers["cache-control"] for r in pages} == {"no-store"}
+        assert await redis_client.exists(f"cache:event:{draft}") == 0
+    assert (await client.get(f"/events/{uuid.uuid4()}", headers=admin_h)).status_code == 404
+
+
+async def test_waiting_for_the_seat_count_keeps_no_database_connection(
+    client, published, monkeypatch
+):
+    """Requests that wait for another one's count must leave the pool to holds and payments."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    with recorded_queries() as queries:
+        async with catalog._counting:  # another request is counting
+            pages = [
+                asyncio.create_task(client.get("/shows", params={"from": in_days(d)}))
+                for d in range(settings.db_pool_size + 5)
+            ]
+            await asyncio.sleep(0.5)
+            assert not any(p.done() for p in pages)
+            assert engine.pool.checkedout() == 0
+            queries.clear()
+        assert {(await p).status_code for p in pages} == {200}
+    assert len(queries) == 1, queries  # the first one's count does for the others
+
+
+async def test_a_show_deleted_while_its_seats_are_counted_has_none(client):
+    gone = uuid.uuid4()
+    async with SessionLocal() as session:
+        assert await catalog._available_seats(session, [gone]) == {gone: 0}
+
+
+async def test_list_times_are_rounded_down_to_the_minute(client, published, monkeypatch):
+    """A website that sends the time now as `from` shares one cached page with everyone."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 60)
+    [item] = (await client.get("/shows")).json()["items"]
+    starts = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(days=5)
+    async with SessionLocal() as session:
+        await session.execute(update(Show).values(starts_at=starts))
+        await session.commit()
+    with recorded_queries() as queries:
+        for seconds in (0, 1.5, 59.999999):
+            moment = (starts + timedelta(seconds=seconds)).isoformat()
+            r = await client.get("/shows", params={"from": moment, "to": moment})
+            assert [i["show_id"] for i in r.json()["items"]] == [item["show_id"]], r.text
+    assert len(queries) == 1, queries
+
+
+async def test_a_mistyped_year_is_refused(client, published):
+    """The year 9999 cannot be shown in Vietnam time: one such show made GET /shows fail for
+    everybody. Nor can the year 1, which is how some clients write "no time"."""
+    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+    venue = await make_venue(client, admin_h, name="Second Hall")
+    event_id, [draft] = await make_event(client, org_h, venue["id"])
+    new = {"venue_id": venue["id"], "starts_at": in_days(30), "categories": CATEGORIES}
+
+    async def refused(field, when):
+        change = {field: when}
+        answers = [
+            await client.post(f"/events/{event_id}/shows", json=new | change, headers=org_h),
+            await client.patch(f"/shows/{draft['id']}", json=change, headers=org_h),
+        ]
+        if field == "starts_at":
+            answers.append(await client.patch(f"/admin/shows/{show}", json=change, headers=admin_h))
+        for r in answers:
+            assert r.status_code == 422, r.text
+            assert [f["loc"] for f in r.json()["error"]["details"]["fields"]] == [["body", field]]
+
+    await refused("starts_at", in_days(6 * 365))
+    await refused("starts_at", "9999-12-31T23:00:00Z")
+    await refused("sale_starts_at", "0001-01-01T00:00:00Z")
+
+    far = {"starts_at": in_days(4 * 365)}
+    assert (await client.patch(f"/shows/{show}", json=far, headers=org_h)).status_code == 200
+    assert (await client.get("/shows")).status_code == 200
+
+
+async def test_a_city_longer_than_any_venues_is_refused(client):
+    assert (await client.get("/shows", params={"city": "x" * 100})).status_code == 200
+    assert (await client.get("/shows", params={"city": "x" * 101})).status_code == 422
 
 
 async def test_poster_upload_checks_content_and_size(client, make_user):

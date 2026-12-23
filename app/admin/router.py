@@ -43,7 +43,12 @@ from app.models import (
     User,
     Venue,
 )
-from app.payments.router import accept_short_order, confirm_payment, money_to_return
+from app.payments.router import (
+    _lock_order,
+    accept_short_order,
+    confirm_payment,
+    money_to_return,
+)
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 from app.ticketing.router import SeatLabel, TicketOut, email_tickets_again, order_tickets
 
@@ -823,7 +828,9 @@ async def apply_payment(
 ) -> AdminPaymentOut:
     """An UNMATCHED transfer whose order the admin identified (a mistyped reference) is
     applied to that order exactly as if its reference had matched."""
-    if await session.get(Order, body.order_id) is None:
+    # The order before the transfer, as record_payment does: neither can then hold what the other
+    # is waiting for.
+    if await _lock_order(session, body.order_id) is None:
         raise not_found("Order")
     # Conditional, so two admins applying the same transfer cannot both succeed.
     event = await session.scalar(

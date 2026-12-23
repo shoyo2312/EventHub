@@ -68,7 +68,7 @@ Every error uses the same body:
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
 | 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
-| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
+| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. An IPv6 /64 counts as one address |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2`. From nginx, when no copy of the API answers in time, it comes with 6 to 14 seconds. Wait that long before trying again |
@@ -318,8 +318,8 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 
 | Query | Type | Notes |
 | --- | --- | --- |
-| `city` | string | The venue city, any case (`hanoi` finds `Hanoi`). `GET /cities` lists every city with a venue |
-| `from`, `to` | datetime | `starts_at` range. `from` defaults to now |
+| `city` | string | The venue city, any case (`hanoi` finds `Hanoi`), up to 100 characters. `GET /cities` lists every city with a venue |
+| `from`, `to` | datetime | `starts_at` range, to the minute: seconds are dropped. `from` defaults to now. Leave it out rather than send the current time: the CDN keeps one copy per URL, so a URL that changes on every visit always reaches the server |
 | `limit`, `cursor` | | Pagination |
 
 ```json
@@ -338,7 +338,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 }
 ```
 
-Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. `GET /events/{event_id}` is cached the same way, published events only. A copy from the cache costs no database query, signed in or not: the token is read only for an event that is not published.
+Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. It is counted once per show in that time, whichever pages are asked for, so a page no cache has costs little. `GET /events/{event_id}` is cached the same way, published events only. A copy from the cache costs no database query, signed in or not: the token is read only for an event that is not published.
 
 `GET /shows/{show_id}/seats` and `GET /shows/{show_id}/seats/status` are sent with `public, max-age=2` only: at most 2 seconds old from Redis, plus 2 from the CDN. Seat holds always re-check PostgreSQL.
 
@@ -438,7 +438,7 @@ Creates a show, its ticket categories and one `show_seats` row per seat of the v
 }
 ```
 
-Every section of the venue must be assigned to exactly one category (`422 VALIDATION_ERROR` otherwise). `queue_enabled` is optional and defaults to `true`, so an organizer who forgets it still gets a waiting room; a small show's queue lets everyone straight in. `sale_starts_at` is optional (default `null`: on sale once published) and must be before `starts_at`. Before it, `POST /holds` returns `409 INVALID_STATE`.
+Every section of the venue must be assigned to exactly one category, and `starts_at` must be in the future, within 5 years (`422 VALIDATION_ERROR` otherwise). `queue_enabled` is optional and defaults to `true`, so an organizer who forgets it still gets a waiting room; a small show's queue lets everyone straight in. `sale_starts_at` is optional (default `null`: on sale once published) and must be before `starts_at`. Before it, `POST /holds` returns `409 INVALID_STATE`.
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
@@ -576,7 +576,7 @@ Joins the queue. Calling it again returns the same number. Customers who join be
 { "status": "WAITING", "position": 4120, "poll_after_ms": 5000 }
 ```
 
-Before on-sale time `position` is left out, since numbers are not drawn yet, and `poll_after_ms` is the time left plus up to 3 seconds at random, so that early joiners do not all poll at the same second. Their numbers are drawn together, so polling a little later costs no place. After on-sale time `poll_after_ms` is about half the expected wait. Either way it is between 1 and 10 seconds.
+Before on-sale time `position` is left out, since numbers are not drawn yet, and `poll_after_ms` is one minute, or in the last minute the time left. Early joiners then poll one after another in the order they joined, 1,500 a second, so for a crowd it is a little more: 7 seconds for the last of 10,000. Their numbers are drawn together at random, so polling a little later costs no place. After on-sale time `poll_after_ms` is about half the expected wait, between 1 second and 1 minute. A customer far back therefore sees `position` change only once a minute; a page can count down in between, by `QUEUE_ADMIT_PER_SECOND` at most.
 
 ```json
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }
@@ -625,6 +625,7 @@ Headers: `Idempotency-Key` (required), `Admission-Token` (when the show uses the
 | Waiting room on, no valid admission token | `403 NOT_ADMITTED` |
 | Before the show's `sale_starts_at` | `409 INVALID_STATE` |
 | Too many requests from this user (more than 10 per minute, any outcome) | `429 RATE_LIMITED` with `Retry-After` |
+| Seats of this show kept as long as 3 full holds (30 minutes) within an hour and never paid for | `429 RATE_LIMITED` with `Retry-After`: 15 minutes from when the last of them ended. Each hold counts for as long as it was kept, 10 minutes at most even with a checkout, so releasing a hold to pick other seats costs next to nothing |
 | Same `Idempotency-Key` as an earlier hold | The original `201` response if `show_id` and the set of seats match (in any order), otherwise `422 VALIDATION_ERROR` |
 
 `estimated_total` uses current prices. The amount to pay is fixed at checkout.
@@ -736,11 +737,11 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 
 **Verification.** The request is signed with HMAC-SHA256 using a secret from the environment. The signature is checked over the raw request bytes, before parsing JSON. Requests with a timestamp older than 5 minutes are rejected to stop replays. A failed check returns `401 INVALID_SIGNATURE` and changes nothing. Exact header and field names follow SePay's webhook documentation and are confirmed in their sandbox before going live.
 
-**Fields used.** SePay's transaction ID (stored as `provider_transaction_id`), the bank's reference code `referenceCode` (stored as `bank_reference`, so a transfer that reconciliation also finds under another ID is counted once), the transfer direction (only incoming money is processed), the amount, the receiving account, and the transfer content (where the payment reference is found, even when split by spaces or dashes). Money into any account other than `BANK_ACCOUNT_NUMBER` is ignored with `200`. The number is compared with both `accountNumber` and `subAccount`, because BIDV personal accounts report transfers only through a virtual account, whose number SePay sends in `subAccount`.
+**Fields used.** SePay's transaction ID (stored as `provider_transaction_id`), the bank's reference code `referenceCode` (stored as `bank_reference`, so a transfer that reconciliation also finds under another ID is counted once), the transfer direction (only incoming money is processed), the amount, the receiving account, and the transfer content (where the payment reference is found, even when split by spaces or dashes). Money into any account other than `BANK_ACCOUNT_NUMBER` is ignored with `200`, unless it names an order: the setting is then probably wrong, so the transfer is stored as `UNMATCHED` for an admin and logged as an error. Once the setting is corrected, reconciliation finds the transfer again and applies it. The number is compared with both `accountNumber` and `subAccount`, because BIDV personal accounts report transfers only through a virtual account, whose number SePay sends in `subAccount`.
 
 **Processing**, in one transaction:
 
-1. Insert into `payment_events`. A duplicate transaction ID does nothing.
+1. Insert into `payment_events`. A transfer already stored, by transaction ID or by bank reference and amount, does nothing. If the stored one names another order, a bank has given two transfers the same reference: this one is stored too, as `UNMATCHED`, and logged as an error.
 2. Find the order by the payment reference in the transfer content.
 3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`.
 
@@ -769,18 +770,18 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
 | `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are emailed too |
-| `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. `409 SHOW_CANCELLED` for a cancelled show |
+| `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future, within 5 years, and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. `409 SHOW_CANCELLED` for a cancelled show |
 | `POST /admin/orders/{order_id}/accept` | `NEEDS_REVIEW → PAID`, for a customer who sent slightly too little. Body `{ "note": "..." }`. The same seats are sold and the tickets issued and emailed. `409 INVALID_STATE` if a seat is taken, the show has started or the customer would pass 8 tickets. The audit log keeps how much was `short`. Revenue counts the full ticket prices, so it is higher than the money received by that amount |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
-| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
+| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. An `UNMATCHED` payment that does name an order says in `resolution_note` why it was not applied. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
 | `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }`, appended on a new line to the note an `apply` left |
 | `POST /admin/payments/{payment_id}/apply` | Applies an unresolved `UNMATCHED` payment to the order the admin identified, for a customer who mistyped the reference. Body `{ "order_id": "...", "note": "..." }`. Processed exactly like a webhook for that order, and the new `outcome` is returned. `409 INVALID_STATE` if the payment is not an unresolved `UNMATCHED` one |
 | `POST /admin/venues` | Creates a venue and its seat map. At most 100,000 seats in total, otherwise `422` |
 | `DELETE /admin/venues/{venue_id}` | Deletes a venue and its seats. A venue entered wrong is fixed by deleting it and creating it again. `204`; `409 INVALID_STATE` while a show uses it |
 | `GET /admin/users?email=` | The first 20 users whose email starts with this, case ignored. Each item has the same fields as `GET /me` |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
-| `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`. The payload is not shown |
+| `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`, in which `<address>` stands for the customer's email address. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
 | `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 

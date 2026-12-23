@@ -110,12 +110,12 @@ async def start_show(show_id) -> None:
 def sepay(transaction_id, amount, content, bank_reference=None) -> payments.Transfer:
     """A transfer as SePay's transactions API reports it."""
     ref = bank_reference or f"FT{transaction_id}"
-    return payments.Transfer(str(transaction_id), amount, content, ref, {})
+    return payments.Transfer(str(transaction_id), amount, content, ref, {}, ours=True)
 
 
 def no_transfers(monkeypatch) -> None:
     async def none(since):
-        return []
+        yield []
 
     monkeypatch.setattr(payments, "find_transfers", none)
 
@@ -334,15 +334,75 @@ async def test_only_transfers_into_our_account_count(client, make_user, show):
     order = await checkout(client, h, show, seats[:1])
     reference = order["payment"]["reference"]
 
-    # A webhook set to "all accounts" also reports money paid into another account.
-    r = await webhook(client, order["total"], reference, account="9999999999")
-    assert r.json() == {"success": True}
-    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PENDING"
+    # A webhook set to "all accounts" also reports money that has nothing to do with us.
+    for content in ("tien nha thang 12", "EVHZZZZZZZ"):  # the second names no order there is
+        r = await webhook(client, order["total"], content, account="9999999999")
+        assert r.json() == {"success": True}
     assert await db(select(func.count()).select_from(PaymentEvent)) == 0
 
     # BIDV: the money lands in our virtual account, under another main account number.
     await webhook(client, order["total"], reference, account="9999999999", sub_account="0123456789")
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+
+
+def errors(caplog) -> list[str]:
+    """What Sentry would report."""
+    return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+
+async def test_an_orders_money_in_another_account_is_kept_and_reported(
+    client, make_user, published, monkeypatch, caplog
+):
+    """BANK_ACCOUNT_NUMBER with a mistake in it: customers pay, no order is ever confirmed, and
+    nothing said so (it happened on staging, roadmap 4.4)."""
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    (_, a), (_, b) = [await make_user() for _ in range(2)]
+    orders = [
+        await checkout(client, h, show, [seat]) for h, seat in zip((a, b), seats[:2], strict=True)
+    ]
+    amount, refs = orders[0]["total"], [o["payment"]["reference"] for o in orders]
+
+    # The first one's webhook comes twice. The second one's is lost, so only the API has it.
+    for _ in range(2):
+        r = await webhook(client, amount, refs[0], reference_code="FT1", account="9999999999")
+        assert r.json() == {"success": True}
+    rows = [
+        api_row(ref, amount, f"FT{n}") | {"id": f"api-{n}", "account_number": "9999999999"}
+        for n, ref in enumerate(refs, 1)
+    ]
+    sepay_answers(monkeypatch, {"data": rows})
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert ["BANK_ACCOUNT_NUMBER" in e for e in errors(caplog)] == [True, True]  # one each
+
+    async def flagged():
+        r = await client.get("/admin/payments", headers=admin_h)
+        return r.json()["items"]
+
+    kept = await flagged()
+    assert [(p["transfer_content"], p["outcome"]) for p in kept] == [
+        (ref, "UNMATCHED") for ref in refs
+    ]
+    assert all("BANK_ACCOUNT_NUMBER" in p["resolution_note"] for p in kept)
+    r = (await client.get(f"/orders/{orders[0]['id']}", headers=a)).json()
+    assert (r["status"], r["amount_received"]) == ("PENDING", 0)
+
+    # An admin returns the second one's money, and the setting is put right. The next sweep finds
+    # both transfers in our account: the first one counts now, the second one is over.
+    url = f"/admin/payments/{kept[1]['id']}/resolve"
+    await client.post(url, json={"note": "Returned"}, headers=admin_h)
+    monkeypatch.setattr(payments.settings, "bank_account_number", "9999999999")
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    # Had it been the other way round, it would be one transfer all the same.
+    await webhook(client, amount, refs[0], reference_code="FT1", account="0123456789")
+    for order, h, status in zip(orders, (a, b), ("PAID", "PENDING"), strict=True):
+        assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == status
+    assert await flagged() == []
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 2
+    assert await db(select(PaymentEvent.resolution_note).order_by(PaymentEvent.id).limit(1)) is None
+    assert len(errors(caplog)) == 2
 
 
 async def test_surplus_sells_the_seats_and_flags_only_the_surplus(client, make_user, published):
@@ -391,6 +451,7 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
 ):
     async def down(since):
         raise httpx.ConnectError("SePay unreachable")
+        yield  # what makes it a generator, as the real one is
 
     monkeypatch.setattr(payments, "find_transfers", down)
     _, h = await make_user()
@@ -407,12 +468,16 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
-def sepay_answers(monkeypatch, answer) -> None:
-    """SePay's transactions API returns this, whatever page is asked for."""
-    real = httpx.AsyncClient
-    mock = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+def sepay_api(monkeypatch, handler) -> None:
+    """`handler` answers instead of SePay's transactions API."""
+    real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
     monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+
+
+def sepay_answers(monkeypatch, answer) -> None:
+    """SePay's transactions API returns this, whatever page is asked for."""
+    sepay_api(monkeypatch, lambda request: httpx.Response(200, json=answer))
 
 
 def api_row(content, amount, reference) -> dict:
@@ -451,25 +516,72 @@ async def test_no_answer_of_sepay_keeps_seats_off_sale(
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
-async def test_a_transfer_lost_as_a_repeat_of_another_orders_is_reported(
-    client, make_user, show, caplog
+async def test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_an_admin(
+    client, make_user, published, monkeypatch, caplog
 ):
-    """Two transfers with one bank reference and amount: the second is not recorded (roadmap
-    7.1 finds out whether banks do that). At least it must not vanish without a word."""
+    """A bank gave two transfers of one amount the same reference (roadmap 7.1 finds out whether
+    any does). The second one's money is real too, so it must not be lost as a repeat."""
+    show, admin_h = published["show_id"], published["admin"]
     seats = [s["seat_id"] for s in await seat_map(client, show)]
-    (_, a), (_, b) = [await make_user() for _ in range(2)]
-    first = await checkout(client, a, show, [seats[0]])
-    second = await checkout(client, b, show, [seats[1]])
-    amount, ref = first["total"], first["payment"]["reference"]
+    (_, a), (_, b), (_, c) = [await make_user() for _ in range(3)]
+    orders = [
+        await checkout(client, h, show, [seat])
+        for h, seat in zip((a, b, c), seats[:3], strict=True)
+    ]
+    amount, refs = orders[0]["total"], [o["payment"]["reference"] for o in orders]
 
-    # Delivered twice, then seen again under another ID, as the API shows it: no alarm.
+    # Delivered twice, then seen again under another ID, as the API shows it: one transfer.
     for transaction_id in (9_001, 9_001, 9_002):
-        await webhook(client, amount, ref, transaction_id, reference_code="FT77")
-    assert "was not recorded" not in caplog.text
-    # Another customer's transfer, same bank reference and amount.
-    await webhook(client, amount, second["payment"]["reference"], 9_003, reference_code="FT77")
-    assert "SePay transaction 9003 was not recorded" in caplog.text
+        await webhook(client, amount, refs[0], transaction_id, reference_code="FT77")
     assert await db(select(func.count()).select_from(PaymentEvent)) == 1
+    assert errors(caplog) == []
+
+    # Two other customers' transfers. The third one's webhook is lost, so only the API has it.
+    for transaction_id in (9_003, 9_003, 9_004):
+        await webhook(client, amount, refs[1], transaction_id, reference_code="FT77")
+    in_api = [sepay(f"api-{n}", amount, ref, "FT77") for n, ref in enumerate(refs)]
+
+    async def found(since):
+        yield in_api
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert ["another order" in e for e in errors(caplog)] == [True, True]  # one each
+
+    kept = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    assert [(p["transfer_content"], p["outcome"], p["amount"]) for p in kept] == [
+        (refs[1], "UNMATCHED", amount),
+        (refs[2], "UNMATCHED", amount),
+    ]
+    assert all("another order" in p["resolution_note"] for p in kept)
+    assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PENDING"
+    url = f"/admin/payments/{kept[0]['id']}/apply"
+    body = {"order_id": orders[1]["id"], "note": "in the bank statement"}
+    r = await client.post(url, json=body, headers=admin_h)
+    assert (r.status_code, r.json()["outcome"]) == (200, "CONFIRMED")
+    assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PAID"
+
+
+async def test_a_transfer_an_admin_applied_is_not_kept_again_when_it_is_seen_again(
+    client, make_user, published, monkeypatch, caplog
+):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await webhook(client, order["total"], "tien ve", 9_001, reference_code="FT78")
+    [kept] = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    body = {"order_id": order["id"], "note": "the customer sent a receipt"}
+    await client.post(f"/admin/payments/{kept['id']}/apply", json=body, headers=admin_h)
+
+    async def found(since):
+        yield [sepay("api-1", order["total"], "tien ve", "FT78")]
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 0
+    await webhook(client, order["total"], "tien ve", 9_001, reference_code="FT78")
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 1
+    assert errors(caplog) == []
 
 
 async def test_a_transfer_is_recorded_however_odd_the_answer_around_it(
@@ -668,7 +780,7 @@ async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, mo
         await overdue(orders[-1][1]["hold_id"])
 
     async def sepay_list(since):
-        return [
+        yield [
             sepay(50_000 + i, 300_000, f"{o['payment']['reference']} thanh toan")
             for i, (_, o) in enumerate(orders)
         ]
@@ -772,7 +884,7 @@ async def test_reconciliation_records_every_transfer(client, make_user, show, mo
 
     async def paid_twice(since):
         content = f"{order['payment']['reference']} ck"
-        return [sepay("t1", order["total"], content), sepay("t2", order["total"], content)]
+        yield [sepay("t1", order["total"], content), sepay("t2", order["total"], content)]
 
     monkeypatch.setattr(payments, "find_transfers", paid_twice)
     await payments.reconcile_payments()
@@ -795,7 +907,7 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(
 
     async def same_transfer(since):
         uuid_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        return [payments.Transfer(uuid_id, half, content, "FT26354ABC", {})]
+        yield [payments.Transfer(uuid_id, half, content, "FT26354ABC", {}, ours=True)]
 
     monkeypatch.setattr(payments, "find_transfers", same_transfer)
     await payments.reconcile_payments()
@@ -810,7 +922,7 @@ async def test_reconciliation_still_expires_a_short_order(client, make_user, sho
 
     async def short(since):
         content = f"{order['payment']['reference']} ck"
-        return [sepay("t1", 1_000, content)]
+        yield [sepay("t1", 1_000, content)]
 
     monkeypatch.setattr(payments, "find_transfers", short)
     await overdue(order["hold_id"])
@@ -837,7 +949,7 @@ async def test_one_broken_transfer_does_not_stop_reconciliation(
     first, second, _ = orders
 
     async def transfers(since):
-        return [
+        yield [
             sepay("t1", first["total"], first["payment"]["reference"] + " \x00"),
             sepay("t2", second["total"], second["payment"]["reference"]),
         ]
@@ -881,28 +993,33 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
     no_amount = row(3)
     del no_amount["amount_in"]
     pages = {
-        "1": [row(1), row(2, account_number="9999999999"), no_amount],
+        "1": [
+            row(1),
+            row(2, account_number="9999999999"),
+            row(5, account_number="9999999999", transaction_content="tien nha"),
+            no_amount,
+        ],
         # BIDV personal accounts receive through a virtual account
         "2": [row(4, account_number="19028745631", va="0123456789")],
     }
     seen = []
 
-    def sepay_api(request):
+    def answer(request):
         seen.append(request)
         page = request.url.params["page"]
         pagination = {"total": 4, "per_page": 3, "current_page": int(page), "last_page": 2}
         meta = {"pagination": pagination | {"has_more": page == "1"}}
         return httpx.Response(200, json={"status": "success", "data": pages[page], "meta": meta})
 
-    real = httpx.AsyncClient
-    mock = httpx.MockTransport(sepay_api)
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
-    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
-
-    transfers = await payments.find_transfers(datetime(2026, 12, 20, 12, 0, tzinfo=UTC))
-    assert [(t.transaction_id[-1], t.amount, t.bank_reference) for t in transfers] == [
-        ("1", 300_000, "FT26354000001"),
-        ("4", 300_000, "FT26354000004"),
+    sepay_api(monkeypatch, answer)
+    since = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    found = [page async for page in payments.find_transfers(since)]
+    assert [
+        [(t.transaction_id[-1], t.amount, t.bank_reference, t.ours) for t in page] for page in found
+    ] == [
+        # The second is not in our account, but it may name an order. The fifth names none.
+        [("1", 300_000, "FT26354000001", True), ("2", 300_000, "FT26354000002", False)],
+        [("4", 300_000, "FT26354000004", True)],
     ]
     assert [r.url.params["page"] for r in seen] == ["1", "2"]
     first = seen[0]
@@ -954,7 +1071,7 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
 
     async def late(since):
         content = f"{order['payment']['reference']} ck"
-        return [  # PostgreSQL cannot store NUL, so the first one fails to save
+        yield [  # PostgreSQL cannot store NUL, so the first one fails to save
             sepay("broken", order["total"], content + " \x00"),
             sepay("92801", order["total"], content),
         ]
@@ -965,6 +1082,102 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
     assert await db(select(PaymentEvent.outcome)) == "LATE_CONFIRMED"
+
+
+async def test_a_sweep_looks_back_to_the_last_one_that_finished(monkeypatch):
+    """However long SePay was down, or the worker before it started, what came in meanwhile is
+    still found: no person has to notice and sweep by hand."""
+    looked_back, down = [], False
+
+    async def api(since):
+        looked_back.append(round((datetime.now(UTC) - since) / timedelta(hours=1)))
+        if down:
+            raise httpx.ConnectError("SePay unreachable")
+        yield []
+
+    monkeypatch.setattr(payments, "find_transfers", api)
+    monkeypatch.setattr(payments, "_last_sweep", None)  # the worker has just started
+    await payments.sweep_transfers()
+    await payments.sweep_transfers()
+    payments._last_sweep -= timedelta(hours=5)
+    down = True
+    for _ in range(2):
+        with pytest.raises(httpx.ConnectError):  # the worker logs it, and the job counts as late
+            await payments.sweep_transfers()
+    down = False
+    await payments.sweep_transfers(hours=1)  # by hand: the next one still has to look back
+    await payments.sweep_transfers()
+    await payments.sweep_transfers()
+    assert looked_back == [48, 2, 7, 7, 1, 7, 2]
+
+
+async def test_a_transfer_that_could_not_be_saved_is_tried_again_however_old(
+    client, make_user, show, monkeypatch
+):
+    """The sweep after a long outage meets transfers hours old. One it could not save, because
+    its order was busy, would be out of reach of the next sweep, which looks back two hours."""
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    now = datetime.now(UTC)
+
+    async def api(since):
+        if since < now - timedelta(hours=5):  # both are five hours old
+            yield [sepay("t1", order["total"], order["payment"]["reference"])]
+            yield [sepay("t2", 1_000, "\x00")]  # PostgreSQL never stores it: no use in trying again
+
+    record_payment = payments.record_payment
+
+    async def busy(session, transfer):
+        if transfer.transaction_id == "t1":
+            raise TimeoutError("the order stayed locked")
+        return await record_payment(session, transfer)
+
+    monkeypatch.setattr(payments, "find_transfers", api)
+    monkeypatch.setattr(payments, "_last_sweep", now - timedelta(hours=6))
+    with monkeypatch.context() as m:
+        m.setattr(payments, "record_payment", busy)
+        assert await payments.sweep_transfers() == 0
+    assert await payments.sweep_transfers() == 1
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+    assert payments._last_sweep >= now
+
+
+async def test_transfers_loaded_before_sepay_fails_are_recorded(
+    client, make_user, show, monkeypatch
+):
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await overdue(order["hold_id"], extensions=3)
+    transfer = api_row(order["payment"]["reference"], order["total"], "FT1")
+
+    def answer(request):
+        if request.url.params["page"] == "1":
+            more = {"pagination": {"has_more": True}}
+            return httpx.Response(200, json={"data": [transfer], "meta": more})
+        return httpx.Response(500)
+
+    sepay_api(monkeypatch, answer)
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+
+
+async def test_reconciliation_and_the_sweep_share_sepays_rate_limit(monkeypatch):
+    """SePay refuses a fourth request within a second, whichever job sends it."""
+    asked = []
+
+    def answer(request):
+        asked.append(time.monotonic())
+        more = {"pagination": {"has_more": request.url.params["page"] != "3"}}
+        return httpx.Response(200, json={"data": [], "meta": more})
+
+    async def job():
+        assert [page async for page in payments.find_transfers(datetime.now(UTC))] == [[]] * 3
+
+    sepay_api(monkeypatch, answer)
+    monkeypatch.setattr(payments, "SEPAY_PAGE_PAUSE", 0.05)
+    await asyncio.gather(job(), job())
+    assert len(asked) == 6
+    assert min(b - a for a, b in itertools.pairwise(asked)) > 0.045
 
 
 async def seat_status(show_id, seat_id) -> str:

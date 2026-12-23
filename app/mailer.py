@@ -1,4 +1,5 @@
 import logging
+import re
 import smtplib
 import ssl
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from app.config import LOCAL_TZ, settings
 
 log = logging.getLogger(__name__)
 
+_ADDRESS = re.compile(r"""[^\s<>()\[\]{}"']+@[^\s<>()\[\]{}"',;:]+""")
 WEEKDAYS = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
 
 
@@ -82,9 +84,14 @@ def send_email(
         html.add_related(data, maintype="image", subtype="png", cid=f"<{filename}>")
     for filename, data in images:
         msg.add_attachment(data, maintype="image", subtype="png", filename=filename)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-        if settings.smtp_user:
-            # Without a context, smtplib encrypts but never checks who it is talking to.
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(settings.smtp_user, settings.smtp_password)
-        smtp.send_message(msg)
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+            if settings.smtp_user:
+                # Without a context, smtplib encrypts but never checks who it is talking to.
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(settings.smtp_user, settings.smtp_password)
+            smtp.send_message(msg)
+    except smtplib.SMTPException as exc:
+        # It names the recipient, and goes to the log, Sentry and outbox.last_error, which never
+        # show a customer's address (as in app/db.py).
+        raise smtplib.SMTPException(_ADDRESS.sub("<address>", repr(exc))) from None

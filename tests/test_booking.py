@@ -10,6 +10,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import Hold, HoldSeat, ShowSeat
 from app.worker import release_expired_holds
+from tests.test_catalog import make_event, make_venue, publish
 
 
 async def seat_map(client, show_id) -> list[dict]:
@@ -199,6 +200,87 @@ async def test_expired_holds_are_released(client, make_user, show):
     async with SessionLocal() as session:
         assert await session.scalar(select(Hold.status).where(Hold.id == paying)) == "PAYING"
     assert await release_expired_holds() == 0
+
+
+async def _minutes_pass(user, minutes: float) -> None:
+    """Moves everything the customer has held so far back in time."""
+    back = timedelta(minutes=minutes)
+    times = (Hold.created_at, Hold.updated_at, Hold.expires_at)
+    async with SessionLocal() as session:
+        await session.execute(
+            update(Hold).where(Hold.user_id == user.id).values({t: t - back for t in times})
+        )
+        await session.commit()
+
+
+async def test_seats_kept_three_times_without_paying_make_the_customer_wait(
+    client, make_user, published
+):
+    """#83: one account could keep eight seats off sale for as long as it liked, for free."""
+    show = published["show_id"]
+    user, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)][:8]
+
+    for key in ("order-1", "order-2"):  # checked out and never paid: 15 minutes, counted once
+        r = await hold(client, h, show, seats)
+        assert r.status_code == 201, r.text
+        await _minutes_pass(user, 9.9)
+        body = {"hold_id": r.json()["id"]}
+        r = await client.post("/orders", json=body, headers=h | {"Idempotency-Key": key})
+        await _minutes_pass(user, 4.9)
+        r = await client.post(f"/orders/{r.json()['id']}/cancel", headers=h)
+        assert r.json()["status"] == "EXPIRED"
+    r = await hold(client, h, show, seats)
+    assert r.status_code == 201, r.text
+    await _minutes_pass(user, 9.9)  # given up seconds before it runs out
+    assert (await client.delete(f"/holds/{r.json()['id']}", headers=h)).status_code == 204
+
+    r = await hold(client, h, show, seats[:1])
+    assert r.status_code == 429, r.text
+    assert r.json()["error"]["code"] == "RATE_LIMITED"
+    assert 14 * 60 < int(r.headers["Retry-After"]) <= 15 * 60
+    _, other = await make_user()  # their turn
+    r = await hold(client, other, show, seats)
+    assert r.status_code == 201, r.text
+    await client.delete(f"/holds/{r.json()['id']}", headers=other)
+
+    # Only this show, and only for a quarter of an hour. Then once more, and they wait again.
+    org_h, admin_h = published["organizer"], published["admin"]
+    venue = await make_venue(client, admin_h, name="Second Hall")
+    event_id, [another] = await make_event(client, org_h, venue["id"])
+    await publish(client, event_id, org_h, admin_h)
+    elsewhere = (await seat_map(client, another["id"]))[0]["seat_id"]
+    assert (await hold(client, h, another["id"], [elsewhere])).status_code == 201
+    await _minutes_pass(user, 14.9)
+    assert (await hold(client, h, show, seats)).status_code == 429
+    await _minutes_pass(user, 0.2)
+    assert (await hold(client, h, show, seats)).status_code == 201
+    await _minutes_pass(user, 10.1)  # it runs out, and only the next request notices
+    assert (await hold(client, h, show, seats)).status_code == 429
+
+
+async def test_changing_seats_makes_nobody_wait(client, make_user, show):
+    """Releasing a hold is how a customer picks other seats (US-12)."""
+    user, h = await make_user()
+    for seat in (await seat_map(client, show))[:8]:
+        r = await hold(client, h, show, [seat["seat_id"]])
+        assert r.status_code == 201, r.text
+        await _minutes_pass(user, 2)
+        await client.delete(f"/holds/{r.json()['id']}", headers=h)
+
+
+async def test_seats_paid_for_or_kept_over_an_hour_ago_make_nobody_wait(client, make_user, show):
+    user, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    for seat in seats[:4]:
+        r = await hold(client, h, show, [seat])
+        assert r.status_code == 201, r.text
+        await _minutes_pass(user, 9.9)
+        await _set_hold(r.json()["id"], status="CONFIRMED")
+    for later in (0, 60, 0, 0):
+        r = await hold(client, h, show, seats[4:5])
+        assert r.status_code == 201, r.text
+        await _minutes_pass(user, 10.1 + later)
 
 
 async def test_only_one_of_100_concurrent_holds_wins(client, make_user, show, monkeypatch):

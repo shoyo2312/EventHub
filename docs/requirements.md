@@ -51,6 +51,7 @@ As an organizer, I want to create an event with its shows, venue, ticket categor
 - A new event starts as `DRAFT` and is not visible to customers.
 - The organizer can edit only their own events (403 otherwise).
 - Seats are generated from the venue's seat map, each assigned to a ticket category.
+- A show starts in the future, within 5 years, so a mistyped year is refused.
 - A show that has any `PAID` order or invited guest cannot be deleted (409 `SHOW_HAS_SALES`). Only an admin can cancel it.
 - An admin creates the venues, with at most 100,000 seats each. A venue no show uses can be deleted, so one entered wrong is deleted and created again.
 
@@ -136,6 +137,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - If a transfer arrives after the hold expired, and the seats are still available and the customer is still within the 8-ticket limit, the order is confirmed. The seats to sell are the ones the hold originally asked for.
 - If a transfer arrives after the hold expired, and the show has started, the seats were sold to someone else or confirming would exceed the 8-ticket limit, the order becomes `NEEDS_REFUND`.
 - If the payment reference matches no order, the payment is stored and flagged for review.
+- A transfer that names an order but went into another account, or that has the bank reference and amount of another order's transfer, is stored and flagged for review too, not applied.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
 - An admin who identifies the order of an unmatched payment (a mistyped reference) can apply it to that order. It is then processed as if the reference had matched.
@@ -149,6 +151,7 @@ As the system, I want to check with the gateway when a webhook never arrives so 
 - No transfer found: extend the deadline by 2 minutes, at most 3 times, because bank transfers can arrive late.
 - Still no transfer after 3 extensions: the hold becomes `EXPIRED` and the seats become `AVAILABLE`. A transfer that arrives after this is handled by US-22.
 - If the SePay API fails, the job treats it as no transfer found, so seats are never held for as long as SePay is down.
+- Every 10 minutes another job looks for transfers no webhook reported, whatever state their order is in, back to its last run that finished. So an outage of SePay loses none, however long it lasts.
 
 **US-24: Issue tickets**
 As a customer, I want my tickets with QR codes by email after paying so that I can enter the venue.
@@ -187,6 +190,8 @@ As a customer, I want to be let in when it is my turn so that I can hold seats.
 **US-32: Limit request rates**
 As the system, I want to limit how often each user can call sensitive endpoints so that bots cannot flood the booking flow.
 - Seat hold requests are limited per user (for example, 10 per minute).
+- A customer who keeps seats of a show as long as 3 full holds within an hour, without paying, waits 15 minutes before holding seats of that show again. The time kept is what counts, not the number of holds, so a customer who changes seats (US-12) is not made to wait.
+- In production, one address can open only so many public pages a second. The limit is high, because a school or a mobile network can share one address.
 - Failed logins are limited per account and IP, per IP, and per account. Successful logins are not counted, so customers sharing one IP are not blocked when a sale opens.
 - Guessing an account's password from one IP does not lock its owner out on another IP.
 - Password reset requests are limited per email address and per IP, and registrations per IP. The limits do not reveal which emails have accounts.

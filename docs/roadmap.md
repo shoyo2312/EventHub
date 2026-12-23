@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt, đã sửa ba chỗ nghẽn đầu và lượt vào hàng, còn đo lại trên staging; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt trên 4 nhân thật (một lượt, còn hai lượt), chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -226,7 +226,7 @@ Giá tra ngày 13/12/2026, hãy kiểm tra lại trước khi đăng ký. Nguồ
 
 | Khoản | Khi ra mắt | Ghi chú |
 | --- | --- | --- |
-| VPS production, 4 vCPU / 8 GB | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
+| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc cần 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
 | VPS staging, 2 vCPU / 4 GB | 24 USD hoặc 26,99 EUR | Tắt khi không dùng để tiết kiệm |
 | Cloudflare (DNS, Tunnel, WAF, cache, Turnstile) | 0 | Gói Free: 10 luật cache, 5 luật WAF, 1 luật giới hạn tần suất |
 | Cloudflare R2 | Khoảng 0 | Miễn phí 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng, không tính phí tải ra |
@@ -378,7 +378,7 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 
 Ở chế độ Test, trên staging (21/12/2026): webhook và API v2 cho cùng một lần chuyển hai mã giao dịch khác nhau, một số và một UUID, nhưng cùng mã tham chiếu. Staging chỉ ghi một dòng cho lần chuyển đó. Chế độ Test không qua ngân hàng thật, nên bước 7.1 vẫn cần.
 
-**21/12/2026:** cái giá của cách chống trùng này: nếu ngân hàng dùng lại một mã tham chiếu cho hai lần chuyển cùng số tiền, lần sau không được ghi. Chưa biết có ngân hàng nào làm vậy không ([7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) sẽ cho biết). Trước đó việc này xảy ra không để lại dấu vết gì. Nay webhook ghi log mức `ERROR`, tức có trên Sentry, khi giao dịch bị bỏ qua thuộc một đơn khác với giao dịch đã lưu (`test_a_transfer_lost_as_a_repeat_of_another_orders_is_reported`). Cùng một lần chuyển, thấy qua webhook rồi qua API với ID khác, thì cùng đơn nên không báo. Chưa phát hiện được hai trường hợp: hai lần chuyển cùng không khớp đơn nào, và giao dịch chỉ đến qua đối soát, vì đối soát bỏ qua mọi cặp mã và số tiền đã có trước khi gọi `record_payment`.
+**21/12/2026, sửa lại 23/12/2026:** nếu ngân hàng dùng lại một mã tham chiếu cho hai lần chuyển cùng số tiền, lần sau trông như bản lặp. Chưa biết có ngân hàng nào làm vậy không ([7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) sẽ cho biết). Trước đó lần sau bị bỏ. Nay nếu nó mang mã của một đơn khác thì nó được lưu thành `UNMATCHED`, dù đến qua webhook hay chỉ qua đối soát, kèm một log mức `ERROR`, tức có trên Sentry, và admin gắn vào đơn được (`test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_an_admin`). Cùng một lần chuyển, thấy qua webhook rồi qua API với ID khác, thì cùng đơn nên vẫn chỉ tính một lần. Còn một trường hợp chưa phát hiện được: hai lần chuyển cùng không có mã đơn nào.
 
 ### 1.2 Đối soát qua API v2, không bỏ sót, không kẹt
 
@@ -402,11 +402,11 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 | `per_page` | `100` (tối đa) |
 | `page` | tăng dần tới khi `meta.pagination.has_more` là `false` |
 
-   Nghỉ 0,4 giây giữa hai trang, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108).
+   Nghỉ 0,4 giây sau mỗi trang, tính chung cho mọi việc đang hỏi SePay, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108), và giao dịch vào tài khoản khác nhưng có mã đơn, để giữ lại cho admin.
 
-2. `_record_missing(since) -> int`: lấy danh sách, bỏ các giao dịch đã có `bank_reference` trong DB bằng **một** câu query, rồi ghi từng giao dịch còn lại trong transaction riêng, có `try/except` riêng.
+2. `_record_missing(since) -> tuple[int, bool]`: lấy từng trang, bỏ các giao dịch đã gắn vào đơn bằng **một** câu query mỗi trang, rồi ghi ngay từng giao dịch còn lại trong transaction riêng, có `try/except` riêng. SePay lỗi giữa chừng thì các trang trước đã được ghi.
 
-3. `sweep_transfers(hours: int = 2) -> int`: gọi `_record_missing` cho 2 giờ gần nhất. Worker chạy mỗi 10 phút. Hàm này bắt được tiền về muộn và tiền không khớp đơn nào mà webhook bị mất. Sau một sự cố dài, chạy tay với số giờ lớn hơn ([D.1](#d1-api-không-trả-lời)).
+3. `sweep_transfers(hours=None) -> int`: gọi `_record_missing` từ 2 giờ trước lượt quét gần nhất chạy trọn; worker vừa khởi động thì từ 48 giờ trước. Worker chạy mỗi 10 phút. Hàm này bắt được tiền về muộn và tiền không khớp đơn nào mà webhook bị mất. Cần nhìn lại xa hơn 48 giờ thì chạy tay với `hours` ([D.1](#d1-api-không-trả-lời)).
 
 4. `reconcile_payments()` còn lại ba việc: tìm lượt giữ quá hạn, gọi `_record_missing` từ lúc tạo đơn cũ nhất, rồi gia hạn hoặc nhả từng đơn. Mỗi đơn một `try/except`:
 
@@ -440,6 +440,8 @@ curl -s -H "Authorization: Bearer $SEPAY_API_TOKEN" \
 - 21/12/2026, staging với SePay chế độ Test: token tạo trong Test mode (menu API Access) chỉ dùng được với `https://userapi-sandbox.sepay.vn/v2`, nên staging đặt `SEPAY_API_URL` như vậy ([Phụ lục B](#phụ-lục-b-biến-môi-trường)). Token Live gọi địa chỉ thật thì nhận 200 với danh sách rỗng: không có lỗi nào, đối soát chỉ im lặng không thấy giao dịch Test. Sau khi sửa, `sweep_transfers` ghi đủ 7 giao dịch thử mà webhook đã bỏ sót.
 
 **20/12/2026:** bước nhả ghế không còn phụ thuộc vào bước hỏi SePay. Trước đó, câu trả lời có `"meta": null`, một giao dịch `null`, ký tự NUL hay `has_more` mãi là `true` làm dừng cả lượt, và ghế của mọi đơn quá hạn bị giữ (`test_no_answer_of_sepay_keeps_seats_off_sale`). Nếu chỉ là `null`, các giao dịch khác trong câu trả lời vẫn được ghi (`test_a_transfer_is_recorded_however_odd_the_answer_around_it`).
+
+**23/12/2026:** SePay hỏng cả webhook lẫn API lâu hơn 2 giờ thì tiền khách chuyển trong lúc đó không được ghi ở đâu, và không có gì báo là phải quét tay. Nay mỗi lượt quét nhìn lại tới lượt gần nhất chạy trọn (`test_a_sweep_looks_back_to_the_last_one_that_finished`), và từng trang được ghi ngay khi tải xong (`test_transfers_loaded_before_sepay_fails_are_recorded`). Giao dịch nào chưa lưu được, ví dụ vì đơn đang bị khoá, thì lượt sau thử lại, dù nó cũ bao lâu (`test_a_transfer_that_could_not_be_saved_is_tried_again_however_old`).
 
 ### 1.3 Đăng nhập dồn không làm sập máy chủ
 
@@ -1532,7 +1534,8 @@ echo "$TAG" > .release
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
 - **Mỗi bản API được khai hai lần trong `upstream`.** Lần đầu với `max_fails=1`: bản nào không nhận kết nối trong 2 giây thì được bỏ qua 2 giây. Lần sau với `backup max_fails=0`: khi **mọi** bản đều đang bị bỏ qua thì đó là quá tải chứ không phải chết máy, nên nginx vẫn gửi tiếp. Thiếu phần `backup`, nginx từ chối tất cả ngay lập tức dù API vẫn chạy ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Chỉ dùng `max_fails=0` cho danh sách chính thì cũng không được: đã thử, giết một bản API ở 500 lượt mỗi giây thì 130 request nhận 503.
 - **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster, 1 MB ở tên miền admin vì venue 40.000 ghế nặng khoảng 90 KB.
-- **Lỗi do nginx tự trả** (413, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
+- **Giới hạn theo địa chỉ.** Danh sách show, `/cities`, trang sự kiện và sơ đồ ghế: mỗi IP được 200 lượt dồn, rồi 50 lượt mỗi giây; IPv6 thì cả dải /64 tính là một, như trong app. Quá thì 429 `RATE_LIMITED` kèm `Retry-After`. Con số để cao vì cả một trường học hay nhà mạng có thể dùng chung một IP. `seats/status` không bị tính, vì trang chọn ghế hỏi nó liên tục. Đặt ở nginx vì gói Cloudflare Free chỉ có một luật tần suất, đã dành cho `/auth/` ([4.4](#44-cloudflare-tunnel-access-waf)).
+- **Lỗi do nginx tự trả** (413, 429, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
 - **Log** không ghi token hàng chờ nằm trong URL.
 - **`/api/v1/admin/`, `/metrics`, `/docs`** trả 404 ở tên miền công khai.
 
@@ -1559,6 +1562,8 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 - 200 request mỗi giây trong lúc thay lần lượt hai bản API, 3 vòng: 0 lỗi trên 17.001, chậm nhất 61 ms. Tắt hẳn một bản 8 giây, 3 lần: 0 lỗi trên 15.001, một request chờ 2 giây.
 - Giới hạn đã biết: khi một bản API tắt hẳn, request đang nối tới bản đó có thể nhận 503, nếu đúng lúc đó nginx cập nhật danh sách máy chủ từ DNS. Đo ngày 23/12/2026, giết hai bản lần lượt ở 500 lượt mỗi giây: 1 lỗi trên 15.001.
 - CI khởi động nginx với file này và kiểm tra các đường dẫn nội bộ trả 404. Đã thử ngược: bỏ luật `/metrics`, bỏ luật admin, sai cú pháp; lần nào CI cũng đỏ.
+- Giới hạn theo địa chỉ (23/12/2026), thử trong container thật: một IP gọi danh sách show 1.000 lần liền thì 205 lượt qua và 795 lượt nhận 429; IP khác, dải /64 khác và `seats/status` không bị ảnh hưởng. CI kiểm tra lại, và đã thử ngược: bỏ `limit_req`, hoặc tính cả `seats/status`, thì CI đỏ.
+- Vì sao cần: 60 khách mua vé trong lúc 100 kết nối gọi `GET /shows` với `from` luôn đổi, 20 show 20.000 ghế, bốn API trên máy dev. p95 của giữ ghế, tạo đơn và webhook là 3.417, 2.879 và 2.204 ms; đếm ghế riêng theo show thì còn 620, 484 và 391 ms; chỉ còn 50 lượt gọi mỗi giây như nginx cho qua thì 26, 18 và 22 ms, bằng lúc không ai gọi dồn.
 
 ### 4.4 Cloudflare: Tunnel, Access, WAF
 
@@ -1601,7 +1606,7 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 - Giao diện Cloudflare mới chỉ cho thêm route sau khi connector đã nối. Vì vậy chạy `docker compose up -d --no-deps cloudflared` sớm, ngay khi `.env` có `TUNNEL_TOKEN`; ba file `.env` còn lại chỉ cần tồn tại. Route là loại "Published application", Service `http://nginx:80`.
 - Tài khoản Zero Trust mới chưa có cách đăng nhập nào ngoài "Cloudflare": phải thêm One-time PIN ở Integrations → Identity providers. Ba đường dẫn Bypass (hai webhook và `/health/live`) nằm trong một app Access riêng; Access xét đường dẫn cụ thể nhất trước.
 - Gọi từ ngoài vào: ba đường dẫn Bypass tới được app; `/health/ready` và mọi đường dẫn ở `admin-staging` bị chuyển sang trang đăng nhập. Qua được Access thì app trả 401 vì chưa có token.
-- Webhook SePay (Test) lúc đầu nhận 200 nhưng app bỏ qua giao dịch ("went to another account"): `BANK_ACCOUNT_NUMBER` phải là số VA, như #95. Từ 20:39 tới khoảng 21:45 giờ Việt Nam, SePay báo "Connection timed out", dù từ nơi khác endpoint trả lời trong 0,1 giây; có một lần app đã trả 200 mà SePay vẫn ghi lỗi. Lỗi tự hết. `sweep_transfers` đã ghi bù đủ các giao dịch, và mục Security → Events chưa được xem.
+- Webhook SePay (Test) lúc đầu nhận 200 nhưng app bỏ qua giao dịch ("went to another account"): `BANK_ACCOUNT_NUMBER` phải là số VA, như #95. Từ 23/12/2026, giao dịch như vậy mà có mã đơn thì được giữ lại và báo lỗi (#108). Từ 20:39 tới khoảng 21:45 giờ Việt Nam, SePay báo "Connection timed out", dù từ nơi khác endpoint trả lời trong 0,1 giây; có một lần app đã trả 200 mà SePay vẫn ghi lỗi. Lỗi tự hết. `sweep_transfers` đã ghi bù đủ các giao dịch, và mục Security → Events chưa được xem.
 
 ### 4.5 Cache dữ liệu công khai ở CDN
 
@@ -1967,7 +1972,7 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 
 **Kết quả (18/12/2026).** Code và test xong (`tests/test_observability.py`, với một transport giả giữ lại báo cáo). `SENTRY_DSN` bắt buộc khi `APP_ENV=production`; trống ở dev thì không gửi gì. Thêm so với kế hoạch:
 - `data_collection` tắt thêm cookie, query string (`?email=`) và tham số SQL.
-- Engine đặt `hide_parameters=True`: thông báo lỗi SQL, nên cả log, Sentry và `outbox.last_error`, không còn chứa giá trị của câu lệnh, như email hay hash mật khẩu.
+- Engine đặt `hide_parameters=True`: thông báo lỗi SQL, nên cả log, Sentry và `outbox.last_error`, không còn chứa giá trị của câu lệnh, như email hay hash mật khẩu. Lỗi của máy chủ mail cũng vậy (23/12/2026): `send_email` thay địa chỉ của khách bằng `<address>`, giữ lại mã lỗi và lý do.
 - Mỗi báo cáo có tag `request_id`, nối sang dòng log của request đó.
 - Đã thử ngược: bỏ `data_collection` thì IP khách và biến cục bộ lọt vào báo cáo, test hỏng; bỏ `event_level` thì lỗi của worker không được báo, test hỏng.
 
@@ -2014,7 +2019,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 | `http_request_seconds` | Histogram | `method`, `route` (mẫu đường dẫn, không phải URL thật), `status` |
 | `worker_job_last_success_timestamp_seconds` | Gauge | `job` |
 | `payments_total` | Counter | `outcome` |
-| `holds_total` | Counter | `result`: `ok`, `seat_unavailable`, `limit`, `not_admitted` |
+| `holds_total` | Counter | `result`: `ok`, `seat_unavailable`, `limit`, `not_admitted`, `unpaid_holds` |
 | `outbox_pending`, `outbox_failed`, `orders_flagged`, `payments_flagged` | Gauge | Worker cập nhật mỗi phút |
 | `sales_invariant_violations` | Gauge | `check`: từng dòng trong [C.8](#c8-kiểm-tra-dữ-liệu) |
 
@@ -2256,8 +2261,41 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 
 - Khách không còn bị từ chối, nhưng **vẫn phải chờ vài giây** lúc dồn: CPU của bốn API đã đầy.
 - 1.000 khách mua trọn luồng: 1.000 người có vé, 0 lỗi. `check.sql` toàn số 0 ở mọi lượt.
-- Còn lại: `GET /shows` và `GET /events/{id}` không dùng chung một lượt đọc khi cache 2 giây hết hạn, nên có những đợt ngắn dùng tới 46 kết nối. Chưa gây lỗi nào trong hai lượt đo; cache ở CDN ([4.5](#45-cache-dữ-liệu-công-khai-ở-cdn)) đỡ phần này.
-- Số trên máy dev chỉ để so trước và sau. **Còn phải đo lại 10.000 khách trên staging** sau khi deploy. Chỗ nghẽn 4, 6, 7 và 8 chưa sửa.
+- `GET /shows` và `GET /events/{id}` lúc đó chưa dùng chung một lượt đọc khi cache 2 giây hết hạn. Trên staging nó gây lỗi thật (xem dưới), và đã sửa ngay sau đó.
+
+**Đo lại trên staging, tối 23/12/2026**, commit `bee0275` (bốn API, nginx mới, lượt vào hàng mới; chưa có bản sửa `GET /shows`). Cùng máy và cùng cách đo như ngày 21/12, mỗi bài một lượt. Bốn luồng CPU là 2 nhân thật, tám luồng là 4 nhân thật; k6 dùng tám luồng khác.
+
+| Bài | 21/12, 4 luồng, hai API | 4 luồng, bốn API | 8 luồng, bốn API |
+| --- | --- | --- | --- |
+| 1.000 khách mua | 1.000 người có vé, 0 lỗi | 1.000 người, 0 lỗi, p95 giữ ghế 26 ms | |
+| 10.000 khách mua, tới trong 5 giây | 710 người, 45% lỗi | 9.084 người, 0,40% lỗi, p95 giữ ghế 2,2 giây | **Đạt:** 10.000 người, 0 lỗi, p95 giữ ghế 228 ms, poll 156 ms |
+| 10.000 khách mua, tới rải trong 60 giây | 7.729 người, 1,04% lỗi | 9.567 người, 0,15% lỗi, p95 giữ ghế 2,6 giây | |
+| 10.000 người chỉ chờ | 0 lỗi, p95 poll 2,6 giây trong 30 giây đầu | 0 lỗi, p95 poll lúc đó 1,4 giây | |
+| 100.000 người chờ, thêm 2.000 người mua show khác | 49,5% lỗi, 64 người mua có vé | 15,9% lỗi, 82% vào được hàng, 1.238 người có vé | 13,3% lỗi, 86% vào được hàng, 1.960 người có vé |
+| Trần của `poll.js` | Khoảng 1.700 lượt mỗi giây | | Khoảng 2.500 lượt mỗi giây |
+
+- `check.sql` toàn số 0, không container nào khởi động lại hay hết RAM ở mọi lượt. RAM mỗi API cao nhất 230 MB trên 768 MB, nên thêm RAM không giúp gì.
+- **10.000 khách cùng lúc cần 4 nhân thật** (thường là 8 vCPU loại dành riêng). Bốn bản API, PostgreSQL và worker đều dùng trọn một luồng lúc cao điểm.
+- **Danh sách show** đếm lại 198.000 ghế của 22 show, có câu mất 1,2 giây, và chiếm hết kết nối DB: 470 lượt vào hàng nhận 503 trong một giây. Đã sửa (`9033f1b`); trên máy dev với 2 CPU, lỗi giảm từ 0,82% xuống 0,01%. Chưa đo trên staging.
+- **`uvloop` chỉ nhận một kết nối mới mỗi vòng lặp.** Khi API bận, kết nối nằm chờ trong kernel: 876 request chờ đủ 30 giây mà Python chưa thấy. Vẫn giữ `uvloop`: đổi sang vòng lặp chuẩn thì hết treo, nhưng lỗi trên 2 CPU tăng từ 0,05% lên 3,43%, và từ 0,01% lên 2,34% khi đã sửa `GET /shows`.
+- **100.000 người** là bài toán của lượt poll. `poll_after_ms` tối đa 10 giây, nên họ tạo 10.000 lượt mỗi giây, gấp bốn lần trần. Bốn API chạy hết CPU từ khi mới có khoảng 25.000 người vào. Sau đó k6 cũng dùng hết tám luồng của nó, nên số giây chờ ở bài này không chính xác; muốn đo đúng phải có máy riêng cho k6.
+- Còn lại: hai lượt nữa của bài 10.000 khách và đo lại bài 100.000 người với bản có đủ các sửa đổi; chỗ nghẽn 6, 7 và 8.
+
+**Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
+- Người ở xa poll mỗi 60 giây thay vì 10 giây. Người gần tới lượt vẫn poll thường xuyên như cũ, vì nhịp là một nửa thời gian còn phải chờ. Đổi lại, người ở xa thấy vị trí của mình cập nhật chậm hơn.
+- Người vào trước giờ mở bán poll lần lượt theo thứ tự lúc vào, 1.500 người mỗi giây, thay vì tất cả trong cùng 3 giây. Số thứ tự vẫn rút ngẫu nhiên. Người cuối trong 10.000 người biết vị trí sau 7 giây.
+- Bản đầu giãn theo số người **đang** chờ lúc poll. Đo thì thấy chưa đủ: ai vào khi hàng còn ngắn chỉ được giãn 3 giây, nên giây cao điểm vẫn là 5.628 request.
+- Thứ tự đó nằm ở khoá Redis mới, `queue:{show}:early`. Lúc deploy bản này, ai đang chờ một show **chưa** mở bán phải vào hàng lại.
+
+Đo trên máy dev, 40.000 người chờ (33.000 vào trong 50 giây trước giờ mở bán, 7.000 trong 10 giây sau), bốn API trên 4 CPU, mỗi bản một lượt:
+
+| | Trước | Sau |
+| --- | --- | --- |
+| Request lỗi | 0,95% | 0% |
+| Không vào được hàng | 254 người | 0 |
+| p95 poll trong 30 giây đầu | 5,97 giây | 5 ms |
+| Tổng số request | 437.533 | 142.477 |
+| Giây cao điểm | 7.328 request | 2.938 request |
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
@@ -2300,8 +2338,8 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
 
 **21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
-- Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây, dài hơn 10 giây tối đa giữa hai lượt poll, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
-- Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Nay hẹn thêm 0 tới 3 giây ngẫu nhiên (`test_early_joiners_do_not_all_poll_at_on_sale_time`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
+- Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây. Người gần tới lượt poll thường xuyên hơn thế, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
+- Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Lúc đó hẹn thêm 0 tới 3 giây ngẫu nhiên; từ 23/12/2026 họ poll lần lượt, 1.500 người mỗi giây (`test_early_joiners_poll_one_after_another_once_the_sale_opens`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
 
 Cùng ngày: DB bận thì lượt poll dùng tạm thông tin show đã có (`test_polls_go_on_with_the_old_copy_of_the_show_while_postgresql_is_busy`). Trước đó, khi bản trong RAM hết hạn, mọi lượt poll của process xếp hàng chờ một lượt đọc DB. Lượt đó lỗi thì không lưu gì, nên từng lượt sau lần lượt đọc lại và đều nhận 503. Nay một lượt đọc, các lượt khác trả ngay từ bản cũ. Đọc lỗi thì giữ bản cũ thêm `CACHE_TTL_SECONDS`. Chỉ khi chưa từng có bản nào thì mới trả lỗi.
 
@@ -2349,13 +2387,14 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | Mỗi email mở một kết nối SMTP mới | `app/mailer.py` | Khi `outbox_pending` không giảm kịp. Giữ kết nối và gửi nhiều email |
 | Worker giữ transaction trong lúc gửi mail | `process_outbox` | Khi thấy nhiều kết nối `idle in transaction`. Đánh dấu "đang gửi", commit, gửi, rồi đánh dấu xong |
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
-| `GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache | `list_shows` | Đo được 17 ms mỗi lần với 20 show × 20.000 ghế. Nếu bị lợi dụng thì làm tròn `from` tới phút |
+| ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
 | `outbox`, `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá dòng đã xử lý quá 90 ngày |
 | Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
 | `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
 | ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
 | ~~Trang sự kiện đọc user từ DB trước cả khi đọc cache~~ | `get_event` | **Đã làm 21/12/2026.** Mỗi lượt xem của khách đã đăng nhập tốn một câu SQL và giữ một kết nối DB trong lúc đọc Redis. Nay chỉ đọc user khi sự kiện chưa xuất bản, như sơ đồ ghế (`test_a_cached_event_page_costs_signed_in_customers_no_query`) |
+| ~~Danh sách show và trang sự kiện: mỗi người mở lúc cache hết hạn tự đọc DB~~ | `list_shows`, `get_event` | **Đã làm 23/12/2026.** Nay họ dùng chung một lượt đọc ở mỗi process, như sơ đồ ghế. 400 người mở liên tục một trang sự kiện trong 5 giây, bốn API trên máy dev: số lần đọc sự kiện 405 và 557 → 13 và 13, số kết nối DB bận cùng lúc 53 → 4, trang chậm nhất 277 → 140 ms (`test_simultaneous_event_pages_share_the_work`) |
 
 **Kiểm tra.** Với mục nào đã làm: chạy lại đúng phép đo đã khiến bạn chọn nó, và `check.sql`.
 
@@ -2555,8 +2594,8 @@ EventHub là một sản phẩm thật khi:
 
 | Đại lượng | Công thức | 10.000 người | 30.000 người |
 | --- | --- | --- | --- |
-| Lượt poll mỗi giây | Số người chờ ÷ 10 (người ở xa poll mỗi 10 giây) | 1.000 | 3.000 |
-| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 850 trên staging ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 2 | 4, chưa tính cú dồn ở giây mở bán. Đang chạy 4 |
+| Lượt poll mỗi giây | Số người chờ ÷ 60 (người ở xa poll mỗi phút), cộng khoảng 200 của những người gần tới lượt | 370 | 700 |
+| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 600 trên staging với bốn bản ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 1 | 2, và 3 ở phút mở bán (tối đa 1.500 lượt mỗi giây của người vào sớm). Đang chạy 4 |
 | Phút để mọi người vào hết | Số người ÷ tốc độ cho vào ÷ 60 | 8 phút với 20 người/giây | 25 phút với 20 người/giây |
 | Kết nối Postgres | Số process × `DB_POOL_SIZE` | 75: bốn API và worker, mỗi process 15 | Trên 90 thì cần [8.3](#83-pgbouncer-và-postgres-riêng) |
 | Email trong giờ đầu | Số đơn dự kiến ÷ 10 email mỗi giây | | 10.000 email mất khoảng 17 phút |
@@ -2898,7 +2937,7 @@ export COMPOSE_FILE=compose.prod.yml TAG=$(cat .release)
 | Mọi thứ khoẻ, nhưng bên ngoài không vào được | `docker compose restart cloudflared`, xem log của nó |
 | SSH cũng không vào được | Trang quản trị VPS → khởi động lại. Quá 15 phút thì sang [D.6](#d6-khôi-phục-dữ-liệu) |
 
-Sập quá 30 phút: SePay đã ngừng gửi lại webhook. Sau khi lên lại, quét bù:
+Sập quá 30 phút: SePay đã ngừng gửi lại webhook. Worker khởi động lại thì tự quét 48 giờ gần nhất. Worker không khởi động lại thì tự quét tới lượt gần nhất chạy trọn. Muốn quét ngay, hoặc xa hơn 48 giờ thì tăng `hours`:
 
 ```bash
 docker compose exec worker python -c "
@@ -2913,7 +2952,7 @@ Hậu quả tăng dần: vé không được phát, ghế hết hạn không đ�
 1. `docker compose logs --tail 100 worker`, rồi `docker compose restart worker`.
 2. Xem tồn đọng: `SELECT event_type, count(*), min(created_at) FROM outbox WHERE processed_at IS NULL GROUP BY 1`.
 3. Worker tự làm bù khi chạy lại. Không cần sửa dữ liệu.
-4. Ngừng quá 2 giờ thì chạy lệnh quét 48 giờ ở D.1.
+4. Ngừng quá 48 giờ thì chạy lệnh quét ở D.1 với số giờ lớn hơn.
 
 ### D.3 Hệ thống chậm trong lúc bán
 

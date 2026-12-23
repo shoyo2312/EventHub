@@ -98,3 +98,11 @@ jobs:
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)
           grep -qi '^access-control-expose-headers: retry-after, x-request-id' <<< "$headers"
           grep -qiE '^retry-after: (6|8|10|12|14)\b' <<< "$headers"
+          # One address asking for list pages without end is told to wait, in the API's own words.
+          # The seat states, which a page asks for again and again, are not limited.
+          ask() { curl -s -w '\n%{http_code}\n' -H 'Host: api.example.com' "localhost:8080/api/v1/shows$1?n=[1-1000]"; }
+          flood=$(ask "")
+          grep -qx 503 <<< "$flood" # the first ones were passed on
+          grep -qx 429 <<< "$flood"
+          grep -q '"code":"RATE_LIMITED"' <<< "$flood"
+          test "$(ask /x/seats/status | grep -cx 429)" = 0
