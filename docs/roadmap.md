@@ -1872,6 +1872,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 - Sau khi chắc chắn, xoá volume dự phòng của buổi diễn tập: `docker volume rm eventhub-prod_postgres_before_restore`.
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
+- **Cron tự chạy đêm 24/12/2026: đạt.** Bản `diff` lúc 02:00 mất 17 giây, DB 716 MB sau các loạt đo tải, thêm 152 MB trên R2. WAL: 167 file đã gửi, 0 lỗi. Đêm 22 và 23 không có bản nào, vì 02:00 máy đang tắt và cron không chạy bù. VPS chạy liên tục nên không gặp chuyện này.
 - Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Cần một cảnh báo khi bản sao lưu cũ quá một ngày ([5.5](#55-cảnh-báo)).
 
 ### 4.9 Xoay khoá
