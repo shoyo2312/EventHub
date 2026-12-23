@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt, đã sửa ba chỗ nghẽn đầu, còn đo lại trên staging; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt, đã sửa ba chỗ nghẽn đầu và lượt vào hàng, còn đo lại trên staging; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -2237,8 +2237,27 @@ Phần đã đủ nhanh: Redis xếp số cho 80.000 người vào sớm trong 1
 | Trần của `poll.js` | Khoảng 3.000 lượt mỗi giây (đo với hai API và nginx mới) | Khoảng 4.790 lượt mỗi giây |
 
 - 1.000 khách mua trọn luồng với cấu hình mới: 1.000 người có vé, 0 lỗi, p95 giữ ghế 8,6 ms.
-- Phần lỗi còn lại không do nginx nữa, mà do API trả 503 vì chờ kết nối DB quá 3 giây, phần lớn ở lượt vào hàng (chỗ nghẽn 5).
-- Số trên máy dev chỉ để so trước và sau. **Còn phải đo lại 10.000 khách trên staging** sau khi deploy. Chỗ nghẽn 4 tới 8 chưa sửa.
+- Phần lỗi còn lại lúc đó không do nginx nữa, mà do API trả 503 vì chờ kết nối DB quá 3 giây, phần lớn ở lượt vào hàng (chỗ nghẽn 5).
+
+**Đã sửa lượt vào hàng, phần lớn của chỗ nghẽn 5 (23/12/2026):**
+- Nguyên nhân không phải PostgreSQL chậm. Trong cú dồn, trung bình 37 trên 60 kết nối của API ở trạng thái `idle in transaction`, chưa tới 2 kết nối đang chạy câu SQL. Mỗi lượt vào hàng giữ một kết nối qua nhiều lượt hỏi và đáp, và sau mỗi lần PostgreSQL trả lời lại phải chờ Python xử lý hàng nghìn request khác. 15 kết nối của mỗi process bị giữ hết, người đến sau chờ quá 3 giây và nhận 503.
+- Vì vậy không tăng pool: thêm kết nối chỉ thêm số kết nối ngồi chờ Python.
+- Nay các lượt vào hàng tới cùng lúc trong một process dùng chung một lượt đọc user và show, trên **một** kết nối (`_read_waiting` trong `app/queue/router.py`). Lượt đọc luôn bắt đầu sau khi request tới, nên đăng xuất, đổi vai trò hay huỷ show vẫn có hiệu lực ngay. Khi PostgreSQL bận thật, mọi người đang chờ nhận 503 cùng lúc.
+- Test: `test_a_crowd_joining_at_once_takes_one_database_connection`, `test_joins_read_together_each_get_their_own_answer`, `test_joins_fail_together_when_postgresql_is_busy_then_work_again`.
+
+Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giây, 30 giây đầu, mỗi bản hai lượt:
+
+| | Trước | Sau |
+| --- | --- | --- |
+| Lượt vào hàng bị 503 | 939 và 717 trên 10.000 | 0 và 0 |
+| Request lỗi | 1,75% và 1,26% | 0% và 0% |
+| Thời gian vào hàng, trung vị | 0,11 giây cả hai lượt | 0,40 và 0,43 giây |
+| Thời gian vào hàng, p95 | 5,9 và 5,3 giây | 3,2 và 5,3 giây |
+
+- Khách không còn bị từ chối, nhưng **vẫn phải chờ vài giây** lúc dồn: CPU của bốn API đã đầy.
+- 1.000 khách mua trọn luồng: 1.000 người có vé, 0 lỗi. `check.sql` toàn số 0 ở mọi lượt.
+- Còn lại: `GET /shows` và `GET /events/{id}` không dùng chung một lượt đọc khi cache 2 giây hết hạn, nên có những đợt ngắn dùng tới 46 kết nối. Chưa gây lỗi nào trong hai lượt đo; cache ở CDN ([4.5](#45-cache-dữ-liệu-công-khai-ở-cdn)) đỡ phần này.
+- Số trên máy dev chỉ để so trước và sau. **Còn phải đo lại 10.000 khách trên staging** sau khi deploy. Chỗ nghẽn 4, 6, 7 và 8 chưa sửa.
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.

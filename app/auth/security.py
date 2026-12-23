@@ -71,12 +71,26 @@ def _claims(token: str | None) -> tuple[uuid.UUID, float] | None:
         return None
 
 
-def token_user_id(token: str | None = Depends(oauth2_scheme)) -> uuid.UUID:
-    """The caller's id from the token's signature alone. Reads nothing, so a sign-out or a role
-    change applies only when the token expires: for the queue poll, not for anything it buys."""
+def token_claims(token: str | None = Depends(oauth2_scheme)) -> tuple[uuid.UUID, float]:
+    """The caller's id and the token's issue time, for check_verified_customer."""
     if (claims := _claims(token)) is None:
         raise _unauthenticated()
+    return claims
+
+
+def token_user_id(claims: tuple[uuid.UUID, float] = Depends(token_claims)) -> uuid.UUID:
+    """The caller's id from the token's signature alone. Reads nothing, so a sign-out or a role
+    change applies only when the token expires: for the queue poll, not for anything it buys."""
     return claims[0]
+
+
+def _still_valid(user: User | None, issued: float) -> User | None:
+    if user is None or (user.tokens_valid_after and issued < user.tokens_valid_after.timestamp()):
+        return None
+    # exp was set for the role at sign-in. After a promotion, the shorter limit of staff applies.
+    if datetime.now(UTC).timestamp() - issued > token_seconds(user.role):
+        return None
+    return user
 
 
 async def get_optional_user(
@@ -88,13 +102,7 @@ async def get_optional_user(
         return None
     user_id, issued = claims
     # Read from the database on every request, so a role change or a sign-out applies at once.
-    user = await session.get(User, user_id)
-    if user is None or (user.tokens_valid_after and issued < user.tokens_valid_after.timestamp()):
-        return None
-    # exp was set for the role at sign-in. After a promotion, the shorter limit of staff applies.
-    if datetime.now(UTC).timestamp() - issued > token_seconds(user.role):
-        return None
-    return user
+    return _still_valid(await session.get(User, user_id), issued)
 
 
 async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
@@ -122,3 +130,10 @@ async def verified_customer(user: User = Depends(_customer)) -> User:
             403, "EMAIL_NOT_VERIFIED", "Verify your email first, with the link we sent to it."
         )
     return user
+
+
+async def check_verified_customer(user: User | None, issued: float) -> User:
+    """verified_customer, for a user the caller has just read itself."""
+    return await verified_customer(
+        await _customer(await get_current_user(_still_valid(user, issued)))
+    )

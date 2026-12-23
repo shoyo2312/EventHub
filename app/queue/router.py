@@ -16,13 +16,13 @@ from datetime import UTC, datetime, timedelta
 import jwt
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import ARRAY, Select, Uuid, any_, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.security import token_user_id, verified_customer
+from app.auth.security import check_verified_customer, token_claims, token_user_id
 from app.config import settings
-from app.db import SessionLocal, get_session, redis_client
+from app.db import SessionLocal, redis_client
 from app.errors import AppError, invalid_state, not_found, show_cancelled
 from app.models import Event, Show, User
 from app.schemas import LocalDatetime
@@ -186,14 +186,56 @@ def check_admission(token: str | None, user_id: uuid.UUID, show_id: uuid.UUID) -
         )
 
 
-async def _published_show(session: AsyncSession, show_id: uuid.UUID) -> Show:
-    return _open(await _find_published(session, show_id))
+async def _by_id(session: AsyncSession, query: Select, column, ids: set[uuid.UUID]) -> dict:
+    # One array parameter, so the statement is the same for any number of ids.
+    rows = await session.scalars(query.where(column == any_(literal(list(ids), ARRAY(Uuid)))))
+    return {row.id: row for row in rows}
+
+
+_PUBLISHED = select(Show).join(Event).where(Event.status == "PUBLISHED")
 
 
 async def _find_published(session: AsyncSession, show_id: uuid.UUID) -> Show | None:
-    return await session.scalar(
-        select(Show).join(Event).where(Show.id == show_id, Event.status == "PUBLISHED")
-    )
+    return await session.scalar(_PUBLISHED.where(Show.id == show_id))
+
+
+# A join must know the customer and the show as they are now. In a rush each join used to take
+# its own connection and keep it while Python was busy with the others: PostgreSQL sat idle, yet
+# the pool ran out, for holds and payment webhooks too. So one reader answers everyone who
+# waits: it takes all of them, reads once, and starts again with those who came meanwhile.
+_JOINS_PER_READ = 500  # a short pause for the event loop, and for the memory
+_waiting: list[tuple[uuid.UUID, uuid.UUID, asyncio.Future]] = []
+_reader: asyncio.Task | None = None
+
+
+async def _read_waiting() -> None:
+    while _waiting:
+        batch = _waiting[:_JOINS_PER_READ]
+        del _waiting[:_JOINS_PER_READ]
+        try:
+            async with SessionLocal() as session:
+                users = await _by_id(session, select(User), User.id, {u for u, _, _ in batch})
+                shows = await _by_id(session, _PUBLISHED, Show.id, {s for _, s, _ in batch})
+        except Exception as exc:  # each of them raises it, and app/errors.py answers
+            # Those behind as well: a busy pool takes 3 seconds to say so, for every batch.
+            batch += _waiting
+            _waiting.clear()
+            for *_, answer in batch:
+                if not answer.done():  # done: that customer has hung up
+                    answer.set_exception(exc)
+            continue
+        for user_id, show_id, answer in batch:
+            if not answer.done():
+                answer.set_result((users.get(user_id), shows.get(show_id)))
+
+
+async def _user_and_show(user_id: uuid.UUID, show_id: uuid.UUID) -> tuple[User | None, Show | None]:
+    global _reader
+    answer = asyncio.get_running_loop().create_future()
+    _waiting.append((user_id, show_id, answer))
+    if _reader is None or _reader.done():
+        _reader = asyncio.create_task(_read_waiting())
+    return await answer
 
 
 # Polls are the one load that grows with the number of people waiting, so they read neither
@@ -238,17 +280,16 @@ def _clamp_ms(ms: float) -> int:
 
 @router.post("/shows/{show_id}/queue")
 async def join_queue(
-    show_id: uuid.UUID,
-    user: User = Depends(verified_customer),  # before the wait, not after it
-    session: AsyncSession = Depends(get_session),
+    show_id: uuid.UUID, claims: tuple[uuid.UUID, float] = Depends(token_claims)
 ) -> JoinOut:
-    show = await _published_show(session, show_id)
+    user_id, issued = claims
+    user, show = await _user_and_show(user_id, show_id)
+    user = await check_verified_customer(user, issued)  # before the wait, not after it
+    show = _open(show)
     if not show.queue_enabled:
         raise AppError(409, "QUEUE_DISABLED", "This show does not use a waiting room.")
     if show.starts_at <= datetime.now(UTC):
         raise invalid_state("This show has already started.")
-    # Gives the pooled connection back before Redis, which may hang: payment webhooks need it.
-    await session.close()
     number = await _JOIN(keys=_keys(show.id), args=_args(show, user.id))
     token = _sign({"typ": "queue", "sub": str(user.id), "show": str(show.id)})
     return JoinOut(queue_token=token, number=number)
