@@ -160,7 +160,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
-- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, đã thử bucket staging; còn upload qua API trên staging
+- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, upload qua API trên staging đạt; còn nối lại tên miền ảnh của staging, vì bản ghi DNS không còn
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10, webhook tới staging đạt (204); còn `GET /me` với tài khoản có địa chỉ bị trả về, cần frontend
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo; còn thử ở staging, cần frontend
@@ -171,7 +171,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · code và test xong; còn diễn thử với người đóng vai khách
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
-- [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · code và test xong; còn đo huỷ 5.000 đơn trên staging
+- [x] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · huỷ 10.000 đơn trên staging mất 0,33 giây
 - [x] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
 - [x] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
@@ -183,7 +183,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
-- [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; còn đo k6 trong lúc thêm index ở staging
+- [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
@@ -899,6 +899,7 @@ curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cac
 ```
 
    Lần hai phải có `cf-cache-status: HIT`.
+  - 24/12/2026: upload qua API trên staging và khởi động lại cả bốn API đạt, ảnh còn nguyên trong bucket. Chưa xem được từ ngoài: `media-staging.<domain>` không còn bản ghi DNS.
   - 19/12/2026: chưa có máy chủ staging, nên chạy `save_public` từ máy dev với token và bucket staging. Ảnh xem được qua tên miền riêng, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`; `delete_public` xoá được. Token staging nhận `AccessDenied` ở bucket production. Còn upload qua API khi có máy chủ.
 
 **Đạt khi** poster hiện đúng ở staging sau khi khởi động lại cả hai container API.
@@ -1271,12 +1272,13 @@ app.add_middleware(
 **Kiểm tra.**
 - [x] Test huỷ show có đủ bốn loại đơn: mỗi đơn về đúng trạng thái, số email bằng số đơn cần hoàn.
 - [x] Test thanh toán tới đúng lúc đang huỷ: không có đơn nào kết thúc ở `PAID`. Bỏ khoá `FOR SHARE` trên show thì test hỏng 2/8 lần; có khoá, đạt 20/20.
-- [ ] Đo: huỷ show 5.000 đơn trên staging dưới 10 giây, không chạm `statement_timeout`.
-  - 18/12/2026, máy dev: 5.000 đơn `PAID` mất 93 ms cho cả transaction (đã rollback). Còn đo lại trên staging.
+- [x] Đo: huỷ show 5.000 đơn trên staging dưới 10 giây, không chạm `statement_timeout`.
+  - 18/12/2026, máy dev: 5.000 đơn `PAID` mất 93 ms cho cả transaction (đã rollback).
+  - 24/12/2026, staging: huỷ qua API một show của bài đo tải có 10.000 đơn `PAID` mất 0,33 giây, cả 10.000 đơn thành `NEEDS_REFUND`, `check.sql` toàn số 0.
 
 **Đạt khi** test đạt, `flows.md` và `requirements.md` (Quyết định 1) đã cập nhật.
 
-**Kết quả (18/12/2026).** Code, test và tài liệu xong; còn đo trên staging. Khác kế hoạch hai chỗ:
+**Kết quả (18/12/2026).** Code, test và tài liệu xong. Khác kế hoạch hai chỗ:
 - Email báo huỷ dùng lại sự kiện `MoneyToReturn` với lý do `SHOW_CANCELLED`, thay vì một sự kiện `ShowCancelled` mới: nội dung là "chúng tôi sẽ hoàn X đồng vì suất diễn đã bị huỷ", đúng như email đó đã nói. Số tiền là số khách đã chuyển, tối đa bằng tổng đơn, vì phần dư đã được báo riêng lúc đến (`OVERPAID`).
 - Để huỷ show và tiền tới không chen nhau, mọi đường thanh toán (`_lock_order`) khoá `FOR SHARE` dòng show trước khi khoá đơn. Thứ tự khoá luôn là show rồi đơn, nên không deadlock.
 
@@ -1782,7 +1784,8 @@ def upgrade() -> None:
 **Kiểm tra.**
 - [x] CI lùi toàn bộ migration về `base` rồi tiến lại (đã có ở 2.2).
 - [x] `test_migrations_give_up_on_a_lock_after_3_seconds`: mọi kết nối của migration có `lock_timeout = 3s`.
-- [ ] Trên staging, chạy bài k6 trong lúc migration thêm một index vào `orders`: p95 của `POST /orders` không đổi.
+- [x] Trên staging, chạy bài k6 trong lúc thêm một index vào `orders`: p95 của `POST /orders` không đổi.
+  - 24/12/2026: 98.000 đơn, 1.000 khách mỗi lượt. p95 là 14,5 ms trước, 14,4 ms trong, 14,5 ms sau. Chạy thẳng câu `CREATE INDEX CONCURRENTLY` thay vì qua Alembic; mỗi lần tạo mất 0,2 giây, 17 đơn tạo đúng lúc đó chậm nhất 12 ms.
 
 **Đạt khi** quy tắc đã ghi vào `data-model.md`, và hai migration index hiện có được ghi chú là chỉ an toàn khi bảng còn nhỏ.
 
