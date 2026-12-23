@@ -15,8 +15,9 @@ start() {
   export TAG="$1"
   git checkout --quiet --detach "$TAG" || return 1
   # That commit's own list: going back to one with fewer copies of the API must not ask for more.
-  local services
-  services=($(sed -nE 's/^  (api_[a-z]+):.*/\1/p' compose.prod.yml) worker)
+  local services=() service
+  while read -r service; do services+=("$service"); done \
+    < <(sed -nE 's/^  (api_[a-z]+):.*/\1/p' compose.prod.yml; echo worker)
   docker compose pull --quiet "${services[@]}" || return 1
   if [[ "${2:-}" == migrate ]]; then
     docker compose run --rm --no-deps migrate || return 1
