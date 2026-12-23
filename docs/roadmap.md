@@ -402,11 +402,11 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 | `per_page` | `100` (tối đa) |
 | `page` | tăng dần tới khi `meta.pagination.has_more` là `false` |
 
-   Nghỉ 0,4 giây giữa hai trang, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108).
+   Nghỉ 0,4 giây sau mỗi trang, tính chung cho mọi việc đang hỏi SePay, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108).
 
-2. `_record_missing(since) -> int`: lấy danh sách, bỏ các giao dịch đã có `bank_reference` trong DB bằng **một** câu query, rồi ghi từng giao dịch còn lại trong transaction riêng, có `try/except` riêng.
+2. `_record_missing(since) -> tuple[int, bool]`: lấy từng trang, bỏ các giao dịch đã có `bank_reference` trong DB bằng **một** câu query mỗi trang, rồi ghi ngay từng giao dịch còn lại trong transaction riêng, có `try/except` riêng. SePay lỗi giữa chừng thì các trang trước đã được ghi.
 
-3. `sweep_transfers(hours: int = 2) -> int`: gọi `_record_missing` cho 2 giờ gần nhất. Worker chạy mỗi 10 phút. Hàm này bắt được tiền về muộn và tiền không khớp đơn nào mà webhook bị mất. Sau một sự cố dài, chạy tay với số giờ lớn hơn ([D.1](#d1-api-không-trả-lời)).
+3. `sweep_transfers(hours=None) -> int`: gọi `_record_missing` từ 2 giờ trước lượt quét gần nhất chạy trọn; worker vừa khởi động thì từ 48 giờ trước. Worker chạy mỗi 10 phút. Hàm này bắt được tiền về muộn và tiền không khớp đơn nào mà webhook bị mất. Cần nhìn lại xa hơn 48 giờ thì chạy tay với `hours` ([D.1](#d1-api-không-trả-lời)).
 
 4. `reconcile_payments()` còn lại ba việc: tìm lượt giữ quá hạn, gọi `_record_missing` từ lúc tạo đơn cũ nhất, rồi gia hạn hoặc nhả từng đơn. Mỗi đơn một `try/except`:
 
@@ -440,6 +440,8 @@ curl -s -H "Authorization: Bearer $SEPAY_API_TOKEN" \
 - 21/12/2026, staging với SePay chế độ Test: token tạo trong Test mode (menu API Access) chỉ dùng được với `https://userapi-sandbox.sepay.vn/v2`, nên staging đặt `SEPAY_API_URL` như vậy ([Phụ lục B](#phụ-lục-b-biến-môi-trường)). Token Live gọi địa chỉ thật thì nhận 200 với danh sách rỗng: không có lỗi nào, đối soát chỉ im lặng không thấy giao dịch Test. Sau khi sửa, `sweep_transfers` ghi đủ 7 giao dịch thử mà webhook đã bỏ sót.
 
 **20/12/2026:** bước nhả ghế không còn phụ thuộc vào bước hỏi SePay. Trước đó, câu trả lời có `"meta": null`, một giao dịch `null`, ký tự NUL hay `has_more` mãi là `true` làm dừng cả lượt, và ghế của mọi đơn quá hạn bị giữ (`test_no_answer_of_sepay_keeps_seats_off_sale`). Nếu chỉ là `null`, các giao dịch khác trong câu trả lời vẫn được ghi (`test_a_transfer_is_recorded_however_odd_the_answer_around_it`).
+
+**23/12/2026:** SePay hỏng cả webhook lẫn API lâu hơn 2 giờ thì tiền khách chuyển trong lúc đó không được ghi ở đâu, và không có gì báo là phải quét tay. Nay mỗi lượt quét nhìn lại tới lượt gần nhất chạy trọn (`test_a_sweep_looks_back_to_the_last_one_that_finished`), và từng trang được ghi ngay khi tải xong (`test_transfers_loaded_before_sepay_fails_are_recorded`). Giao dịch nào chưa lưu được, ví dụ vì đơn đang bị khoá, thì lượt sau thử lại, dù nó cũ bao lâu (`test_a_transfer_that_could_not_be_saved_is_tried_again_however_old`).
 
 ### 1.3 Đăng nhập dồn không làm sập máy chủ
 
@@ -2902,7 +2904,7 @@ export COMPOSE_FILE=compose.prod.yml TAG=$(cat .release)
 | Mọi thứ khoẻ, nhưng bên ngoài không vào được | `docker compose restart cloudflared`, xem log của nó |
 | SSH cũng không vào được | Trang quản trị VPS → khởi động lại. Quá 15 phút thì sang [D.6](#d6-khôi-phục-dữ-liệu) |
 
-Sập quá 30 phút: SePay đã ngừng gửi lại webhook. Sau khi lên lại, quét bù:
+Sập quá 30 phút: SePay đã ngừng gửi lại webhook. Worker khởi động lại thì tự quét 48 giờ gần nhất. Worker không khởi động lại thì tự quét tới lượt gần nhất chạy trọn. Muốn quét ngay, hoặc xa hơn 48 giờ thì tăng `hours`:
 
 ```bash
 docker compose exec worker python -c "
@@ -2917,7 +2919,7 @@ Hậu quả tăng dần: vé không được phát, ghế hết hạn không đ�
 1. `docker compose logs --tail 100 worker`, rồi `docker compose restart worker`.
 2. Xem tồn đọng: `SELECT event_type, count(*), min(created_at) FROM outbox WHERE processed_at IS NULL GROUP BY 1`.
 3. Worker tự làm bù khi chạy lại. Không cần sửa dữ liệu.
-4. Ngừng quá 2 giờ thì chạy lệnh quét 48 giờ ở D.1.
+4. Ngừng quá 48 giờ thì chạy lệnh quét ở D.1 với số giờ lớn hơn.
 
 ### D.3 Hệ thống chậm trong lúc bán
 

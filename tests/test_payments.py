@@ -115,7 +115,7 @@ def sepay(transaction_id, amount, content, bank_reference=None) -> payments.Tran
 
 def no_transfers(monkeypatch) -> None:
     async def none(since):
-        return []
+        yield []
 
     monkeypatch.setattr(payments, "find_transfers", none)
 
@@ -391,6 +391,7 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
 ):
     async def down(since):
         raise httpx.ConnectError("SePay unreachable")
+        yield  # what makes it a generator, as the real one is
 
     monkeypatch.setattr(payments, "find_transfers", down)
     _, h = await make_user()
@@ -407,12 +408,16 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
-def sepay_answers(monkeypatch, answer) -> None:
-    """SePay's transactions API returns this, whatever page is asked for."""
-    real = httpx.AsyncClient
-    mock = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+def sepay_api(monkeypatch, handler) -> None:
+    """`handler` answers instead of SePay's transactions API."""
+    real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
     monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+
+
+def sepay_answers(monkeypatch, answer) -> None:
+    """SePay's transactions API returns this, whatever page is asked for."""
+    sepay_api(monkeypatch, lambda request: httpx.Response(200, json=answer))
 
 
 def api_row(content, amount, reference) -> dict:
@@ -668,7 +673,7 @@ async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, mo
         await overdue(orders[-1][1]["hold_id"])
 
     async def sepay_list(since):
-        return [
+        yield [
             sepay(50_000 + i, 300_000, f"{o['payment']['reference']} thanh toan")
             for i, (_, o) in enumerate(orders)
         ]
@@ -772,7 +777,7 @@ async def test_reconciliation_records_every_transfer(client, make_user, show, mo
 
     async def paid_twice(since):
         content = f"{order['payment']['reference']} ck"
-        return [sepay("t1", order["total"], content), sepay("t2", order["total"], content)]
+        yield [sepay("t1", order["total"], content), sepay("t2", order["total"], content)]
 
     monkeypatch.setattr(payments, "find_transfers", paid_twice)
     await payments.reconcile_payments()
@@ -795,7 +800,7 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(
 
     async def same_transfer(since):
         uuid_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        return [payments.Transfer(uuid_id, half, content, "FT26354ABC", {})]
+        yield [payments.Transfer(uuid_id, half, content, "FT26354ABC", {})]
 
     monkeypatch.setattr(payments, "find_transfers", same_transfer)
     await payments.reconcile_payments()
@@ -810,7 +815,7 @@ async def test_reconciliation_still_expires_a_short_order(client, make_user, sho
 
     async def short(since):
         content = f"{order['payment']['reference']} ck"
-        return [sepay("t1", 1_000, content)]
+        yield [sepay("t1", 1_000, content)]
 
     monkeypatch.setattr(payments, "find_transfers", short)
     await overdue(order["hold_id"])
@@ -837,7 +842,7 @@ async def test_one_broken_transfer_does_not_stop_reconciliation(
     first, second, _ = orders
 
     async def transfers(since):
-        return [
+        yield [
             sepay("t1", first["total"], first["payment"]["reference"] + " \x00"),
             sepay("t2", second["total"], second["payment"]["reference"]),
         ]
@@ -887,22 +892,19 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
     }
     seen = []
 
-    def sepay_api(request):
+    def answer(request):
         seen.append(request)
         page = request.url.params["page"]
         pagination = {"total": 4, "per_page": 3, "current_page": int(page), "last_page": 2}
         meta = {"pagination": pagination | {"has_more": page == "1"}}
         return httpx.Response(200, json={"status": "success", "data": pages[page], "meta": meta})
 
-    real = httpx.AsyncClient
-    mock = httpx.MockTransport(sepay_api)
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
-    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
-
-    transfers = await payments.find_transfers(datetime(2026, 12, 20, 12, 0, tzinfo=UTC))
-    assert [(t.transaction_id[-1], t.amount, t.bank_reference) for t in transfers] == [
-        ("1", 300_000, "FT26354000001"),
-        ("4", 300_000, "FT26354000004"),
+    sepay_api(monkeypatch, answer)
+    since = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    found = [page async for page in payments.find_transfers(since)]
+    assert [[(t.transaction_id[-1], t.amount, t.bank_reference) for t in p] for p in found] == [
+        [("1", 300_000, "FT26354000001")],
+        [("4", 300_000, "FT26354000004")],
     ]
     assert [r.url.params["page"] for r in seen] == ["1", "2"]
     first = seen[0]
@@ -954,7 +956,7 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
 
     async def late(since):
         content = f"{order['payment']['reference']} ck"
-        return [  # PostgreSQL cannot store NUL, so the first one fails to save
+        yield [  # PostgreSQL cannot store NUL, so the first one fails to save
             sepay("broken", order["total"], content + " \x00"),
             sepay("92801", order["total"], content),
         ]
@@ -965,6 +967,102 @@ async def test_sweep_records_a_late_transfer_whose_webhook_was_lost(
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
     assert await db(select(PaymentEvent.outcome)) == "LATE_CONFIRMED"
+
+
+async def test_a_sweep_looks_back_to_the_last_one_that_finished(monkeypatch):
+    """However long SePay was down, or the worker before it started, what came in meanwhile is
+    still found: no person has to notice and sweep by hand."""
+    looked_back, down = [], False
+
+    async def api(since):
+        looked_back.append(round((datetime.now(UTC) - since) / timedelta(hours=1)))
+        if down:
+            raise httpx.ConnectError("SePay unreachable")
+        yield []
+
+    monkeypatch.setattr(payments, "find_transfers", api)
+    monkeypatch.setattr(payments, "_last_sweep", None)  # the worker has just started
+    await payments.sweep_transfers()
+    await payments.sweep_transfers()
+    payments._last_sweep -= timedelta(hours=5)
+    down = True
+    for _ in range(2):
+        with pytest.raises(httpx.ConnectError):  # the worker logs it, and the job counts as late
+            await payments.sweep_transfers()
+    down = False
+    await payments.sweep_transfers(hours=1)  # by hand: the next one still has to look back
+    await payments.sweep_transfers()
+    await payments.sweep_transfers()
+    assert looked_back == [48, 2, 7, 7, 1, 7, 2]
+
+
+async def test_a_transfer_that_could_not_be_saved_is_tried_again_however_old(
+    client, make_user, show, monkeypatch
+):
+    """The sweep after a long outage meets transfers hours old. One it could not save, because
+    its order was busy, would be out of reach of the next sweep, which looks back two hours."""
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    now = datetime.now(UTC)
+
+    async def api(since):
+        if since < now - timedelta(hours=5):  # both are five hours old
+            yield [sepay("t1", order["total"], order["payment"]["reference"])]
+            yield [sepay("t2", 1_000, "\x00")]  # PostgreSQL never stores it: no use in trying again
+
+    record_payment = payments.record_payment
+
+    async def busy(session, transfer):
+        if transfer.transaction_id == "t1":
+            raise TimeoutError("the order stayed locked")
+        return await record_payment(session, transfer)
+
+    monkeypatch.setattr(payments, "find_transfers", api)
+    monkeypatch.setattr(payments, "_last_sweep", now - timedelta(hours=6))
+    with monkeypatch.context() as m:
+        m.setattr(payments, "record_payment", busy)
+        assert await payments.sweep_transfers() == 0
+    assert await payments.sweep_transfers() == 1
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+    assert payments._last_sweep >= now
+
+
+async def test_transfers_loaded_before_sepay_fails_are_recorded(
+    client, make_user, show, monkeypatch
+):
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await overdue(order["hold_id"], extensions=3)
+    transfer = api_row(order["payment"]["reference"], order["total"], "FT1")
+
+    def answer(request):
+        if request.url.params["page"] == "1":
+            more = {"pagination": {"has_more": True}}
+            return httpx.Response(200, json={"data": [transfer], "meta": more})
+        return httpx.Response(500)
+
+    sepay_api(monkeypatch, answer)
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+
+
+async def test_reconciliation_and_the_sweep_share_sepays_rate_limit(monkeypatch):
+    """SePay refuses a fourth request within a second, whichever job sends it."""
+    asked = []
+
+    def answer(request):
+        asked.append(time.monotonic())
+        more = {"pagination": {"has_more": request.url.params["page"] != "3"}}
+        return httpx.Response(200, json={"data": [], "meta": more})
+
+    async def job():
+        assert [page async for page in payments.find_transfers(datetime.now(UTC))] == [[]] * 3
+
+    sepay_api(monkeypatch, answer)
+    monkeypatch.setattr(payments, "SEPAY_PAGE_PAUSE", 0.05)
+    await asyncio.gather(job(), job())
+    assert len(asked) == 6
+    assert min(b - a for a, b in itertools.pairwise(asked)) > 0.045
 
 
 async def seat_status(show_id, seat_id) -> str:

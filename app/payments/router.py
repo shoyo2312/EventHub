@@ -13,6 +13,8 @@ import re
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from urllib.parse import urlencode
@@ -22,7 +24,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
@@ -644,15 +646,17 @@ class SepayApiTransfer(BaseModel):
     reference_number: str | None = None
 
 
-SEPAY_PAGE_PAUSE = 0.4  # seconds between pages: v2 allows 3 requests a second per IP
-SEPAY_PATIENCE = 120  # seconds for all the pages; then reconciliation goes on without them
+SEPAY_PAGE_PAUSE = 0.4  # seconds after a request: v2 allows 3 requests a second per IP
+SEPAY_PATIENCE = 120  # seconds for all the pages; then reconciliation goes on without the rest
+_sepay_turn = asyncio.Lock()  # reconciliation and the sweep share that limit
 
 
-async def find_transfers(since: datetime) -> list[Transfer]:
-    """Incoming transfers to our account since a time, from SePay's v2 transactions API."""
+async def find_transfers(since: datetime) -> AsyncIterator[list[Transfer]]:
+    """Incoming transfers to our account since a time, from SePay's v2 transactions API. A page at
+    a time, so an error does not lose the pages before it."""
     if not settings.sepay_api_token:
         log.warning("SEPAY_API_TOKEN is not set; reconciliation cannot check for transfers")
-        return []
+        return
     params = {
         "transfer_type": "in",
         "transaction_date_from": since.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -660,19 +664,20 @@ async def find_transfers(since: datetime) -> list[Transfer]:
         "per_page": 100,  # the most SePay allows
     }
     headers = {"Authorization": f"Bearer {settings.sepay_api_token}"}
-    transfers, page = [], 0
+    page = 0
     async with httpx.AsyncClient(timeout=10) as client:
         while True:
             page += 1
-            if page > 1:
+            async with _sepay_turn:
+                r = await client.get(
+                    f"{settings.sepay_api_url}/transactions",
+                    params=params | {"page": page},
+                    headers=headers,
+                )
                 await asyncio.sleep(SEPAY_PAGE_PAUSE)
-            r = await client.get(
-                f"{settings.sepay_api_url}/transactions",
-                params=params | {"page": page},
-                headers=headers,
-            )
             r.raise_for_status()
             body = r.json()
+            transfers = []
             for row in body.get("data") or []:
                 try:  # one transaction SePay sent oddly must not hide the others
                     t = SepayApiTransfer.model_validate(row)
@@ -688,25 +693,30 @@ async def find_transfers(since: datetime) -> list[Transfer]:
                         t.reference_number, t.transaction_date, content
                     )
                     transfers.append(Transfer(t.id, t.amount_in, content, bank_reference, row))
+            yield transfers
             # `or {}`: a key sent as null is there, so a default for a missing one does not help.
             pagination = (body.get("meta") or {}).get("pagination") or {}
             if not pagination.get("has_more"):
-                return transfers
+                return
 
 
-async def _record_missing(since: datetime) -> int:
-    """Records the incoming transfers since a time that no webhook delivered. Returns how many.
+async def _record_missing(since: datetime) -> tuple[int, bool]:
+    """Records the incoming transfers since a time that no webhook delivered. Returns how many,
+    and whether that is all there is to do: not if one could not be saved but may be next time.
 
-    Each transfer is saved in its own transaction, so one that cannot be saved does not stop
-    the rest. A SePay outage records nothing.
-    """
-    try:
-        transfers = await find_transfers(since)
-    except (httpx.HTTPError, ValueError):
-        log.exception("SePay transactions API failed; no transfers recorded this run")
-        return 0
-    if not transfers:
-        return 0
+    Raises if SePay's API fails, with the pages it gave before that recorded."""
+    recorded, done = 0, True
+    async with aclosing(find_transfers(since)) as pages:
+        async for transfers in pages:
+            if transfers:
+                new, saved = await _record_new(transfers)
+                recorded, done = recorded + new, done and saved
+    return recorded, done
+
+
+async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
+    """Each transfer is saved in its own transaction, so one that cannot be saved does not stop
+    the rest."""
     async with SessionLocal() as session:
         stored = await session.execute(
             select(PaymentEvent.bank_reference, PaymentEvent.amount).where(
@@ -717,7 +727,7 @@ async def _record_missing(since: datetime) -> int:
             )
         )
         known = {tuple(row) for row in stored}
-    recorded = 0
+    recorded, done = 0, True
     for t in transfers:
         if (t.bank_reference, t.amount) in known:
             continue
@@ -725,14 +735,15 @@ async def _record_missing(since: datetime) -> int:
             async with SessionLocal() as session:
                 outcome = await record_payment(session, t)
                 await session.commit()
-        except Exception:
+        except Exception as exc:
             log.exception("SePay transaction %s could not be recorded", t.transaction_id)
+            done = done and isinstance(exc, DataError)  # what PostgreSQL never stores, like a NUL
             continue
         if outcome is not None:
             recorded += 1
             PAYMENTS.labels(outcome).inc()
             log.warning("SePay transaction %s had no webhook: %s", t.transaction_id, outcome)
-    return recorded
+    return recorded, done
 
 
 async def _extend_or_release(session: AsyncSession, order_id: uuid.UUID, hold_id: uuid.UUID):
@@ -799,16 +810,28 @@ async def reconcile_payments() -> int:
     return len(due)
 
 
-SWEEP_HOURS = 2
+SWEEP_HOURS = 2  # looked at again by each sweep: a bank may report a transfer late
+FIRST_SWEEP_HOURS = 48  # after a start: nobody knows how long the worker was down
+_last_sweep: datetime | None = None  # when the last one that finished began
 
 
-async def sweep_transfers(hours: int = SWEEP_HOURS) -> int:
+async def sweep_transfers(hours: int | None = None) -> int:
     """
-    Records the incoming transfers of the last few hours that no webhook delivered, whatever
-    state their order is in. Returns how many it recorded. After a long SePay outage, run it
-    by hand with more hours.
+    Records the incoming transfers that no webhook delivered, whatever state their order is in,
+    since a little before the last sweep that finished. So an outage of SePay, however long, is
+    made up for by the first sweep after it. Returns how many it recorded. `hours` is for looking
+    further back by hand.
 
     reconcile_payments only looks at orders still waiting for payment. A transfer that arrives
     after its order expired, and whose webhook was lost, is caught only here (US-22).
     """
-    return await _record_missing(datetime.now(UTC) - timedelta(hours=hours))
+    global _last_sweep
+    began = datetime.now(UTC)
+    if hours is None and _last_sweep is not None:
+        since = _last_sweep - timedelta(hours=SWEEP_HOURS)
+    else:
+        since = began - timedelta(hours=hours or FIRST_SWEEP_HOURS)
+    recorded, done = await _record_missing(since)
+    if done and hours is None:
+        _last_sweep = began
+    return recorded

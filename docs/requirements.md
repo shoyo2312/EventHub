@@ -149,6 +149,7 @@ As the system, I want to check with the gateway when a webhook never arrives so 
 - No transfer found: extend the deadline by 2 minutes, at most 3 times, because bank transfers can arrive late.
 - Still no transfer after 3 extensions: the hold becomes `EXPIRED` and the seats become `AVAILABLE`. A transfer that arrives after this is handled by US-22.
 - If the SePay API fails, the job treats it as no transfer found, so seats are never held for as long as SePay is down.
+- Every 10 minutes another job looks for transfers no webhook reported, whatever state their order is in, back to its last run that finished. So an outage of SePay loses none, however long it lasts.
 
 **US-24: Issue tickets**
 As a customer, I want my tickets with QR codes by email after paying so that I can enter the venue.
