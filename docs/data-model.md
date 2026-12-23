@@ -332,6 +332,7 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING', 'CONFIRMED')` | Counting seats toward the 8-ticket limit | US-11 |
 | `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job, hold requests and seat maps find expired holds | US-13 |
 | `ON holds (expires_at) WHERE status = 'PAYING'` | Reconciliation finds overdue payments | US-23 |
+| `ON holds (show_id)` | How a show sells, step by step, and the foreign key check when a show is deleted | US-08 |
 | `ON show_seats (show_id) WHERE status = 'AVAILABLE'` | Counting available seats per show | US-02 |
 | `ON show_seats (hold_id)` | Releasing or selling all seats of a hold | US-12, US-13, US-21 |
 | `ON hold_seats (show_id, seat_id)` | Foreign key check when a show is deleted. It runs once per seat, and without the index each check scans the whole table | US-03 |
@@ -344,6 +345,7 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON orders (user_id, created_at, id)` | A customer's orders and tickets, newest first, with cursor `(created_at, id)` | US-25 |
 | `ON orders (status) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders | US-22 |
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show | US-08 |
+| `ON orders (show_id)` | The orders of a show that is cancelled, moved or deleted, whatever their status | US-03, 3.12 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
 | `ON payment_events (order_id)` | Payment history of an order | US-22 |
 | `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |

@@ -1267,8 +1267,6 @@ async def show_revenue(
 
 
 # How one show sells, from what the sale itself recorded: no tracking of customers' clicks.
-# ponytail: scans every hold, since holds.show_id has no index of its own to slow down holding
-# seats. Add one if this takes more than ~100 ms.
 _FUNNEL = text("""
 WITH h AS (
   SELECT h.user_id, h.created_at, o.id AS order_id, o.status AS order_status,

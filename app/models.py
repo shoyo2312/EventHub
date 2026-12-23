@@ -247,7 +247,7 @@ class Hold(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
-    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"))
+    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"), index=True)
     status: Mapped[str] = mapped_column(Text)
     qty: Mapped[int] = mapped_column(SmallInteger)
     expires_at: Mapped[datetime] = _ts()
@@ -306,7 +306,7 @@ class Order(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
-    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"))
+    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"), index=True)
     hold_id: Mapped[uuid.UUID] = mapped_column(_fk("holds.id"), unique=True)
     status: Mapped[str] = mapped_column(Text)
     total: Mapped[int] = mapped_column(BigInteger)

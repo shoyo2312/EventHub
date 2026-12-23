@@ -2113,6 +2113,18 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 - `daily_money.sql` giữ nguyên như phụ lục: tám outcome thanh toán hiện có đều nằm ở cột `for_orders` hoặc `to_look_at`. Đã chạy trên DB dev: mỗi ngày, hai cột cộng lại bằng `received`.
 - Đã thử ngược: bỏ kiểm tra chủ show, hoặc bỏ một trong hai tập người chờ trong Redis, thì test hỏng.
 
+**24/12/2026:** thêm index `holds (show_id)` và `orders (show_id)`. Trước đó phễu bán vé, huỷ show, đổi giờ show và xoá show nháp đều đọc mọi lượt giữ hoặc mọi đơn của mọi show, nên chậm dần mãi. Đo trên máy dev với 1,3 triệu lượt giữ và 0,9 triệu đơn, một show có 5.000 lượt giữ và 3.000 đơn:
+
+| Việc | Trước | Sau |
+| --- | --- | --- |
+| Phễu bán vé | 25 ms | 10 ms |
+| Huỷ show: chuyển đơn sang chờ hoàn tiền | 126 ms | 40 ms |
+| Tìm khách cần báo khi đổi giờ | 19 ms | 4 ms |
+| Organizer hỏi show đã có người mua chưa (show chưa bán) | 34 ms | 0,03 ms |
+| Xoá show nháp: hai lượt kiểm tra khoá ngoại | 64 ms | 0,06 ms |
+
+Giá phải trả: 16 khách mua liên tục cùng một show, mỗi lượt giữ, đặt và trả tiền tốn 1,74–1,76 ms trước và 1,78–1,86 ms sau. Migration tạo index bằng `CONCURRENTLY` mất 2,5 giây trong lúc vẫn đang bán, lượt mua chậm nhất lúc đó là 9 ms (`test_cancelling_a_show_reads_its_own_orders_and_holds_only`).
+
 ### Cổng 5
 
 - [ ] Bạn đã tự gây ít nhất ba sự cố ở staging, và cả ba lần đều biết qua cảnh báo chứ không phải do tự mở ra xem.
