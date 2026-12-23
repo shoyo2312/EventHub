@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -7,6 +6,7 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from ipaddress import IPv6Address, ip_address
 
 import jwt
@@ -217,16 +217,16 @@ def _verification_requested(user: User) -> Outbox:
     return Outbox(event_type="EmailVerificationRequested", aggregate_id=user.id, payload=payload)
 
 
-async def email_verification(session: AsyncSession, event: Outbox) -> None:
+async def email_verification(session: AsyncSession, event: Outbox) -> partial | None:
     """Outbox handler for EmailVerificationRequested."""
     user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     if user.email_verified_at is not None:
-        return
+        return None
     link = f"{settings.frontend_url}/verify-email?token={verification_token(user.id, user.email)}"
     mail = render("verify_email", name=user.full_name, link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
-    await asyncio.to_thread(send_email, user.email, mail, idempotency_key=key)
+    return partial(send_email, user.email, mail, idempotency_key=key)
 
 
 @router.post("/auth/verify-email", status_code=204)
@@ -316,9 +316,10 @@ async def request_password_reset(
     return Response(status_code=202)
 
 
-async def email_password_reset(session: AsyncSession, event: Outbox) -> None:
+async def email_password_reset(session: AsyncSession, event: Outbox) -> partial:
     """Outbox handler for PasswordResetRequested. The token is made here, never stored in the
-    outbox: each attempt mails a new link and keeps its hash only if the email went out."""
+    outbox: each attempt mails a new link. Its hash is saved before the email goes out, so a link
+    that arrives works, even if the mail server's answer got lost."""
     user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     token = secrets.token_urlsafe(32)
     session.add(
@@ -332,7 +333,7 @@ async def email_password_reset(session: AsyncSession, event: Outbox) -> None:
     mail = render("password_reset", name=user.full_name, link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
-    await asyncio.to_thread(send_email, user.email, mail, idempotency_key=key)
+    return partial(send_email, user.email, mail, idempotency_key=key)
 
 
 @router.post("/auth/password-reset/confirm", status_code=204)
@@ -501,7 +502,7 @@ async def change_email(
     return Response(status_code=202)
 
 
-async def email_change_link(session: AsyncSession, event: Outbox) -> None:
+async def email_change_link(session: AsyncSession, event: Outbox) -> partial:
     """Outbox handler for EmailChangeRequested: to the new address."""
     payload = event.payload
     user = await session.get(User, uuid.UUID(payload["user_id"]))
@@ -510,15 +511,15 @@ async def email_change_link(session: AsyncSession, event: Outbox) -> None:
     mail = render("change_email", name=user.full_name, link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
-    await asyncio.to_thread(send_email, payload["new"], mail, idempotency_key=key)
+    return partial(send_email, payload["new"], mail, idempotency_key=key)
 
 
-async def email_changed(session: AsyncSession, event: Outbox) -> None:
+async def email_changed(session: AsyncSession, event: Outbox) -> partial:
     """Outbox handler for EmailChanged: to the old address, in case it was not the owner."""
     user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     mail = render("email_changed", name=user.full_name)
     key = f"outbox-{event.id}"
-    await asyncio.to_thread(send_email, event.payload["old"], mail, idempotency_key=key)
+    return partial(send_email, event.payload["old"], mail, idempotency_key=key)
 
 
 @router.post("/auth/change-email/confirm", status_code=204)

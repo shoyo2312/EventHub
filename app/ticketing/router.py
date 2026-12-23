@@ -7,6 +7,7 @@ import secrets
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import segno
 from fastapi import APIRouter, Depends, Query, Response
@@ -228,7 +229,7 @@ def _qr_png(code: str) -> bytes:
     return buf.getvalue()
 
 
-async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
+async def _email_tickets(session: AsyncSession, event: Outbox) -> partial | None:
     order_id = uuid.UUID(event.payload["order_id"])
     email, name, show_id, status = (
         await session.execute(
@@ -238,12 +239,12 @@ async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
         )
     ).one()
     if status != "PAID":
-        return
+        return None
     tickets = await order_tickets(session, order_id)
-    await _send_tickets(session, event, email, name, show_id, tickets)
+    return await _tickets_email(session, event, email, name, show_id, tickets)
 
 
-async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
+async def _email_invitation(session: AsyncSession, event: Outbox) -> partial | None:
     ticket_id = uuid.UUID(event.payload["ticket_id"])
     row = (
         await session.execute(
@@ -253,22 +254,22 @@ async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
         )
     ).first()
     if row is None:  # withdrawn, or the show cancelled, before this email went out
-        return
+        return None
     ticket, seat, category = row
     tickets = [TicketOut(**_ticket_fields(ticket, seat, category))]
-    await _send_tickets(
+    return await _tickets_email(
         session, event, ticket.guest_email, ticket.guest_name, ticket.show_id, tickets
     )
 
 
-async def _send_tickets(
+async def _tickets_email(
     session: AsyncSession,
     event: Outbox,
     email: str,
     name: str,
     show_id: uuid.UUID,
     tickets: list[TicketOut],
-) -> None:
+) -> partial:
     title, starts_at, venue = await _show_brief(session, show_id)
     tickets = [
         {
@@ -284,7 +285,7 @@ async def _send_tickets(
         "tickets_issued", name=name, title=title, starts_at=starts_at, venue=venue, tickets=tickets
     )
     images = [(t["file"], _qr_png(t["code"])) for t in tickets]
-    await asyncio.to_thread(send_email, email, mail, images, idempotency_key=_key(event))
+    return partial(send_email, email, mail, images, idempotency_key=_key(event))
 
 
 async def show_ref(session: AsyncSession, show_id: uuid.UUID) -> dict:
@@ -316,7 +317,7 @@ async def _show_brief(session: AsyncSession, show_id: uuid.UUID):
     return row.one()
 
 
-async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
+async def _email_show_changed(session: AsyncSession, event: Outbox) -> partial | None:
     """To a buyer (`order_id`) or an invited guest (`ticket_id`) of a show an admin moved."""
     payload = event.payload
     if "order_id" in payload:
@@ -327,7 +328,7 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
         who = who.where(Ticket.id == uuid.UUID(payload["ticket_id"]))
     person = (await session.execute(who)).first()
     if person is None:  # an invitation withdrawn meanwhile
-        return
+        return None
     email, name = person
     title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
     before = datetime.fromisoformat(payload["before"])
@@ -342,33 +343,33 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
         after=starts_at,
         unpaid=unpaid,
     )
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
-async def _email_show_cancelled(session: AsyncSession, event: Outbox) -> None:
+async def _email_show_cancelled(session: AsyncSession, event: Outbox) -> partial | None:
     """To an invited guest. Buyers hear it with their money, in MoneyToReturn."""
     ticket = await session.get(Ticket, uuid.UUID(event.payload["ticket_id"]))
     if ticket is None:
-        return
-    await _tell_guest(
+        return None
+    return await _tell_guest(
         session, event, "show_cancelled", ticket.guest_email, ticket.guest_name, ticket.show_id
     )
 
 
-async def _email_invitation_cancelled(session: AsyncSession, event: Outbox) -> None:
+async def _email_invitation_cancelled(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     show_id = uuid.UUID(payload["show_id"])
-    await _tell_guest(
+    return await _tell_guest(
         session, event, "invitation_cancelled", payload["email"], payload["name"], show_id
     )
 
 
 async def _tell_guest(
     session: AsyncSession, event: Outbox, template: str, email: str, name: str, show_id: uuid.UUID
-) -> None:
+) -> partial:
     title, starts_at, venue = await _show_brief(session, show_id)
     mail = render(template, name=name, title=title, venue=venue, starts_at=starts_at)
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
 # Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
@@ -399,21 +400,23 @@ async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[st
     return email, {"name": name, "title": title, "reference": reference}
 
 
-async def _email_money_to_return(session: AsyncSession, event: Outbox) -> None:
+async def _email_money_to_return(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     reason = MONEY_REASONS[payload["reason"]]
     mail = render("money_to_return", **order, amount=payload["amount"], reason=reason)
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
-async def _email_refunded(session: AsyncSession, event: Outbox) -> None:
+async def _email_refunded(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     mail = render("order_refunded", **order, amount=payload["amount"])
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
+# Each does its work in the transaction that marks the event processed, or returns the email that
+# process_outbox sends once that transaction is over.
 HANDLERS = {
     "OrderPaid": _issue_tickets,
     "TicketsIssued": _email_tickets,
@@ -430,8 +433,13 @@ HANDLERS = {
 }
 
 
+# How long no other sender takes an email being sent, and so how long one waits whose worker died
+# meanwhile. More than a slow mail server needs, at 10 seconds for each of its dozen answers.
+SENDING = timedelta(minutes=5)
+
+
 async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HANDLERS) -> int:
-    """Handles due outbox events of the given types, one per transaction. Safe to run in several
+    """Handles due outbox events of the given types, one at a time. Safe to run in several
     workers at once."""
     handled = 0
     while handled < max_events:
@@ -452,7 +460,12 @@ async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HAN
                 return handled
             event_id, event_type, attempts = event.id, event.event_type, event.attempts + 1
             try:
-                await HANDLERS[event_type](session, event)
+                send = await HANDLERS[event_type](session, event)
+                if send is not None:
+                    # Committed first: no transaction or connection waits for the mail server.
+                    event.next_attempt_at = func.now() + SENDING
+                    await session.commit()
+                    await asyncio.to_thread(send)
                 event.processed_at = datetime.now(UTC)
                 await session.commit()
             except Exception as exc:

@@ -6,6 +6,7 @@ import faulthandler
 import logging
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -103,6 +104,41 @@ async def test_parallel_outbox_runs_issue_and_email_each_order_once(
     assert await db(select(func.count()).select_from(Ticket)) == 4
     assert len(sent) == 4
     assert len({to for to, *_ in sent}) == 4  # one email per customer
+
+
+async def test_an_email_whose_worker_died_while_sending_is_sent_again(
+    client, make_user, show, monkeypatch
+):
+    _, h = await make_user()
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    await pay(client, await checkout(client, h, show, [seat]))
+    await worker.issue_tickets()
+    keys, sending, answer = [], threading.Event(), threading.Event()
+
+    def no_answer_yet(*args, idempotency_key):
+        keys.append(idempotency_key)
+        sending.set()
+        answer.wait(10)
+
+    monkeypatch.setattr(ticketing, "send_email", no_answer_yet)
+    dies = asyncio.create_task(worker.send_emails())
+    try:
+        assert await asyncio.to_thread(sending.wait, 5)
+        assert await worker.send_emails() == 0  # no other sender takes it meanwhile
+        dies.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await dies
+    finally:
+        answer.set()
+
+    async with SessionLocal() as session:
+        email = await session.scalar(select(Outbox).where(Outbox.event_type == "TicketsIssued"))
+        assert email.processed_at is None
+        assert email.next_attempt_at < datetime.now(UTC) + timedelta(minutes=10)
+        email.next_attempt_at = datetime.now(UTC)  # those minutes later
+        await session.commit()
+    assert await worker.send_emails() == 1
+    assert len(keys) == 2 and len(set(keys)) == 1  # Resend drops the copy
 
 
 async def test_a_burst_of_payments_gets_tickets_in_one_run(client, monkeypatch):

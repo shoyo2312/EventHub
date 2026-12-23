@@ -206,7 +206,7 @@ sequenceDiagram
 
     W->>DB: Take OrderPaid from outbox FOR UPDATE SKIP LOCKED
     W->>DB: Insert one ticket per seat the order still has (even if the show was cancelled since), add TicketsIssued to outbox, mark OrderPaid processed
-    W->>DB: Take TicketsIssued from outbox FOR UPDATE SKIP LOCKED
+    W->>DB: Take TicketsIssued from outbox FOR UPDATE SKIP LOCKED, read what to send, put it off 5 minutes, commit
     W->>E: Send the ticket email, if the order is still PAID
     W->>DB: Mark TicketsIssued processed
 ```
@@ -218,7 +218,7 @@ Steps 11 and 12 also run in one transaction. If the API crashes between them, no
 Issuing tickets and sending the email are two separate outbox events:
 
 - Steps 15 and 16 are one transaction. If the worker dies before it commits, `OrderPaid` is picked up again, and `UNIQUE (show_id, seat_id)` on `tickets` stops any duplicate. The transaction locks the order, as an admin cancelling it does: either the cancel comes after and deletes the tickets, or it came before and none are issued.
-- Steps 17–19 handle the email. If the worker dies after sending but before step 19, the email is sent again, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. A password reset email is the exception: each attempt holds a new token, so its key is `outbox-<event id>-<attempt>`.
+- Steps 17–19 handle the email. No transaction is open while it is sent: a mail server that is slow or hangs would keep VACUUM from cleaning up and make migrations that build an index wait. Step 17 puts the event off for 5 minutes instead, so no other sender takes it meanwhile. If the worker dies after sending but before step 19, the email is sent again after those 5 minutes, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. A password reset email is the exception: each attempt holds a new token, saved before the email goes out, so its key is `outbox-<event id>-<attempt>`.
 
 If both happened in one step, a crash right after marking the event processed but before sending would lose the email for good.
 

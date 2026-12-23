@@ -285,7 +285,7 @@ Events written in the same transaction as the data change, then processed by a w
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
-| `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries |
+| `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries. 5 minutes ahead while its email is being sent |
 | `last_error` | `text` | NULL | Without the customer's email address |
 | `processed_at` | `timestamptz` | NULL | Set when done |
 | `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue: `GET /admin/outbox` lists them, and a retry sets this back to NULL |
@@ -460,7 +460,7 @@ Use the `postgres:18` image in Docker Compose. `uuidv7()` does not exist in earl
            op.execute("SET lock_timeout = '3s'")
    ```
 
-   With the 3-second limit, the build fails whenever a transaction older than it is still open, such as the worker's while it sends an email (measured on 21/12/2026). A build that fails leaves an `INVALID` index, and the next run stops on its name. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, remove it with `DROP INDEX CONCURRENTLY`, and deploy again. Do not pass `if_not_exists=True`: it would skip the broken index and leave the table without a working one. `downgrade()` drops indexes the same way.
+   With the 3-second limit, the build fails whenever a transaction older than it is still open, such as a backup's or a long report's (measured on 21/12/2026 with the worker's, which stayed open while it sent an email until 24/12/2026). A build that fails leaves an `INVALID` index, and the next run stops on its name. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, remove it with `DROP INDEX CONCURRENTLY`, and deploy again. Do not pass `if_not_exists=True`: it would skip the broken index and leave the table without a working one. `downgrade()` drops indexes the same way.
 5. **New constraints on large tables take two steps.** `ADD CONSTRAINT ... NOT VALID` is instant: it checks new rows only. `VALIDATE CONSTRAINT` then reads the whole table but blocks no writes. Run it inside an `autocommit_block()` or in a later release: Alembic runs all pending migrations of a deploy in one transaction, so the first step's exclusive lock would last through the second. For `SET NOT NULL`, which reads the whole table under an exclusive lock, add and validate `CHECK (column IS NOT NULL) NOT VALID` first; PostgreSQL then trusts it and skips the read.
 6. **No release with a migration from 24 hours before a sale until it ends.** A release without one can still go out.
 7. **A deployed migration file is never deleted or edited**, even when its commit is reverted. The database records its revision, and Alembic refuses to run without that file. Undo it with a new migration.

@@ -589,7 +589,7 @@ ALTER ROLE eventhub SET lock_timeout = '5s';
 ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 ```
 
-   60 giây ở dòng cuối là vì worker giữ transaction trong lúc gửi email. Migration cần lâu hơn thì tự đặt `SET statement_timeout = 0` trong file migration.
+   60 giây ở dòng cuối là vì worker giữ transaction trong lúc gửi email (từ 24/12/2026 không còn giữ, xem [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại)). Migration cần lâu hơn thì tự đặt `SET statement_timeout = 0` trong file migration.
 
 **Kiểm tra.**
 - [x] `test_bad_input_is_a_422_not_a_500`, với `city="\x00"` và với cursor có `i` là số.
@@ -2398,7 +2398,7 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | Điểm | Ở đâu | Khi nào làm, làm gì |
 | --- | --- | --- |
 | Mỗi email mở một kết nối SMTP mới | `app/mailer.py` | Khi `outbox_pending` không giảm kịp. Giữ kết nối và gửi nhiều email |
-| Worker giữ transaction trong lúc gửi mail | `process_outbox` | Khi thấy nhiều kết nối `idle in transaction`. Đánh dấu "đang gửi", commit, gửi, rồi đánh dấu xong |
+| ~~Worker giữ transaction trong lúc gửi mail~~ | `process_outbox` | **Đã làm 24/12/2026.** Lùi `next_attempt_at` 5 phút, commit, gửi, rồi đánh dấu xong. Worker chết giữa lúc gửi thì email được gửi lại sau 5 phút, cùng mã chống trùng (`test_no_email_is_sent_inside_a_transaction`, `test_an_email_whose_worker_died_while_sending_is_sent_again`) |
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
 | ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |

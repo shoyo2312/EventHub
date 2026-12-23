@@ -1,5 +1,6 @@
 """Email sending: the real SMTP branch against a fake server."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -12,13 +13,13 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
-from app import mailer
+from app import mailer, worker
 from app.auth import router as auth_router
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Event, Outbox, Show
+from app.models import Event, Outbox, Show, User
 from app.ticketing import router as ticketing
 from tests.test_booking import seat_map
 from tests.test_payments import checkout, db, pay
@@ -82,10 +83,10 @@ def test_an_error_of_the_mail_server_does_not_name_the_customer(monkeypatch):
         mailer.send_email(customer, mailer.Email("Vé", "<p>vé</p>", "vé"))
 
     logged = "".join(traceback.format_exception(failed.value))
-    for text in (logged, repr(failed.value)):
-        assert "SMTPRecipientsRefused" in text and "550" in text
-        assert "user unknown, monthly quota" in text  # what the runbook looks for (roadmap D.4)
-        assert "hang" not in text.lower()
+    for error in (logged, repr(failed.value)):
+        assert "SMTPRecipientsRefused" in error and "550" in error
+        assert "user unknown, monthly quota" in error  # what the runbook looks for (roadmap D.4)
+        assert "hang" not in error.lower()
 
 
 def test_money_and_times_read_the_vietnamese_way():
@@ -165,6 +166,59 @@ def test_idempotency_key_goes_in_resends_header(monkeypatch):
     mail = mailer.Email("Vé của bạn", "<p>vé</p>", "vé")
     mailer.send_email("a@b.test", mail, idempotency_key="outbox-1")
     assert sent[0]["Resend-Idempotency-Key"] == "outbox-1"
+
+
+async def test_no_email_is_sent_inside_a_transaction(client, make_user, published, monkeypatch):
+    """A mail server that is slow, or hangs, would keep the transaction open: VACUUM cleans nothing
+    up behind it, and a migration that builds an index waits for it."""
+    show, org_h = published["show_id"], published["organizer"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    user, h = await make_user()
+    order = await checkout(client, h, show, seats[:1])
+    await pay(client, order)
+    await worker.issue_tickets()  # queues TicketsIssued
+    await client.post(f"/shows/{show}/seats/block", json={"seat_ids": seats[1:2]}, headers=org_h)
+    guest = {"seat_id": seats[1], "email": "guest@example.com", "full_name": "Khách"}
+    r = await client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)
+    invitation = r.json()["id"]  # queues InvitationIssued
+    who, now = {"user_id": str(user.id)}, datetime.now(UTC)
+    money = {"order_id": order["id"], "amount": 1_000}
+    queued = {
+        "InvitationCancelled": {"show_id": show, "email": "guest@example.com", "name": "Khách"},
+        "ShowChanged": {"order_id": order["id"], "show_id": show, "before": now.isoformat()},
+        "ShowCancelled": {"ticket_id": invitation},
+        "MoneyToReturn": money | {"reason": "OVERPAID"},
+        "OrderRefunded": money,
+        "PasswordResetRequested": who,
+        "EmailVerificationRequested": who,
+        "EmailChangeRequested": who
+        | {"old": user.email, "new": "new@example.com", "asked": now.timestamp()},
+        "EmailChanged": who | {"old": "old@example.com"},
+    }
+    async with SessionLocal() as session:
+        await session.execute(update(User).values(email_verified_at=None))
+        session.add_all(
+            Outbox(event_type=kind, aggregate_id=user.id, payload=payload)
+            for kind, payload in queued.items()
+        )
+        await session.commit()
+
+    loop = asyncio.get_running_loop()
+    idle = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND state LIKE 'idle in transaction%'"
+    )
+    seen = []
+
+    def look(to, mail, *args, **kwargs):  # in a thread of its own, as send_email is
+        found = asyncio.run_coroutine_threadsafe(db(idle), loop).result(5)
+        seen.append((found, mail.subject))
+
+    monkeypatch.setattr(ticketing, "send_email", look)
+    monkeypatch.setattr(auth_router, "send_email", look)
+    assert await worker.send_emails() == len(worker.EMAIL_EVENTS)  # each kind there is, once
+    assert len(seen) == len(worker.EMAIL_EVENTS)
+    assert [subject for found, subject in seen if found] == []
 
 
 async def _due_now() -> None:

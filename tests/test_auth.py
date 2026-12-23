@@ -167,40 +167,36 @@ async def test_password_reset_does_not_reveal_unknown_email(client):
 
 
 async def test_reset_email_survives_a_mail_server_failure(client, make_user, monkeypatch):
-    """#15: the email goes through the outbox, so an SMTP error is retried, not lost."""
+    """#15: the email goes through the outbox, so an SMTP error is retried, not lost. An error may
+    also hide that the email arrived, so its link must work too."""
     sent = capture_reset_links(monkeypatch)
     capture = auth_router.send_email
-    calls = []
 
     def flaky(*args, **kwargs):
-        calls.append(args)
-        if len(calls) == 1:
-            raise OSError("SMTP down")
         capture(*args, **kwargs)
+        if len(sent) == 1:
+            raise OSError("SMTP down")
 
     monkeypatch.setattr(auth_router, "send_email", flaky)
     user, _ = await make_user()
     await client.post("/auth/password-reset/request", json={"email": user.email})
 
     assert await worker.send_emails() == 1
-    assert sent == []
     async with SessionLocal() as session:
         await session.execute(update(Outbox).values(next_attempt_at=func.now()))
         await session.commit()
     assert await worker.send_emails() == 1
-    [token] = sent
-    r = await client.post(
-        "/auth/password-reset/confirm",
-        json={"token": token, "new_password": "a brand new password"},
-    )
-    assert r.status_code == 204
-    # The outbox holds only who asked; each attempt made its own token, and only the sent one
-    # was kept.
+    assert len(set(sent)) == 2  # each attempt made its own token
+    # The outbox holds only who asked.
     assert await _outbox_resets() == [{"user_id": str(user.id)}]
     async with SessionLocal() as session:
         outbox = (await session.execute(text("SELECT o::text FROM outbox o"))).scalars().all()
-        assert outbox and not any(token in row for row in outbox)
-        assert await session.scalar(select(func.count()).select_from(PasswordResetToken)) == 1
+        assert outbox and not any(token in row for token in sent for row in outbox)
+    # The first link works, and using it ends the other.
+    for token, status in zip(sent, (204, 422), strict=True):
+        body = {"token": token, "new_password": "a brand new password"}
+        r = await client.post("/auth/password-reset/confirm", json=body)
+        assert r.status_code == status, r.text
 
 
 async def test_expired_reset_token_is_rejected(client, make_user, monkeypatch):
