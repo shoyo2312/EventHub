@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt, đã sửa ba chỗ nghẽn đầu và lượt vào hàng, còn đo lại trên staging; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt trên 4 nhân thật (một lượt, còn hai lượt), chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -226,7 +226,7 @@ Giá tra ngày 13/12/2026, hãy kiểm tra lại trước khi đăng ký. Nguồ
 
 | Khoản | Khi ra mắt | Ghi chú |
 | --- | --- | --- |
-| VPS production, 4 vCPU / 8 GB | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
+| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc cần 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
 | VPS staging, 2 vCPU / 4 GB | 24 USD hoặc 26,99 EUR | Tắt khi không dùng để tiết kiệm |
 | Cloudflare (DNS, Tunnel, WAF, cache, Turnstile) | 0 | Gói Free: 10 luật cache, 5 luật WAF, 1 luật giới hạn tần suất |
 | Cloudflare R2 | Khoảng 0 | Miễn phí 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng, không tính phí tải ra |
@@ -2261,8 +2261,25 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 
 - Khách không còn bị từ chối, nhưng **vẫn phải chờ vài giây** lúc dồn: CPU của bốn API đã đầy.
 - 1.000 khách mua trọn luồng: 1.000 người có vé, 0 lỗi. `check.sql` toàn số 0 ở mọi lượt.
-- Còn lại: `GET /shows` và `GET /events/{id}` không dùng chung một lượt đọc khi cache 2 giây hết hạn, nên có những đợt ngắn dùng tới 46 kết nối. Chưa gây lỗi nào trong hai lượt đo; cache ở CDN ([4.5](#45-cache-dữ-liệu-công-khai-ở-cdn)) đỡ phần này.
-- Số trên máy dev chỉ để so trước và sau. **Còn phải đo lại 10.000 khách trên staging** sau khi deploy. Chỗ nghẽn 4, 6, 7 và 8 chưa sửa.
+- `GET /shows` và `GET /events/{id}` lúc đó chưa dùng chung một lượt đọc khi cache 2 giây hết hạn. Trên staging nó gây lỗi thật (xem dưới), và đã sửa ngay sau đó.
+
+**Đo lại trên staging, tối 23/12/2026**, commit `bee0275` (bốn API, nginx mới, lượt vào hàng mới; chưa có bản sửa `GET /shows`). Cùng máy và cùng cách đo như ngày 21/12, mỗi bài một lượt. Bốn luồng CPU là 2 nhân thật, tám luồng là 4 nhân thật; k6 dùng tám luồng khác.
+
+| Bài | 21/12, 4 luồng, hai API | 4 luồng, bốn API | 8 luồng, bốn API |
+| --- | --- | --- | --- |
+| 1.000 khách mua | 1.000 người có vé, 0 lỗi | 1.000 người, 0 lỗi, p95 giữ ghế 26 ms | |
+| 10.000 khách mua, tới trong 5 giây | 710 người, 45% lỗi | 9.084 người, 0,40% lỗi, p95 giữ ghế 2,2 giây | **Đạt:** 10.000 người, 0 lỗi, p95 giữ ghế 228 ms, poll 156 ms |
+| 10.000 khách mua, tới rải trong 60 giây | 7.729 người, 1,04% lỗi | 9.567 người, 0,15% lỗi, p95 giữ ghế 2,6 giây | |
+| 10.000 người chỉ chờ | 0 lỗi, p95 poll 2,6 giây trong 30 giây đầu | 0 lỗi, p95 poll lúc đó 1,4 giây | |
+| 100.000 người chờ, thêm 2.000 người mua show khác | 49,5% lỗi, 64 người mua có vé | 15,9% lỗi, 82% vào được hàng, 1.238 người có vé | 13,3% lỗi, 86% vào được hàng, 1.960 người có vé |
+| Trần của `poll.js` | Khoảng 1.700 lượt mỗi giây | | Khoảng 2.500 lượt mỗi giây |
+
+- `check.sql` toàn số 0, không container nào khởi động lại hay hết RAM ở mọi lượt. RAM mỗi API cao nhất 230 MB trên 768 MB, nên thêm RAM không giúp gì.
+- **10.000 khách cùng lúc cần 4 nhân thật** (thường là 8 vCPU loại dành riêng). Bốn bản API, PostgreSQL và worker đều dùng trọn một luồng lúc cao điểm.
+- **Danh sách show** đếm lại 198.000 ghế của 22 show, có câu mất 1,2 giây, và chiếm hết kết nối DB: 470 lượt vào hàng nhận 503 trong một giây. Đã sửa (`9033f1b`); trên máy dev với 2 CPU, lỗi giảm từ 0,82% xuống 0,01%. Chưa đo trên staging.
+- **`uvloop` chỉ nhận một kết nối mới mỗi vòng lặp.** Khi API bận, kết nối nằm chờ trong kernel: 876 request chờ đủ 30 giây mà Python chưa thấy. Vẫn giữ `uvloop`: đổi sang vòng lặp chuẩn thì hết treo, nhưng lỗi trên 2 CPU tăng từ 0,05% lên 3,43%, và từ 0,01% lên 2,34% khi đã sửa `GET /shows`.
+- **100.000 người** là bài toán của lượt poll. `poll_after_ms` tối đa 10 giây, nên họ tạo 10.000 lượt mỗi giây, gấp bốn lần trần. Bốn API chạy hết CPU từ khi mới có khoảng 25.000 người vào. Sau đó k6 cũng dùng hết tám luồng của nó, nên số giây chờ ở bài này không chính xác; muốn đo đúng phải có máy riêng cho k6.
+- Còn lại: hai lượt nữa của bài 10.000 khách với bản có đủ các sửa đổi, chỗ nghẽn 4, 6, 7 và 8.
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
