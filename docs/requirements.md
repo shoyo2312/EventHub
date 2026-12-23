@@ -209,7 +209,7 @@ As the system, I want to limit how often each user can call sensitive endpoints 
 | Freshness | Seat map staleness | Up to 2 seconds. Holds always re-check the database | 1–2 seconds |
 | Quality | Test coverage of booking and payment modules | At least 85% | n/a |
 | Delivery | Time from push to production | Under 10 minutes | n/a |
-| Recovery | RPO (data that can be lost) | Up to 24 hours (daily backups) | 0 |
+| Recovery | RPO (data that can be lost) | About 1 minute (nightly backups and continuous WAL archiving) | 0 |
 | Recovery | RTO (time to recover) | Measured and recorded | About 30 seconds |
 | Retention | `payment_events`, holds and orders | Kept indefinitely, no cleanup job | Partitioned and archived by time |
 | Security | Passwords | Hashed | Hashed |

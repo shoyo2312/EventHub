@@ -7,7 +7,8 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 FROM python:3.13-slim-trixie
-RUN useradd --system --uid 10001 app
+# The app never runs pip, and the old urllib3, msgpack and setuptools it vendors fail image scans.
+RUN python -m pip uninstall -y -q --root-user-action=ignore pip && useradd --system --uid 10001 app
 WORKDIR /srv
 COPY --from=build /srv/.venv .venv
 COPY alembic.ini ./

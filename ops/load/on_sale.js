@@ -3,19 +3,27 @@
 import http from "k6/http";
 import crypto from "k6/crypto";
 import exec from "k6/execution";
+import { SharedArray } from "k6/data";
 import { check, sleep } from "k6";
 import { Counter, Trend } from "k6/metrics";
 
 const BASE = __ENV.BASE || "http://nginx/api/v1";
 const HOST = __ENV.HOST || "api.example.com";
 const VUS = Number(__ENV.VUS || 1000);
-const data = JSON.parse(open("/data/seed.json"));
+// One copy for every VU: with a plain JSON.parse, 10,000 VUs would each hold all 10,000 tokens.
+const tokens = new SharedArray("tokens", () => JSON.parse(open("/data/seed.json")).tokens);
+const [show, event] = new SharedArray("ids", () => {
+  const seed = JSON.parse(open("/data/seed.json"));
+  return [seed.show, seed.event];
+});
 
 const bought = new Counter("orders_paid");
 const seatTaken = new Counter("seat_taken_409");
 const toTicket = new Trend("seconds_from_transfer_to_ticket");
 
 export const options = {
+  // No url tag: at 10,000 customers, one time series per queue token and order costs k6 gigabytes.
+  systemTags: ["status", "method", "name", "check", "error", "error_code", "scenario", "expected_response"],
   scenarios: {
     on_sale: { executor: "per-vu-iterations", vus: VUS, iterations: 1, maxDuration: __ENV.MAX || "5m" },
   },
@@ -37,16 +45,17 @@ export default function () {
   const n = exec.vu.idInTest - 1;
   const ip = `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}`;
   const headers = { Host: HOST, "CF-Connecting-IP": ip, "Content-Type": "application/json" };
-  const auth = { ...headers, Authorization: `Bearer ${data.tokens[n]}` };
+  const auth = { ...headers, Authorization: `Bearer ${tokens[n]}` };
   const get = (path, name, h = auth) => http.get(BASE + path, { headers: h, tags: { name } });
   const post = (path, body, name, extra = {}, params = {}) =>
     http.post(BASE + path, JSON.stringify(body), { headers: { ...auth, ...extra }, tags: { name }, ...params });
 
-  sleep(Math.random() * 5); // nobody clicks at exactly the same millisecond
+  // Nobody clicks at exactly the same millisecond: SPREAD seconds over which customers arrive.
+  sleep(Math.random() * Number(__ENV.SPREAD || 5));
   check(get("/shows", "shows", headers), { "shows 200": (r) => r.status === 200 });
-  check(get(`/events/${data.event}`, "event", headers), { "event 200": (r) => r.status === 200 });
+  check(get(`/events/${event}`, "event", headers), { "event 200": (r) => r.status === 200 });
 
-  const joined = post(`/shows/${data.show}/queue`, null, "join");
+  const joined = post(`/shows/${show}/queue`, null, "join");
   if (!check(joined, { "joined the queue": (r) => r.status === 200 })) return;
   let status;
   do {
@@ -58,12 +67,12 @@ export default function () {
 
   let hold;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const map = get(`/shows/${data.show}/seats`, "seats", headers);
+    const map = get(`/shows/${show}/seats`, "seats", headers);
     if (!check(map, { "seat map 200": (r) => r.status === 200 })) return;
     const free = map.json("sections.#.rows.#.seats.#(status==AVAILABLE)#.seat_id").flat(2);
     sleep(1 + Math.random() * 4); // choosing
     const at = Math.floor(Math.random() * Math.max(1, free.length - 1));
-    hold = post("/holds", { show_id: data.show, seat_ids: free.slice(at, at + 2) }, "hold",
+    hold = post("/holds", { show_id: show, seat_ids: free.slice(at, at + 2) }, "hold",
       { "Idempotency-Key": `h-${n}-${attempt}`, "Admission-Token": status.admission_token },
       { responseCallback: holdStatuses });
     if (hold.status !== 409) break;
@@ -77,9 +86,9 @@ export default function () {
 
   const transfer = JSON.stringify({
     // Unique across runs: SePay IDs already recorded are ignored as repeats.
-    id: `LT${data.show}-${n}`, transferType: "in", transferAmount: order.json("total"),
+    id: `LT${show}-${n}`, transferType: "in", transferAmount: order.json("total"),
     accountNumber: __ENV.ACCOUNT, content: `${order.json("payment.reference")} ck`,
-    transactionDate: new Date().toISOString(), referenceCode: `LT${data.show}${n}`,
+    transactionDate: new Date().toISOString(), referenceCode: `LT${show}${n}`,
   });
   const ts = Math.floor(Date.now() / 1000);
   const signature = crypto.hmac("sha256", __ENV.WEBHOOK_SECRET, `${ts}.${transfer}`, "hex");

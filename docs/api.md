@@ -71,7 +71,7 @@ Every error uses the same body:
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
-| 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2`, as it does from nginx when no copy of the API answers |
+| 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2`. From nginx, when no copy of the API answers in time, it comes with 6 to 14 seconds. Wait that long before trying again |
 
 **403 or 404:** reading another user's private resource (an order, a hold, a ticket) returns 404, so the API does not confirm that it exists. Changing a resource the caller can see but does not own (for example another organizer's published event) returns 403.
 

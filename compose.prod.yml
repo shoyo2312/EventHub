@@ -22,10 +22,14 @@ x-app: &app
     redis: { condition: service_healthy }
 
 services:
-  # Two copies of the API, replaced one after the other, so a deploy drops no request.
+  # One process each, so one CPU core each: more copies answer more customers. Replaced one after
+  # the other, so a deploy drops no request. A new copy also goes in ops/nginx/nginx.conf and
+  # ops/alloy/config.alloy, and takes DB_POOL_SIZE of PostgreSQL's 100 connections.
   api_a: &api
     <<: *app
   api_b: *api
+  api_c: *api
+  api_d: *api
 
   worker:
     <<: *app
@@ -97,16 +101,16 @@ services:
       retries: 20
 
   nginx:
-    image: nginx:1.30-alpine
+    image: nginx:1.30 # Debian: the busybox in the alpine image keeps failing scans (roadmap 7.3)
     restart: unless-stopped
     command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
     volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
     networks: [app]
-    depends_on: [api_a, api_b]
+    depends_on: [api_a, api_b, api_c, api_d]
 
   cloudflared: # the only way in; the server opens no port for the web
-    image: cloudflare/cloudflared:2026.12.0
+    image: cloudflare/cloudflared:2026.12.2
     restart: unless-stopped
     command: [tunnel, --no-autoupdate, run]
     environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:?}" }
@@ -114,7 +118,7 @@ services:
     depends_on: [nginx]
 
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     restart: unless-stopped
     command: [run, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
     env_file: .env.alloy

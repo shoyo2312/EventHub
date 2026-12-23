@@ -3,6 +3,7 @@
 import asyncio
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,7 +17,7 @@ from app.booking import router as booking_router
 from app.config import settings
 from app.db import SessionLocal, engine, rate_limit, redis_client
 from app.errors import AppError
-from app.models import Show
+from app.models import Show, User
 from app.queue import router as queue_router
 from app.queue.router import _sign, check_admission
 from tests.test_booking import hold, seat_map
@@ -217,6 +218,84 @@ async def test_waiting_on_redis_keeps_no_database_connection(
     for path in (f"/events/{event_id}", f"/shows/{queued}/seats", f"/shows/{queued}/seats/status"):
         assert (await client.get(path, headers=h)).status_code == 200, path
     assert in_use == [0] * 6
+
+
+async def test_a_crowd_joining_at_once_takes_one_database_connection(client, make_user, queued):
+    """Each join used to hold its own: in a rush they waited for Python, not PostgreSQL, until
+    the pool ran out and joins, holds and payment webhooks got 503."""
+    crowd = [(await make_user())[1] for _ in range(60)]
+    in_use = []
+
+    def note(*args):
+        in_use.append(engine.pool.checkedout())
+
+    event.listen(engine.sync_engine, "checkout", note)
+    try:
+        joined = await asyncio.gather(*(_join(client, h, queued) for h in crowd))
+    finally:
+        event.remove(engine.sync_engine, "checkout", note)
+    assert sorted(j["number"] for j in joined) == list(range(1, 61))
+    assert max(in_use) == 1
+    assert len(in_use) < 10  # shared reads, not 60 that take turns
+
+
+async def test_joins_read_together_each_get_their_own_answer(client, make_user, queued, published):
+    async def signed_out():
+        _, h = await make_user()
+        assert (await client.post("/auth/logout-all", headers=h)).status_code == 204
+        return h
+
+    async def unverified():
+        user, h = await make_user()
+        async with SessionLocal() as session:
+            await session.execute(
+                update(User).where(User.id == user.id).values(email_verified_at=None)
+            )
+            await session.commit()
+        return h
+
+    (_, good), (_, also_good) = await make_user(), await make_user()
+    asked = [
+        (good, queued, 200),
+        (await signed_out(), queued, 401),
+        (await unverified(), queued, 403),
+        (published["organizer"], queued, 403),
+        (good, uuid.uuid4(), 404),
+        ({}, queued, 401),
+        (also_good, queued, 200),
+    ]
+    answers = await asyncio.gather(
+        *(client.post(f"/shows/{show}/queue", headers=h) for h, show, _ in asked)
+    )
+    assert [r.status_code for r in answers] == [status for *_, status in asked]
+    assert answers[2].json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+    for h, r in ((good, answers[0]), (also_good, answers[-1])):  # nobody gets another's token
+        assert (await _status(client, h, r.json()["queue_token"]))["status"]
+
+
+async def test_joins_fail_together_when_postgresql_is_busy_then_work_again(
+    client, make_user, queued, monkeypatch
+):
+    crowd = [(await make_user())[1] for _ in range(5)]
+    monkeypatch.setattr(queue_router, "_JOINS_PER_READ", 2)
+    tries = []
+
+    @asynccontextmanager
+    async def busy():
+        tries.append(1)
+        await asyncio.sleep(0.5)  # the pool takes 3 seconds to give up: all five are waiting
+        raise PoolTimeoutError("QueuePool limit reached")
+        yield
+
+    async def join_all():
+        joins = (client.post(f"/shows/{queued}/queue", headers=h) for h in crowd)
+        return [r.status_code for r in await asyncio.wait_for(asyncio.gather(*joins), 5)]
+
+    with monkeypatch.context() as m:
+        m.setattr(queue_router, "SessionLocal", busy)
+        assert await join_all() == [503] * 5
+    assert len(tries) == 1  # not once more for each batch behind
+    assert await join_all() == [200] * 5
 
 
 async def test_a_silent_redis_costs_a_call_one_second(monkeypatch):

@@ -14,6 +14,8 @@ prometheus.scrape "app" {
   targets = [
     {"__address__" = "api_a:8000", "instance" = "api_a"},
     {"__address__" = "api_b:8000", "instance" = "api_b"},
+    {"__address__" = "api_c:8000", "instance" = "api_c"},
+    {"__address__" = "api_d:8000", "instance" = "api_d"},
     {"__address__" = "worker:9100", "instance" = "worker"},
   ]
   scrape_interval = "30s"
