@@ -121,7 +121,7 @@ Every claim above is backed by something you can run.
 | --- | --- | --- |
 | ✅ Concurrent seat booking | `test_only_one_of_100_concurrent_holds_wins` in [tests/test_booking.py](tests/test_booking.py) | 100 customers try to hold the same seat at once, 50 rounds. Every round, exactly one wins and the other 99 get `SEAT_UNAVAILABLE`. |
 | ✅ Exactly-once payment | `test_checkout_then_webhook_replayed_20_times_pays_once` and `test_reconciliation_recovers_50_dropped_webhooks` in [tests/test_payments.py](tests/test_payments.py) | The same webhook sent 20 times at once records one payment and issues tickets once. 50 orders whose webhooks never arrived are all paid by reconciliation. |
-| ⏳ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | _To be measured_ |
+| ✅ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | 1,000 customers arrive within 5 seconds, queue, pick seats and pay. All 1,000 get tickets, with no failed request. Worst of three runs: p95 30 ms to hold seats, 22 ms to order, 28 ms for the payment webhook. Measured on 21 December 2026 at commit `46bb408`, limited to 4 CPU threads of an Intel i5-13400F with 32 GB of RAM. 10,000 customers at once is still too many: see the roadmap. |
 | ✅ Production readiness | [CI workflow](.github/workflows/ci.yml) | Every push runs lint, the tests with at least 90% coverage, a full migration downgrade and upgrade, a dependency audit, and starts the Docker image. |
 
 ## 🏗️ Architecture
@@ -184,13 +184,13 @@ Payments work in two layers: a webhook records each transfer as it arrives, and 
 
 ## ⚠️ Known limitations
 
-EventHub runs on a single VPS, so it has no high availability. Data is protected by daily backups instead.
+EventHub runs on a single VPS, so it has no high availability. Data is protected by nightly backups and continuous WAL archiving to Cloudflare R2 instead.
 
 | | EventHub | At CTicket scale |
 | --- | --- | --- |
-| Database failure handling | Manual restore from the latest backup | Synchronous standby in another availability zone, automatic failover |
-| RPO (data that can be lost) | Up to 24 hours | 0 |
-| RTO (time to recover) | _To be measured_ | About 30 seconds |
+| Database failure handling | Manual restore to any moment since the oldest backup | Synchronous standby in another availability zone, automatic failover |
+| RPO (data that can be lost) | About 1 minute | 0 |
+| RTO (time to recover) | 86 seconds in a [restore drill on staging](docs/roadmap.md#48-sao-lưu-và-khôi-phục) with a 220 MB database, once someone starts the restore | About 30 seconds |
 
 ## 📚 Documentation
 

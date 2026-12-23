@@ -184,7 +184,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
 - [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; còn đo k6 trong lúc thêm index ở staging
-- [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, bản full đầu tiên đạt; còn diễn tập khôi phục ở staging và trên VPS mới
+- [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
@@ -196,9 +196,9 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
-- [ ] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · code xong, chạy thử 20 khách trên máy dev; còn chạy 100 khách ở staging
-- [ ] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴
-- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; còn đo `poll.js` trên staging trước và sau
+- [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt; đo lại khi có VPS production
+- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
@@ -1807,37 +1807,58 @@ pb stanza-create && pb check && pb --type=full backup
 
 5. 🟡 **Bản sao thứ hai, độc lập.** Mỗi ngày `pg_dump` một file đặt tên theo ngày, mã hoá, đẩy sang bucket `eventhub-dumps` có **Bucket Lock** 30 ngày. Kẻ chiếm được máy chủ cũng không xoá được. Đừng bật Bucket Lock cho bucket của pgBackRest: nó phải ghi đè file `backup.info` mỗi lần sao lưu, và sẽ hỏng.
 
-**Khôi phục** về một thời điểm, vào volume trống. Lệnh `restore` này đã chạy đúng ở bản thử:
+**Khôi phục** về một thời điểm, ngay trên máy đang chạy. Các lệnh này đã chạy đúng ở staging. Chúng chép dữ liệu hỏng ra một volume dự phòng, rồi khôi phục vào **chính volume đang dùng**:
 
 ```bash
-docker compose stop api_a api_b worker postgres
-docker volume create eventhub-prod_postgres_new
-docker run --rm --env-file .env.postgres -v eventhub-prod_postgres_new:/var/lib/postgresql --entrypoint sh eventhub-postgres:18 -c "
+cd /srv/eventhub && export TAG=$(cat .release)
+docker compose stop api_a api_b worker
+# Postgres còn chạy thì đẩy nốt WAL cuối lên R2, rồi chờ lệnh thứ hai in ra tên bằng hoặc lớn hơn lệnh đầu
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select pg_walfile_name(pg_switch_wal())"'
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select last_archived_wal from pg_stat_archiver"'
+docker compose stop postgres
+docker volume create eventhub-prod_postgres_before_restore
+docker compose run --rm --no-deps -T -v eventhub-prod_postgres_before_restore:/copy \
+  --entrypoint cp postgres -a /var/lib/postgresql/. /copy/
+docker compose run --rm --no-deps -T --entrypoint gosu postgres postgres \
+  pgbackrest --stanza=main --delta --type=time '--target=2026-12-20 12:34:00+00' --target-action=promote restore
+docker compose up -d postgres   # rồi chờ "select pg_is_in_recovery()" trả f
+```
+
+Sau đó làm theo [D.6](#d6-khôi-phục-dữ-liệu) để đối soát lại với SePay, rồi mới mở lại app: `docker compose up -d --no-deps --wait api_a api_b worker`. **Giữ volume dự phòng** tới khi chắc chắn.
+
+Đừng khôi phục sang một volume tên khác rồi trỏ compose sang đó, như bản trước của mục này. `deploy.sh` luôn chạy với `compose.prod.yml` lấy từ git, nên lần deploy hoặc `docker compose up` kế tiếp sẽ âm thầm đưa Postgres về volume cũ, tức là về DB hỏng.
+
+Trên **máy mới**, volume còn trống, nên phải tạo thư mục trước. Lệnh `restore` này đã chạy đúng trên máy dev, chưa thử trên một VPS mới:
+
+```bash
+docker volume create eventhub-prod_postgres
+docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/postgresql --entrypoint sh eventhub-postgres:18 -c "
   install -d -o postgres -g postgres -m 700 /var/lib/postgresql/18/docker &&
   gosu postgres pgbackrest --stanza=main --type=time --target='2026-12-20 12:34:00+00' --target-action=promote restore"
 ```
-
-Sau đó trỏ volume `postgres` trong compose sang volume mới (`postgres: { name: eventhub-prod_postgres_new, external: true }`), khởi động, rồi làm theo [D.6](#d6-khôi-phục-dữ-liệu) để đối soát lại với SePay. **Giữ volume cũ** tới khi chắc chắn.
 
 **Diễn tập ngày 21/12/2026** trên máy dev, bằng đúng `ops/postgres/` của repo và các lệnh ở trên, với MinIO có TLS thay cho R2:
 - **Lỗi tìm thấy:** `stanza-create` thất bại với `role "postgres" does not exist`. pgBackRest kết nối bằng user `postgres`, mà image tạo `POSTGRES_USER`, ở đây là `eventhub`. Làm đúng theo các bước trên VPS cũng sẽ hỏng ở đây, và không có bản sao lưu nào. Đã sửa: `pg1-user=eventhub` trong `pgbackrest.conf`. Lần thử ngày 13/12 chạy trong một bản clone tạm, không trên file của repo.
 - Dữ liệu là bản chép của `eventhub_bench`: 553 MB, 202.000 đơn, 400.000 vé. Sao lưu đầy đủ mất 3 giây.
 - Ghi thêm 10 dòng sau bản sao lưu, lấy mốc thời gian, ghi thêm 5 dòng, rồi xoá hết vé. Không ép đẩy WAL: chờ 70 giây để `archive_timeout=60` tự đẩy, như ở production.
-- Khôi phục về mốc bằng lệnh `restore` ở trên, vào volume mới, rồi trỏ compose sang volume đó: đúng 202.000 đơn, 400.000 vé, 10 dòng ghi trước mốc còn đủ, 5 dòng ghi sau mốc không có. DB nhận ghi bình thường.
+- Khôi phục về mốc bằng lệnh `restore` cho máy mới ở trên, vào một volume mới, rồi trỏ compose sang volume đó: đúng 202.000 đơn, 400.000 vé, 10 dòng ghi trước mốc còn đủ, 5 dòng ghi sau mốc không có. DB nhận ghi bình thường.
 - Từ lúc xoá tới lúc DB nhận ghi lại: 74 giây, trong đó 70 giây là cố ý chờ WAL. Riêng phần khôi phục khoảng 4 giây. Đây **không** phải RTO thật: R2 ở xa, dữ liệu thật lớn hơn, và còn thời gian người phát hiện sự cố.
 - File trên kho đã được mã hoá: `backup.info` bắt đầu bằng `Salted__`, `pgbackrest info` báo `cipher: aes-256-cbc`.
 - Chỉ khác lệnh ở trên một chỗ: `docker run` của bước khôi phục cần thêm `--network` để gặp MinIO trong mạng của Docker. R2 nằm trên internet nên không cần.
 - **Lỗi tìm thấy ở staging, 21/12/2026:** với R2 thật, `stanza-create` báo `[095] unable to verify certificate`. Image Postgres không có `ca-certificates`, vì gói này chỉ là gợi ý của `pgbackrest` và bị `--no-install-recommends` bỏ qua. Buổi diễn tập không thấy lỗi, vì MinIO dùng chứng chỉ riêng. Đã thêm gói vào `ops/postgres/Dockerfile`; CI build image này và gọi một kho S3 công khai bằng khoá giả: phải nhận 403, không phải lỗi chứng chỉ.
 
 **Kiểm tra.** Bản sao lưu chưa từng khôi phục thử thì coi như chưa có.
-- [ ] Trên staging: ghi lại số đơn và giờ hiện tại, xoá bảng `tickets`, khôi phục về trước đó một phút. Số vé và số đơn khớp.
-- [ ] Bấm giờ từ lúc "hỏng" tới lúc bán lại được. Đó là RTO thật, ghi vào README. Mục tiêu: dưới 60 phút.
+- [x] Trên staging: ghi lại số đơn và giờ hiện tại, xoá bảng `tickets`, khôi phục về trước đó một phút. Số vé và số đơn khớp.
+- [x] Bấm giờ từ lúc "hỏng" tới lúc bán lại được. Đó là RTO thật, ghi vào README. Mục tiêu: dưới 60 phút.
 - [ ] Dựng lại toàn bộ trên **một VPS mới hoàn toàn**, chỉ dùng repo, trình quản lý mật khẩu và R2.
 - [ ] Đặt lịch lặp lại bài này mỗi 3 tháng.
 
 **Đạt khi** ba mục đầu đúng, README ghi RPO khoảng 1 phút và RTO đã đo.
 
-**Kết quả trên staging (21/12/2026).** Bucket `eventhub-backup-staging`, với một token chỉ có quyền Object Read & Write trên bucket đó. Sau khi sửa lỗi chứng chỉ ở trên: `stanza-create`, `check` và bản full đầu tiên đều đạt; DB 31 MB, trên R2 còn 3,7 MB sau khi nén và mã hoá. WAL được đẩy lên đều. Chưa diễn tập khôi phục.
+**Kết quả trên staging (21/12/2026).** Bucket `eventhub-backup-staging`, với một token chỉ có quyền Object Read & Write trên bucket đó. Sau khi sửa lỗi chứng chỉ ở trên: `stanza-create`, `check` và bản full đầu tiên đều đạt; DB 31 MB, trên R2 còn 3,7 MB sau khi nén và mã hoá. WAL được đẩy lên đều.
+- **Diễn tập khôi phục (22/12/2026, 0:39 giờ Việt Nam): đạt, RTO 86 giây.** DB 220 MB, vừa qua loạt đo tải ở [6.2](#62-đo-mốc-1000-khách-trên-staging): 270.017 khách, 22.922 đơn, 45.330 vé, 22.673 giao dịch. Xoá hết vé, rồi khôi phục từ R2 về một phút trước đó: cả bốn số khớp tuyệt đối, `check.sql` toàn số 0. Postgres dừng ngay trước lệnh xoá, sang timeline 2, và WAL của timeline mới lên R2 bình thường.
+- 86 giây gồm: 3 giây dừng app và đẩy nốt WAL, 2 giây chép volume dự phòng, 3 giây tải bản sao lưu, 72 giây phát lại WAL, 7 giây mở lại app. Phần lớn là phát lại 4 giờ WAL kể từ bản sao lưu gần nhất, trong đó có cả loạt đo tải. Muốn RTO ngắn hơn thì chạy thêm một bản `--type=diff` ngay trước giờ mở bán. Chưa tính thời gian người phát hiện sự cố và bước đối soát ở D.6.
+- Sau khi chắc chắn, xoá volume dự phòng của buổi diễn tập: `docker volume rm eventhub-prod_postgres_before_restore`.
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
 - Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Cần một cảnh báo khi bản sao lưu cũ quá một ngày ([5.5](#55-cảnh-báo)).
@@ -2092,6 +2113,7 @@ Nguyên tắc: đo, sửa **một** thứ, đo lại. Không tối ưu theo cả
 | `seed.py` | Tạo một show bật hàng chờ và N khách kèm token, in ra JSON. Ghi thẳng vào DB, nên **không bao giờ chạy ở production** |
 | `on_sale.js` | Mỗi người dùng ảo là một khách: xem show, vào hàng, poll đúng nhịp, chọn ghế, giữ, tạo đơn, chuyển khoản giả lập có chữ ký thật, chờ tới khi có vé |
 | `poll.js` | Chỉ đo số lượt poll mỗi giây tối đa |
+| `crowd.js` | Hàng chờ của một đợt bán lớn, tới 100.000 người: vào quanh giờ mở bán (`seed.py --sale-in`), poll đúng nhịp, không mua |
 | `check.sql` | Sáu bất biến dữ liệu, dòng nào cũng phải bằng 0 |
 
 Ngưỡng đạt ghi ngay trong kịch bản, lấy từ `requirements.md`: p95 dưới 500 ms, lỗi dưới 1%. Mã 409 `SEAT_UNAVAILABLE` không tính là lỗi, vì đó là hệ thống làm đúng.
@@ -2105,6 +2127,8 @@ Ngưỡng đạt ghi ngay trong kịch bản, lấy từ `requirements.md`: p95 
 - `on_sale.js`: ID giao dịch SePay giả lập ghép từ show và khách. Bản cũ đánh số 1..N, nên ở lần chạy thứ hai trên cùng DB, mọi chuyển khoản đều bị coi là đã ghi và không đơn nào được trả tiền.
 - `poll.js`: Host lấy từ biến `HOST`, giống `on_sale.js`.
 - `check.sql`: vé mời ([3.15](#315-khoá-ghế-không-bán-và-vé-mời)) nằm trên ghế `INVITED` và không có đơn; đơn thiếu tiền mà admin đã chấp nhận ([3.14](#314-các-luật-nghiệp-vụ-nhỏ)) không bị tính là lỗi. Đã thử từng dòng sửa trên dữ liệu cố tình làm sai, rồi rollback.
+
+**Trên staging (21/12/2026):** chạy thẳng 1.000 khách thay vì 100, ba lần, đều đạt ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Để chạy được 10.000 khách, `on_sale.js` dùng chung một bản token cho mọi người dùng ảo và bỏ nhãn `url`, nếu không k6 tốn hàng GB RAM. Biến `SPREAD` là số giây mà khách tới rải ra, mặc định 5.
 
 ### 6.2 Đo mốc 1.000 khách trên staging
 
@@ -2171,13 +2195,39 @@ Trên VPS các số này sẽ cao hơn. Đây **không phải** kết quả đ�
 - Không đổi, vì không có gì để đổi: 2.000 khách cùng giữ ghế khi **tắt** hàng chờ vẫn như lần kiểm tra trước (222 người bỏ cuộc, 13% lượt giữ ghế và 6,5% webhook nhận 503, do CPU hai API chạm 100%). Cũng 2.000 khách đó khi **bật** hàng chờ, nay là mặc định: 2.000 người có vé, 0 request lỗi, p95 giữ ghế 8,8 ms. 1.000 khách mua trọn luồng: 1.000 người có vé, 0 lỗi, p95 giữ ghế 8,5 ms, tiền về tới lúc có vé 2 giây.
 - `check.sql` bằng 0 sau mọi bài, trừ đúng ghế do bài huỷ show trên code cũ để lại. Không container nào khởi động lại. Kịch bản và lệnh chạy nằm ngoài repo; số trên máy dev không dùng làm bằng chứng cho README.
 
-**Kiểm tra.**
-- [ ] Mọi ngưỡng đạt ở cả ba lần.
-- [ ] `check.sql` toàn số 0 ở cả ba lần.
-- [ ] Không container nào khởi động lại.
-- [ ] Bảng Evidence trong README có số đo, ngày đo, commit, cấu hình máy.
+**Đo trên staging, tối 21/12/2026**, commit `46bb408`. Máy là i5-13400F, 32 GB RAM. Hai cấu hình: mọi container EventHub bị khoá vào 4 luồng CPU (0–3), gần với VPS production; và cả máy, 16 luồng. k6 chạy trên cùng máy: ở cấu hình đầu nó dùng riêng các luồng 4–11, ở cấu hình sau nó tranh CPU với hệ thống. Email đi vào Mailpit, Sentry tắt.
 
-**Đạt khi** bốn mục trên đúng. Nếu không đạt: làm 6.3, rồi đo lại.
+| Bài | 4 luồng CPU | Cả máy |
+| --- | --- | --- |
+| **1.000 khách** mua, tới trong 5 giây | Ba lần đều 1.000 người có vé, 0 lỗi. Lần tệ nhất, p95: giữ ghế 29,5 ms, tạo đơn 21,7 ms, webhook 28,1 ms, poll 8,6 ms, sơ đồ ghế 17,1 ms | 1.000 người có vé, 0 lỗi, p95 giữ ghế 33 ms |
+| Trần của `poll.js` | Khoảng 1.700 lượt mỗi giây | Khoảng 1.860 lượt mỗi giây |
+| **10.000 khách** mua, tới trong 5 giây | **Không đạt:** 710 người có vé, 45% request lỗi | **Không đạt:** 1.447 người có vé, 38% lỗi |
+| 10.000 khách mua, tới rải trong 60 giây | **Không đạt:** 7.729 người có vé, 1,04% lỗi, p95 giữ ghế 1,4 giây | **Không đạt:** 8.706 người có vé, 0,5% lỗi, p95 giữ ghế 695 ms |
+| 10.000 người chỉ chờ, 80% vào trước giờ mở bán | 0 lỗi, nhưng p95 poll 2,6 giây trong 30 giây đầu sau giờ mở bán | 0 lỗi, p95 poll lúc đó 2,0 giây |
+| **100.000 người** chờ, thêm 2.000 người mua show khác | **Không đạt:** 49,5% request lỗi, 64 trên 2.000 người mua có vé | **Không đạt:** 60% lỗi, 9 trên 2.000 (k6 cũng chiếm gần hết CPU) |
+
+- **Dữ liệu luôn đúng.** `check.sql` toàn số 0 và không container nào khởi động lại hay hết RAM ở mọi lượt, kể cả lúc quá tải nặng nhất.
+- Số người có vé ở các bài không đạt là mức tối thiểu: k6 bỏ cuộc ngay ở lỗi đầu tiên, còn khách thật sẽ thử lại. Đo thẳng vào nginx nên cũng không có cache của Cloudflare ([4.5](#45-cache-dữ-liệu-công-khai-ở-cdn)), vốn đỡ được trang show, trang sự kiện và sơ đồ ghế.
+
+**Chỗ nghẽn khi vượt 1.000 khách,** theo mức ảnh hưởng:
+1. **Hai process API.** Mỗi process Python chỉ dùng được khoảng một nhân, nên gấp 4 lần số CPU mà trần poll chỉ tăng 9%.
+2. **nginx biến "chậm" thành "sập".** Cú dồn làm đầy hàng đợi kết nối của uvicorn. nginx chờ kết nối quá 2 giây, và với `max_fails=1` thì một lần như vậy là đủ để coi API đó đã chết. Cả hai API "chết" thì mọi request nhận 503 ngay lập tức, dù API vẫn đang chạy: 338.000 dòng `no live upstreams` ở bài 100.000 người.
+3. **`Retry-After: 2`.** Người đang chờ poll mỗi 10 giây, nhưng 503 bảo họ quay lại sau 2 giây, đúng lúc đang quá tải.
+4. **Giây mở bán.** Mọi người vào sớm được hẹn poll lại trong cùng 3 giây: 8.000 người là 2.700 lượt mỗi giây, vượt trần.
+5. **Pool kết nối DB** cạn khi API quá tải: 503 sau 3 giây chờ, kể cả với webhook SePay (đối soát sẽ bù lại).
+6. **Worker** chạm 100% CPU ở khoảng 18 đơn mỗi giây. Vé ra chậm nhất 20 giây sau khi tiền về.
+7. **Sơ đồ ghế** 25.000 ghế nặng 3,4 MB mỗi lần tải: 10.000 khách kéo về 28 GB. Cần cache ở CDN và `/seats/status` ([6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế)).
+8. **Log** trên máy chỉ giữ được vài phút lúc cao điểm. Phải đẩy ra ngoài máy trước đợt bán lớn ([5.4](#54-số-liệu-và-bảng-theo-dõi)).
+
+Phần đã đủ nhanh: Redis xếp số cho 80.000 người vào sớm trong 102 ms. RAM mỗi API cao nhất 257 MB trên 768 MB.
+
+**Kiểm tra.**
+- [x] Mọi ngưỡng đạt ở cả ba lần.
+- [x] `check.sql` toàn số 0 ở cả ba lần.
+- [x] Không container nào khởi động lại.
+- [x] Bảng Evidence trong README có số đo, ngày đo, commit, cấu hình máy.
+
+**Đạt khi** bốn mục trên đúng. Nếu không đạt: làm 6.3, rồi đo lại. Khi có VPS production thì chạy lại bài 1.000 khách trên đó: nhân của VPS thường chậm hơn máy này.
 
 ### 6.3 Poll hàng chờ không đọc Postgres
 
@@ -2468,7 +2518,7 @@ EventHub là một sản phẩm thật khi:
 | Đại lượng | Công thức | 10.000 người | 30.000 người |
 | --- | --- | --- | --- |
 | Lượt poll mỗi giây | Số người chờ ÷ 10 (người ở xa poll mỗi 10 giây) | 1.000 | 3.000 |
-| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process ([6.3](#63-poll-hàng-chờ-không-đọc-postgres)) | 1 | 2, nếu VPS đạt một nửa số đo trên máy thử |
+| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 850 trên staging ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 2 | 4, chưa tính cú dồn ở giây mở bán |
 | Phút để mọi người vào hết | Số người ÷ tốc độ cho vào ÷ 60 | 8 phút với 20 người/giây | 25 phút với 20 người/giây |
 | Kết nối Postgres | Số process × `DB_POOL_SIZE` | Dưới 90 | Trên 90 thì cần [8.3](#83-pgbouncer-và-postgres-riêng) |
 | Email trong giờ đầu | Số đơn dự kiến ÷ 10 email mỗi giây | | 10.000 email mất khoảng 17 phút |
@@ -2870,7 +2920,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 ### D.6 Khôi phục dữ liệu
 
 1. Chọn thời điểm **ngay trước** sự cố. Ghi lại theo giờ UTC.
-2. Làm theo lệnh khôi phục ở [4.8](#48-sao-lưu-và-khôi-phục). Giữ nguyên volume cũ.
+2. Làm theo lệnh khôi phục ở [4.8](#48-sao-lưu-và-khôi-phục). Giữ volume dự phòng.
 3. Trước khi mở lại cho khách, chạy lệnh quét 48 giờ ở D.1. Tiền khách đã chuyển trong khoảng dữ liệu bị mất sẽ được ghi nhận lại từ SePay. Giao dịch của những đơn đã mất sẽ thành `UNMATCHED`.
 4. Với mỗi `UNMATCHED`, nội dung chuyển khoản vẫn có mã `EVH...`. Liên hệ khách để tạo lại đơn hoặc hoàn tiền.
 5. Chạy `check.sql`.
