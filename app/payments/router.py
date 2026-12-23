@@ -106,6 +106,7 @@ class Transfer(NamedTuple):
     content: str
     bank_reference: str
     payload: dict
+    ours: bool  # into BANK_ACCOUNT_NUMBER; SePay may report money into other accounts too
 
 
 def _bank_reference(code: str | None, date: str, content: str) -> str:
@@ -527,13 +528,23 @@ async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
 
 
 async def record_payment(session: AsyncSession, transfer: Transfer) -> str | None:
-    """Stores one SePay transfer and applies it. Returns None for a transfer already stored."""
+    """Stores one SePay transfer and applies it. Returns None if it changes nothing: one already
+    stored, or one into another account that is not for an order."""
     reference = _find_reference(transfer.content)
     order_id = reference and await session.scalar(
         select(Order.id).where(Order.payment_reference == reference)
     )
     if order_id is not None:
         await _lock_order(session, order_id)
+    elif not transfer.ours:
+        log.warning(
+            "SePay transaction %s went to another account; ignored", transfer.transaction_id
+        )
+        return None
+    problem = None
+    if not transfer.ours:
+        problem = "Paid into another account than BANK_ACCOUNT_NUMBER"
+        order_id = None
     # Stored before processing, in the same transaction. A repeat of the same transfer, by
     # SePay ID or by bank reference, hits a unique index and changes nothing (US-21).
     event_id = await session.scalar(
@@ -550,31 +561,45 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
         .returning(PaymentEvent.id)
     )
     if event_id is None:
-        # A transfer stored before, by its ID, or seen once through the webhook and once
-        # through the API, whose IDs differ. Unless the stored one paid another order: then a
-        # bank reused its reference for the same amount, and this money is recorded nowhere.
-        earlier = (
-            await session.execute(
-                select(PaymentEvent.order_id).where(
-                    PaymentEvent.provider == "sepay",
-                    PaymentEvent.bank_reference == transfer.bank_reference,
-                    PaymentEvent.amount == transfer.amount,
-                )
+        earlier = await session.scalar(
+            select(PaymentEvent)
+            .where(
+                PaymentEvent.provider == "sepay",
+                PaymentEvent.bank_reference == transfer.bank_reference,
+                PaymentEvent.amount == transfer.amount,
             )
-        ).first()
-        if earlier is not None and earlier.order_id != order_id:
+            .with_for_update()  # an admin may be resolving it
+        )
+        if earlier is None:
+            return None
+        if _find_reference(earlier.transfer_content) != reference:
+            # A bank reused its reference for the same amount: this money is recorded nowhere.
             log.error(
                 "SePay transaction %s was not recorded: an earlier transfer to another order has"
                 " its bank reference %r and amount. Check it by hand.",
                 transfer.transaction_id,
                 transfer.bank_reference,
             )
-        return None
+            return None
+        if order_id is None or earlier.order_id is not None or earlier.resolved_at is not None:
+            # The same transfer names the same order, whether SePay repeats it or reports it once
+            # through the webhook and once through the API, whose IDs differ.
+            return None
+        # Kept as paid into another account, until BANK_ACCOUNT_NUMBER was put right.
+        earlier.order_id, event_id = order_id, earlier.id
+    if problem:
+        log.error(
+            "SePay transaction %s is kept as UNMATCHED, for an admin to apply: %s",
+            transfer.transaction_id,
+            problem,
+        )
     outcome = "UNMATCHED" if order_id is None else await confirm_payment(session, order_id)
     if outcome == "DUPLICATE_PAYMENT":  # confirm_payment does not know this transfer's amount
         money_to_return(session, order_id, transfer.amount, outcome)
     await session.execute(
-        update(PaymentEvent).where(PaymentEvent.id == event_id).values(outcome=outcome)
+        update(PaymentEvent)
+        .where(PaymentEvent.id == event_id)
+        .values(outcome=outcome, resolution_note=problem)
     )
     return outcome
 
@@ -605,11 +630,7 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
         transfer = SepayTransfer.model_validate_json(body)
     except ValidationError as exc:
         raise validation_error("Webhook body is invalid.") from exc
-    ours = settings.bank_account_number in (transfer.accountNumber, transfer.subAccount)
-    if transfer.transferType == "in" and not ours:
-        # A webhook set to "all accounts" also reports money paid into other accounts.
-        log.warning("SePay transaction %s went to another account; ignored", transfer.id)
-    elif transfer.transferType == "in":
+    if transfer.transferType == "in":
         code, date = transfer.referenceCode, transfer.transactionDate
         outcome = await record_payment(
             session,
@@ -619,6 +640,7 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
                 transfer.content,
                 _bank_reference(code, date, transfer.content),
                 json.loads(body),
+                ours=settings.bank_account_number in (transfer.accountNumber, transfer.subAccount),
             ),
         )
         await session.commit()
@@ -652,8 +674,8 @@ _sepay_turn = asyncio.Lock()  # reconciliation and the sweep share that limit
 
 
 async def find_transfers(since: datetime) -> AsyncIterator[list[Transfer]]:
-    """Incoming transfers to our account since a time, from SePay's v2 transactions API. A page at
-    a time, so an error does not lose the pages before it."""
+    """Incoming transfers since a time, from SePay's v2 transactions API: into our account, or
+    naming an order. A page at a time, so an error does not lose the pages before it."""
     if not settings.sepay_api_token:
         log.warning("SEPAY_API_TOKEN is not set; reconciliation cannot check for transfers")
         return
@@ -687,12 +709,14 @@ async def find_transfers(since: datetime) -> AsyncIterator[list[Transfer]]:
                     continue
                 # Same rule as the webhook: the main account or its virtual account (#108).
                 ours = settings.bank_account_number in (t.account_number, t.va)
-                if ours and t.amount_in > 0:
-                    content = t.transaction_content
+                content = t.transaction_content
+                if t.amount_in > 0 and (ours or _find_reference(content)):
                     bank_reference = _bank_reference(
                         t.reference_number, t.transaction_date, content
                     )
-                    transfers.append(Transfer(t.id, t.amount_in, content, bank_reference, row))
+                    transfers.append(
+                        Transfer(t.id, t.amount_in, content, bank_reference, row, ours)
+                    )
             yield transfers
             # `or {}`: a key sent as null is there, so a default for a missing one does not help.
             pagination = (body.get("meta") or {}).get("pagination") or {}
@@ -721,6 +745,7 @@ async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
         stored = await session.execute(
             select(PaymentEvent.bank_reference, PaymentEvent.amount).where(
                 PaymentEvent.provider == "sepay",
+                PaymentEvent.order_id.is_not(None),  # the others may have found theirs by now
                 tuple_(PaymentEvent.bank_reference, PaymentEvent.amount).in_(
                     [(t.bank_reference, t.amount) for t in transfers]
                 ),

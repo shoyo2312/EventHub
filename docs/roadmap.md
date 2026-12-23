@@ -402,9 +402,9 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 | `per_page` | `100` (tối đa) |
 | `page` | tăng dần tới khi `meta.pagination.has_more` là `false` |
 
-   Nghỉ 0,4 giây sau mỗi trang, tính chung cho mọi việc đang hỏi SePay, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108).
+   Nghỉ 0,4 giây sau mỗi trang, tính chung cho mọi việc đang hỏi SePay, vì v2 cho tối đa 3 request mỗi giây cho mỗi IP. Kiểm tra từng giao dịch bằng model Pydantic; giao dịch nào không đọc được thì ghi log và bỏ qua, không làm hỏng cả trang. Chỉ lấy giao dịch có `BANK_ACCOUNT_NUMBER` trùng `account_number` hoặc `va`, giống luật của webhook (#108), và giao dịch vào tài khoản khác nhưng có mã đơn, để giữ lại cho admin.
 
-2. `_record_missing(since) -> tuple[int, bool]`: lấy từng trang, bỏ các giao dịch đã có `bank_reference` trong DB bằng **một** câu query mỗi trang, rồi ghi ngay từng giao dịch còn lại trong transaction riêng, có `try/except` riêng. SePay lỗi giữa chừng thì các trang trước đã được ghi.
+2. `_record_missing(since) -> tuple[int, bool]`: lấy từng trang, bỏ các giao dịch đã gắn vào đơn bằng **một** câu query mỗi trang, rồi ghi ngay từng giao dịch còn lại trong transaction riêng, có `try/except` riêng. SePay lỗi giữa chừng thì các trang trước đã được ghi.
 
 3. `sweep_transfers(hours=None) -> int`: gọi `_record_missing` từ 2 giờ trước lượt quét gần nhất chạy trọn; worker vừa khởi động thì từ 48 giờ trước. Worker chạy mỗi 10 phút. Hàm này bắt được tiền về muộn và tiền không khớp đơn nào mà webhook bị mất. Cần nhìn lại xa hơn 48 giờ thì chạy tay với `hours` ([D.1](#d1-api-không-trả-lời)).
 
@@ -1606,7 +1606,7 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 - Giao diện Cloudflare mới chỉ cho thêm route sau khi connector đã nối. Vì vậy chạy `docker compose up -d --no-deps cloudflared` sớm, ngay khi `.env` có `TUNNEL_TOKEN`; ba file `.env` còn lại chỉ cần tồn tại. Route là loại "Published application", Service `http://nginx:80`.
 - Tài khoản Zero Trust mới chưa có cách đăng nhập nào ngoài "Cloudflare": phải thêm One-time PIN ở Integrations → Identity providers. Ba đường dẫn Bypass (hai webhook và `/health/live`) nằm trong một app Access riêng; Access xét đường dẫn cụ thể nhất trước.
 - Gọi từ ngoài vào: ba đường dẫn Bypass tới được app; `/health/ready` và mọi đường dẫn ở `admin-staging` bị chuyển sang trang đăng nhập. Qua được Access thì app trả 401 vì chưa có token.
-- Webhook SePay (Test) lúc đầu nhận 200 nhưng app bỏ qua giao dịch ("went to another account"): `BANK_ACCOUNT_NUMBER` phải là số VA, như #95. Từ 20:39 tới khoảng 21:45 giờ Việt Nam, SePay báo "Connection timed out", dù từ nơi khác endpoint trả lời trong 0,1 giây; có một lần app đã trả 200 mà SePay vẫn ghi lỗi. Lỗi tự hết. `sweep_transfers` đã ghi bù đủ các giao dịch, và mục Security → Events chưa được xem.
+- Webhook SePay (Test) lúc đầu nhận 200 nhưng app bỏ qua giao dịch ("went to another account"): `BANK_ACCOUNT_NUMBER` phải là số VA, như #95. Từ 23/12/2026, giao dịch như vậy mà có mã đơn thì được giữ lại và báo lỗi (#108). Từ 20:39 tới khoảng 21:45 giờ Việt Nam, SePay báo "Connection timed out", dù từ nơi khác endpoint trả lời trong 0,1 giây; có một lần app đã trả 200 mà SePay vẫn ghi lỗi. Lỗi tự hết. `sweep_transfers` đã ghi bù đủ các giao dịch, và mục Security → Events chưa được xem.
 
 ### 4.5 Cache dữ liệu công khai ở CDN
 

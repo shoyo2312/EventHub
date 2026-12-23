@@ -110,7 +110,7 @@ async def start_show(show_id) -> None:
 def sepay(transaction_id, amount, content, bank_reference=None) -> payments.Transfer:
     """A transfer as SePay's transactions API reports it."""
     ref = bank_reference or f"FT{transaction_id}"
-    return payments.Transfer(str(transaction_id), amount, content, ref, {})
+    return payments.Transfer(str(transaction_id), amount, content, ref, {}, ours=True)
 
 
 def no_transfers(monkeypatch) -> None:
@@ -334,15 +334,75 @@ async def test_only_transfers_into_our_account_count(client, make_user, show):
     order = await checkout(client, h, show, seats[:1])
     reference = order["payment"]["reference"]
 
-    # A webhook set to "all accounts" also reports money paid into another account.
-    r = await webhook(client, order["total"], reference, account="9999999999")
-    assert r.json() == {"success": True}
-    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PENDING"
+    # A webhook set to "all accounts" also reports money that has nothing to do with us.
+    for content in ("tien nha thang 12", "EVHZZZZZZZ"):  # the second names no order there is
+        r = await webhook(client, order["total"], content, account="9999999999")
+        assert r.json() == {"success": True}
     assert await db(select(func.count()).select_from(PaymentEvent)) == 0
 
     # BIDV: the money lands in our virtual account, under another main account number.
     await webhook(client, order["total"], reference, account="9999999999", sub_account="0123456789")
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+
+
+def errors(caplog) -> list[str]:
+    """What Sentry would report."""
+    return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+
+async def test_an_orders_money_in_another_account_is_kept_and_reported(
+    client, make_user, published, monkeypatch, caplog
+):
+    """BANK_ACCOUNT_NUMBER with a mistake in it: customers pay, no order is ever confirmed, and
+    nothing said so (it happened on staging, roadmap 4.4)."""
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    (_, a), (_, b) = [await make_user() for _ in range(2)]
+    orders = [
+        await checkout(client, h, show, [seat]) for h, seat in zip((a, b), seats[:2], strict=True)
+    ]
+    amount, refs = orders[0]["total"], [o["payment"]["reference"] for o in orders]
+
+    # The first one's webhook comes twice. The second one's is lost, so only the API has it.
+    for _ in range(2):
+        r = await webhook(client, amount, refs[0], reference_code="FT1", account="9999999999")
+        assert r.json() == {"success": True}
+    rows = [
+        api_row(ref, amount, f"FT{n}") | {"id": f"api-{n}", "account_number": "9999999999"}
+        for n, ref in enumerate(refs, 1)
+    ]
+    sepay_answers(monkeypatch, {"data": rows})
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert ["BANK_ACCOUNT_NUMBER" in e for e in errors(caplog)] == [True, True]  # one each
+
+    async def flagged():
+        r = await client.get("/admin/payments", headers=admin_h)
+        return r.json()["items"]
+
+    kept = await flagged()
+    assert [(p["transfer_content"], p["outcome"]) for p in kept] == [
+        (ref, "UNMATCHED") for ref in refs
+    ]
+    assert all("BANK_ACCOUNT_NUMBER" in p["resolution_note"] for p in kept)
+    r = (await client.get(f"/orders/{orders[0]['id']}", headers=a)).json()
+    assert (r["status"], r["amount_received"]) == ("PENDING", 0)
+
+    # An admin returns the second one's money, and the setting is put right. The next sweep finds
+    # both transfers in our account: the first one counts now, the second one is over.
+    url = f"/admin/payments/{kept[1]['id']}/resolve"
+    await client.post(url, json={"note": "Returned"}, headers=admin_h)
+    monkeypatch.setattr(payments.settings, "bank_account_number", "9999999999")
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    # Had it been the other way round, it would be one transfer all the same.
+    await webhook(client, amount, refs[0], reference_code="FT1", account="0123456789")
+    for order, h, status in zip(orders, (a, b), ("PAID", "PENDING"), strict=True):
+        assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == status
+    assert await flagged() == []
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 2
+    assert await db(select(PaymentEvent.resolution_note).order_by(PaymentEvent.id).limit(1)) is None
+    assert len(errors(caplog)) == 2
 
 
 async def test_surplus_sells_the_seats_and_flags_only_the_surplus(client, make_user, published):
@@ -800,7 +860,7 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(
 
     async def same_transfer(since):
         uuid_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        yield [payments.Transfer(uuid_id, half, content, "FT26354ABC", {})]
+        yield [payments.Transfer(uuid_id, half, content, "FT26354ABC", {}, ours=True)]
 
     monkeypatch.setattr(payments, "find_transfers", same_transfer)
     await payments.reconcile_payments()
@@ -886,7 +946,12 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
     no_amount = row(3)
     del no_amount["amount_in"]
     pages = {
-        "1": [row(1), row(2, account_number="9999999999"), no_amount],
+        "1": [
+            row(1),
+            row(2, account_number="9999999999"),
+            row(5, account_number="9999999999", transaction_content="tien nha"),
+            no_amount,
+        ],
         # BIDV personal accounts receive through a virtual account
         "2": [row(4, account_number="19028745631", va="0123456789")],
     }
@@ -902,9 +967,12 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
     sepay_api(monkeypatch, answer)
     since = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     found = [page async for page in payments.find_transfers(since)]
-    assert [[(t.transaction_id[-1], t.amount, t.bank_reference) for t in p] for p in found] == [
-        [("1", 300_000, "FT26354000001")],
-        [("4", 300_000, "FT26354000004")],
+    assert [
+        [(t.transaction_id[-1], t.amount, t.bank_reference, t.ours) for t in page] for page in found
+    ] == [
+        # The second is not in our account, but it may name an order. The fifth names none.
+        [("1", 300_000, "FT26354000001", True), ("2", 300_000, "FT26354000002", False)],
+        [("4", 300_000, "FT26354000004", True)],
     ]
     assert [r.url.params["page"] for r in seen] == ["1", "2"]
     first = seen[0]

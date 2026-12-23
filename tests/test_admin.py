@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Event, Order, Outbox, Seat, Show, User
+from app.models import Event, Order, Outbox, PaymentEvent, Seat, Show, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map
@@ -80,6 +80,25 @@ async def test_resolving_an_applied_transfer_keeps_the_apply_note(client, make_u
     assert r.json()["resolution_note"] == (
         "Customer typed 0 for the last character\nReturned 1,000 VND"
     )
+
+
+async def test_applying_a_transfer_locks_its_order_first(client, make_user, published):
+    """A webhook locks the order, then meets the transfer stored earlier. An admin who took the
+    two the other way round could wait for it while it waits for them: one gets an error."""
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    ref = order["payment"]["reference"]
+    await webhook(client, order["total"], ref, account="9999999999")  # kept for an admin
+    [kept] = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+
+    async with stalled(f"SELECT 1 FROM orders WHERE id = '{order['id']}' FOR UPDATE"):
+        body = {"order_id": order["id"], "note": "The account is ours too"}
+        url = f"/admin/payments/{kept['id']}/apply"
+        applying = asyncio.create_task(client.post(url, json=body, headers=admin_h))
+        await blocked_or_done(applying, 1)
+        assert await db(select(PaymentEvent.id).with_for_update(nowait=True))  # not locked yet
+    assert (await applying).json()["outcome"] == "CONFIRMED"
 
 
 # ---------- venues ----------
