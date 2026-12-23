@@ -187,6 +187,7 @@ As a customer, I want to be let in when it is my turn so that I can hold seats.
 **US-32: Limit request rates**
 As the system, I want to limit how often each user can call sensitive endpoints so that bots cannot flood the booking flow.
 - Seat hold requests are limited per user (for example, 10 per minute).
+- A customer who keeps seats of a show as long as 3 full holds within an hour, without paying, waits 15 minutes before holding seats of that show again. The time kept is what counts, not the number of holds, so a customer who changes seats (US-12) is not made to wait.
 - In production, one address can open only so many public pages a second. The limit is high, because a school or a mobile network can share one address.
 - Failed logins are limited per account and IP, per IP, and per account. Successful logins are not counted, so customers sharing one IP are not blocked when a sale opens.
 - Guessing an account's password from one IP does not lock its owner out on another IP.

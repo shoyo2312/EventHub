@@ -2017,7 +2017,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 | `http_request_seconds` | Histogram | `method`, `route` (mẫu đường dẫn, không phải URL thật), `status` |
 | `worker_job_last_success_timestamp_seconds` | Gauge | `job` |
 | `payments_total` | Counter | `outcome` |
-| `holds_total` | Counter | `result`: `ok`, `seat_unavailable`, `limit`, `not_admitted` |
+| `holds_total` | Counter | `result`: `ok`, `seat_unavailable`, `limit`, `not_admitted`, `unpaid_holds` |
 | `outbox_pending`, `outbox_failed`, `orders_flagged`, `payments_flagged` | Gauge | Worker cập nhật mỗi phút |
 | `sales_invariant_violations` | Gauge | `check`: từng dòng trong [C.8](#c8-kiểm-tra-dữ-liệu) |
 

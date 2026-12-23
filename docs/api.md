@@ -625,6 +625,7 @@ Headers: `Idempotency-Key` (required), `Admission-Token` (when the show uses the
 | Waiting room on, no valid admission token | `403 NOT_ADMITTED` |
 | Before the show's `sale_starts_at` | `409 INVALID_STATE` |
 | Too many requests from this user (more than 10 per minute, any outcome) | `429 RATE_LIMITED` with `Retry-After` |
+| Seats of this show kept as long as 3 full holds (30 minutes) within an hour and never paid for | `429 RATE_LIMITED` with `Retry-After`: 15 minutes from when the last of them ended. Each hold counts for as long as it was kept, 10 minutes at most even with a checkout, so releasing a hold to pick other seats costs next to nothing |
 | Same `Idempotency-Key` as an earlier hold | The original `201` response if `show_id` and the set of seats match (in any order), otherwise `422 VALIDATION_ERROR` |
 
 `estimated_total` uses current prices. The amount to pay is fixed at checkout.

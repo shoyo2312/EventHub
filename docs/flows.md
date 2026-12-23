@@ -77,6 +77,7 @@ Notes:
 - `HELD` and `PAYING` are the active states. The partial unique index on `holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` guarantees at most one active hold per customer per show.
 - The cleanup job only touches `HELD`. Only reconciliation can expire a `PAYING` hold, because the customer may already have paid.
 - The 8-ticket limit counts `HELD`, `PAYING` and `CONFIRMED` holds.
+- `EXPIRED` and `RELEASED` holds of the last hour decide whether the customer has to wait before the next one (US-32). Each counts from `created_at` to the earlier of `updated_at` and `expires_at`, 10 minutes at most. From 30 minutes on, `POST /holds` answers 429 until 15 minutes after the last one ended.
 
 ---
 

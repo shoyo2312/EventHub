@@ -1,5 +1,6 @@
 """Seat holds: US-10 hold, US-11 ticket limit, US-12 release, US-13 expiry."""
 
+import math
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,10 @@ HOLD_MINUTES = 10
 TICKET_LIMIT = 8
 EXPIRE_BATCH = 1000
 HOLDS_PER_MINUTE = 10  # US-32
+# US-32: seats kept this many times within an hour, and never paid for, make the customer wait.
+UNPAID_HOLDS = 3
+UNPAID_WINDOW = timedelta(hours=1)
+UNPAID_WAIT = timedelta(minutes=15)
 
 router = APIRouter(tags=["booking"])
 
@@ -150,10 +155,45 @@ async def _hold_rate_limit(user_id: uuid.UUID = Depends(token_user_id)) -> None:
     await rate_limit(f"holds:{user_id}", HOLDS_PER_MINUTE, 60)
 
 
+async def _limit_unpaid_holds(
+    session: AsyncSession, user_id: uuid.UUID, show_id: uuid.UUID
+) -> None:
+    """Keeps one customer from holding seats off sale again and again without paying (#83).
+
+    Time is what counts, one hold being HOLD_MINUTES at most: releasing a hold is how customers
+    change seats (US-12), so a few short ones cost nothing, and dropping each hold just before it
+    expires does not get around this."""
+    full = timedelta(minutes=HOLD_MINUTES)
+    ended = func.least(Hold.updated_at, Hold.expires_at)  # the worker may expire it later
+    kept, wait = (
+        await session.execute(
+            select(
+                func.sum(func.least(ended - Hold.created_at, full)),
+                func.extract("epoch", func.max(ended) + UNPAID_WAIT - func.now()),
+            ).where(
+                Hold.user_id == user_id,
+                Hold.show_id == show_id,
+                Hold.status.in_(("EXPIRED", "RELEASED")),
+                ended > func.now() - UNPAID_WINDOW,
+            )
+        )
+    ).one()
+    # Half a minute less than three full holds: the app's clock and PostgreSQL's differ a little.
+    if kept and kept > UNPAID_HOLDS * full - timedelta(seconds=30) and wait > 0:
+        raise AppError(
+            429,
+            "RATE_LIMITED",
+            "You kept seats for this show several times without paying."
+            f" Try again in {math.ceil(wait / 60)} minutes.",
+            headers={"Retry-After": str(math.ceil(wait))},
+        )
+
+
 _HOLD_RESULTS = {
     "SEAT_UNAVAILABLE": "seat_unavailable",
     "PURCHASE_LIMIT_EXCEEDED": "limit",
     "NOT_ADMITTED": "not_admitted",
+    "RATE_LIMITED": "unpaid_holds",  # the limit per minute answers before this is counted
 }
 
 
@@ -220,6 +260,7 @@ async def create_hold(
             "You already have an active hold for this show. Release it first.",
             {"hold_id": str(active)},
         )
+    await _limit_unpaid_holds(session, user.id, show.id)
 
     taken = await session.scalar(
         select(func.coalesce(func.sum(Hold.qty), 0)).where(
