@@ -4,7 +4,7 @@ import asyncio
 import secrets
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
@@ -67,6 +67,10 @@ router = APIRouter(tags=["catalog"])
 organizer = require_role("organizer")
 
 EDITABLE = ("DRAFT", "REJECTED")
+# A show outside these has a mistyped year. The years 1 and 9999 cannot even be shown in local
+# time: every list with such a show would fail.
+MAX_AHEAD = timedelta(days=5 * 365)
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_POSTER_BYTES = 5 * 1024 * 1024
 POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
@@ -155,7 +159,7 @@ class ShowIn(BaseModel):
     # On unless turned off: an organizer who forgets it gets a waiting room, not thousands of
     # customers racing for seats at once. A small show's queue lets everyone straight in.
     queue_enabled: bool = True
-    sale_starts_at: AwareDatetime | None = None
+    sale_starts_at: AwareDatetime | None = Field(default=None, ge=EPOCH)
     categories: list[CategoryIn] = Field(min_length=1, max_length=20)
 
 
@@ -163,7 +167,7 @@ class ShowPatch(BaseModel):
     starts_at: AwareDatetime | None = None
     queue_enabled: bool | None = None
     # Sending null clears it: on sale right away.
-    sale_starts_at: AwareDatetime | None = None
+    sale_starts_at: AwareDatetime | None = Field(default=None, ge=EPOCH)
 
 
 class CategoryPatch(BaseModel):
@@ -323,9 +327,11 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
 
 
 def _future(starts_at: datetime) -> None:
-    if starts_at <= datetime.now(UTC):
+    now = datetime.now(UTC)
+    if not now < starts_at < now + MAX_AHEAD:
         raise validation_error(
-            "Show must start in the future.", [{"loc": ["body", "starts_at"], "message": "past"}]
+            "Show must start in the future, within 5 years.",
+            [{"loc": ["body", "starts_at"], "message": "past or too far ahead"}],
         )
 
 

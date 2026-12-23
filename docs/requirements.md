@@ -51,6 +51,7 @@ As an organizer, I want to create an event with its shows, venue, ticket categor
 - A new event starts as `DRAFT` and is not visible to customers.
 - The organizer can edit only their own events (403 otherwise).
 - Seats are generated from the venue's seat map, each assigned to a ticket category.
+- A show starts in the future, within 5 years, so a mistyped year is refused.
 - A show that has any `PAID` order or invited guest cannot be deleted (409 `SHOW_HAS_SALES`). Only an admin can cancel it.
 - An admin creates the venues, with at most 100,000 seats each. A venue no show uses can be deleted, so one entered wrong is deleted and created again.
 

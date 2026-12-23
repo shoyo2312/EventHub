@@ -71,7 +71,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 43 | Upload file hàng GB | ✅ nginx dừng request ngay khi vượt giới hạn: 6 MB cho poster, 64 KB cho mọi đường dẫn khác, 1 MB ở tên miền admin. Khách nhận 413 `FILE_TOO_LARGE`. Ở dev không có nginx, app vẫn nhận hết body rồi mới trả 422 | — |
 | 44 | Gửi duyệt sự kiện không có show nào | ✅ 409. (đã sửa) Gửi duyệt và thêm hay xoá show của cùng sự kiện chạy lần lượt. Show duy nhất bị xoá đúng lúc gửi duyệt thì gửi duyệt nhận 409, và admin luôn duyệt đúng những show họ thấy | — |
 | 45 | Thêm show vào sự kiện đã publish | ✅ 409 | — |
-| 46 | Show có giờ bắt đầu trong quá khứ | ✅ 422 | — |
+| 46 | Show có giờ bắt đầu trong quá khứ, hoặc gõ nhầm năm | ✅ 422. (đã sửa) Giờ diễn phải trong vòng 5 năm tới. Trước đó, một show năm 9999 làm `GET /shows` trả 500 cho mọi người | — |
 | 47 | Một khu ghế của venue không thuộc hạng vé nào, thuộc hai hạng, hoặc không tồn tại | ✅ 422, kèm danh sách khu của venue | — |
 | 48 | Hai hạng vé trùng tên | ✅ 422 | — |
 | 49 | Đổi giờ diễn của show **đã publish và đã bán vé** | ✅ Show đã có đơn `PAID` thì organizer nhận 409. Chỉ admin đổi được bằng `PATCH /admin/shows/{id}`, có ghi nhật ký, và mọi người có vé (cả khách mời) nhận email `ShowChanged`. (đã sửa) Đơn đang chờ tiền (`PENDING`) và đơn chuyển thiếu (`NEEDS_REVIEW`) cũng được tính như vậy | Đơn đã `EXPIRED` mà khách chuyển tiền sau khi show đổi giờ thì không có email báo đổi; email vé ghi giờ mới |

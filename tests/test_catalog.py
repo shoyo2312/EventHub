@@ -431,6 +431,35 @@ async def test_list_times_are_rounded_down_to_the_minute(client, published, monk
     assert len(queries) == 1, queries
 
 
+async def test_a_mistyped_year_is_refused(client, published):
+    """The year 9999 cannot be shown in Vietnam time: one such show made GET /shows fail for
+    everybody. Nor can the year 1, which is how some clients write "no time"."""
+    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+    venue = await make_venue(client, admin_h, name="Second Hall")
+    event_id, [draft] = await make_event(client, org_h, venue["id"])
+    new = {"venue_id": venue["id"], "starts_at": in_days(30), "categories": CATEGORIES}
+
+    async def refused(field, when):
+        change = {field: when}
+        answers = [
+            await client.post(f"/events/{event_id}/shows", json=new | change, headers=org_h),
+            await client.patch(f"/shows/{draft['id']}", json=change, headers=org_h),
+        ]
+        if field == "starts_at":
+            answers.append(await client.patch(f"/admin/shows/{show}", json=change, headers=admin_h))
+        for r in answers:
+            assert r.status_code == 422, r.text
+            assert [f["loc"] for f in r.json()["error"]["details"]["fields"]] == [["body", field]]
+
+    await refused("starts_at", in_days(6 * 365))
+    await refused("starts_at", "9999-12-31T23:00:00Z")
+    await refused("sale_starts_at", "0001-01-01T00:00:00Z")
+
+    far = {"starts_at": in_days(4 * 365)}
+    assert (await client.patch(f"/shows/{show}", json=far, headers=org_h)).status_code == 200
+    assert (await client.get("/shows")).status_code == 200
+
+
 async def test_a_city_longer_than_any_venues_is_refused(client):
     assert (await client.get("/shows", params={"city": "x" * 100})).status_code == 200
     assert (await client.get("/shows", params={"city": "x" * 101})).status_code == 422
