@@ -576,7 +576,7 @@ Joins the queue. Calling it again returns the same number. Customers who join be
 { "status": "WAITING", "position": 4120, "poll_after_ms": 5000 }
 ```
 
-Before on-sale time `position` is left out, since numbers are not drawn yet, and `poll_after_ms` is the time left plus up to 3 seconds at random, so that early joiners do not all poll at the same second. Their numbers are drawn together, so polling a little later costs no place. After on-sale time `poll_after_ms` is about half the expected wait. Either way it is between 1 and 10 seconds.
+Before on-sale time `position` is left out, since numbers are not drawn yet, and `poll_after_ms` is one minute, or in the last minute the time left. Early joiners then poll one after another in the order they joined, 1,500 a second, so for a crowd it is a little more: 7 seconds for the last of 10,000. Their numbers are drawn together at random, so polling a little later costs no place. After on-sale time `poll_after_ms` is about half the expected wait, between 1 second and 1 minute. A customer far back therefore sees `position` change only once a minute; a page can count down in between, by `QUEUE_ADMIT_PER_SECOND` at most.
 
 ```json
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }

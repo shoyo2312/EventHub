@@ -18,7 +18,7 @@ Các con số tải dưới đây là **ước tính từ code**. Ngày 21/12/20
 
 | Luồng | Ai gọi, bao lâu một lần | Ước tính | Hiện tại chạm vào đâu |
 | --- | --- | --- | --- |
-| Poll vị trí hàng chờ (`GET /queue/{token}`) | Mọi người đang chờ, mỗi 1–10 giây (`_clamp_ms`) | 3.000–30.000 req/s | Mỗi lần gồm 2 query Postgres (`users`, `shows`) và 1 script Lua trên Redis. Tổng cộng **6.000–60.000 query/s vào Postgres** |
+| Poll vị trí hàng chờ (`GET /queue/{token}`) | Mọi người đang chờ, mỗi 1–10 giây (`_clamp_ms`; từ 23/12/2026 là 1–60 giây, tức khoảng 700 req/s, tối đa 1.500 ở phút mở bán) | 3.000–30.000 req/s | Mỗi lần gồm 2 query Postgres (`users`, `shows`) và 1 script Lua trên Redis. Tổng cộng **6.000–60.000 query/s vào Postgres** |
 | Trang show, sơ đồ ghế | Mọi người, tải lại liên tục quanh giờ mở bán | Vài nghìn req/s | Cache Redis 2 giây (`cache_ttl_seconds`). Header cho CDN đã có; tới khi bật Cloudflare thì mọi request vẫn đi tới app |
 | Đăng nhập | Token sống 1 giờ (`jwt_expires_seconds`), nên phần lớn khách đăng nhập trong vài phút trước giờ mở bán | 30–250 lần/s | argon2 tốn khoảng 19 ms CPU và **64 MiB RAM** mỗi lần (đo trên máy dev) |
 | Giữ ghế, tạo đơn | Chỉ người đã được cho vào | `queue_admit_per_second` (mặc định 20) người/s × vài request, tức dưới 100 req/s | Postgres: khoá ghế theo thứ tự, advisory lock theo cặp (khách, show) |

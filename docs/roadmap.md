@@ -2279,7 +2279,23 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 - **Danh sách show** đếm lại 198.000 ghế của 22 show, có câu mất 1,2 giây, và chiếm hết kết nối DB: 470 lượt vào hàng nhận 503 trong một giây. Đã sửa (`9033f1b`); trên máy dev với 2 CPU, lỗi giảm từ 0,82% xuống 0,01%. Chưa đo trên staging.
 - **`uvloop` chỉ nhận một kết nối mới mỗi vòng lặp.** Khi API bận, kết nối nằm chờ trong kernel: 876 request chờ đủ 30 giây mà Python chưa thấy. Vẫn giữ `uvloop`: đổi sang vòng lặp chuẩn thì hết treo, nhưng lỗi trên 2 CPU tăng từ 0,05% lên 3,43%, và từ 0,01% lên 2,34% khi đã sửa `GET /shows`.
 - **100.000 người** là bài toán của lượt poll. `poll_after_ms` tối đa 10 giây, nên họ tạo 10.000 lượt mỗi giây, gấp bốn lần trần. Bốn API chạy hết CPU từ khi mới có khoảng 25.000 người vào. Sau đó k6 cũng dùng hết tám luồng của nó, nên số giây chờ ở bài này không chính xác; muốn đo đúng phải có máy riêng cho k6.
-- Còn lại: hai lượt nữa của bài 10.000 khách với bản có đủ các sửa đổi, chỗ nghẽn 4, 6, 7 và 8.
+- Còn lại: hai lượt nữa của bài 10.000 khách và đo lại bài 100.000 người với bản có đủ các sửa đổi; chỗ nghẽn 6, 7 và 8.
+
+**Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
+- Người ở xa poll mỗi 60 giây thay vì 10 giây. Người gần tới lượt vẫn poll thường xuyên như cũ, vì nhịp là một nửa thời gian còn phải chờ. Đổi lại, người ở xa thấy vị trí của mình cập nhật chậm hơn.
+- Người vào trước giờ mở bán poll lần lượt theo thứ tự lúc vào, 1.500 người mỗi giây, thay vì tất cả trong cùng 3 giây. Số thứ tự vẫn rút ngẫu nhiên. Người cuối trong 10.000 người biết vị trí sau 7 giây.
+- Bản đầu giãn theo số người **đang** chờ lúc poll. Đo thì thấy chưa đủ: ai vào khi hàng còn ngắn chỉ được giãn 3 giây, nên giây cao điểm vẫn là 5.628 request.
+- Thứ tự đó nằm ở khoá Redis mới, `queue:{show}:early`. Lúc deploy bản này, ai đang chờ một show **chưa** mở bán phải vào hàng lại.
+
+Đo trên máy dev, 40.000 người chờ (33.000 vào trong 50 giây trước giờ mở bán, 7.000 trong 10 giây sau), bốn API trên 4 CPU, mỗi bản một lượt:
+
+| | Trước | Sau |
+| --- | --- | --- |
+| Request lỗi | 0,95% | 0% |
+| Không vào được hàng | 254 người | 0 |
+| p95 poll trong 30 giây đầu | 5,97 giây | 5 ms |
+| Tổng số request | 437.533 | 142.477 |
+| Giây cao điểm | 7.328 request | 2.938 request |
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
@@ -2322,8 +2338,8 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
 
 **21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
-- Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây, dài hơn 10 giây tối đa giữa hai lượt poll, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
-- Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Nay hẹn thêm 0 tới 3 giây ngẫu nhiên (`test_early_joiners_do_not_all_poll_at_on_sale_time`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
+- Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây. Người gần tới lượt poll thường xuyên hơn thế, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
+- Người vào hàng trước giờ mở bán đều được hẹn poll lại đúng giây mở bán. Lúc đó hẹn thêm 0 tới 3 giây ngẫu nhiên; từ 23/12/2026 họ poll lần lượt, 1.500 người mỗi giây (`test_early_joiners_poll_one_after_another_once_the_sale_opens`). Số của họ được rút cùng một lúc, nên poll muộn vài giây không mất chỗ.
 
 Cùng ngày: DB bận thì lượt poll dùng tạm thông tin show đã có (`test_polls_go_on_with_the_old_copy_of_the_show_while_postgresql_is_busy`). Trước đó, khi bản trong RAM hết hạn, mọi lượt poll của process xếp hàng chờ một lượt đọc DB. Lượt đó lỗi thì không lưu gì, nên từng lượt sau lần lượt đọc lại và đều nhận 503. Nay một lượt đọc, các lượt khác trả ngay từ bản cũ. Đọc lỗi thì giữ bản cũ thêm `CACHE_TTL_SECONDS`. Chỉ khi chưa từng có bản nào thì mới trả lỗi.
 
@@ -2578,8 +2594,8 @@ EventHub là một sản phẩm thật khi:
 
 | Đại lượng | Công thức | 10.000 người | 30.000 người |
 | --- | --- | --- | --- |
-| Lượt poll mỗi giây | Số người chờ ÷ 10 (người ở xa poll mỗi 10 giây) | 1.000 | 3.000 |
-| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 850 trên staging ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 2 | 4, chưa tính cú dồn ở giây mở bán. Đang chạy 4 |
+| Lượt poll mỗi giây | Số người chờ ÷ 60 (người ở xa poll mỗi phút), cộng khoảng 200 của những người gần tới lượt | 370 | 700 |
+| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 600 trên staging với bốn bản ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 1 | 2, và 3 ở phút mở bán (tối đa 1.500 lượt mỗi giây của người vào sớm). Đang chạy 4 |
 | Phút để mọi người vào hết | Số người ÷ tốc độ cho vào ÷ 60 | 8 phút với 20 người/giây | 25 phút với 20 người/giây |
 | Kết nối Postgres | Số process × `DB_POOL_SIZE` | 75: bốn API và worker, mỗi process 15 | Trên 90 thì cần [8.3](#83-pgbouncer-và-postgres-riêng) |
 | Email trong giờ đầu | Số đơn dự kiến ÷ 10 email mỗi giây | | 10.000 email mất khoảng 17 phút |

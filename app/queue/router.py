@@ -28,19 +28,24 @@ from app.models import Event, Show, User
 from app.schemas import LocalDatetime
 
 ADMISSION_MINUTES = 10
-EARLY_POLL_SPREAD_MS = 3000
+MAX_POLL_MS = 60_000
+# When a sale opens, those who joined early poll one after another, this many a second. Four API
+# processes answered 2,500 on staging, and others join and poll meanwhile.
+# ponytail: a constant, make it a setting when the number of API processes changes.
+EARLY_POLLS_PER_SECOND = 1500
 # Its own key, so a queue or admission token can never pass as an access token.
 _KEY = settings.jwt_secret + ":waiting-room"
 
 router = APIRouter(tags=["queue"])
 log = logging.getLogger("eventhub")
 
-# KEYS: num (hash user -> number), pre (set of users who joined before on-sale), seq (last
-# number given out; exists once the sale is open), serving (float), last (time serving was
-# moved), admitted (hash user -> admission time).
+# KEYS: num (hash user -> number), early (hash user -> how many joined before them, for those who
+# joined before on-sale), seq (last number given out; exists once the sale is open), serving
+# (float), last (time serving was moved), admitted (hash user -> admission time).
 # ARGV: rate, due ('1' once on-sale time has passed), seed, user, admission seconds, expire at.
 _PRELUDE = """
-local num, pre, seq, serving, last, admitted = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6]
+local num, early, seq = KEYS[1], KEYS[2], KEYS[3]
+local serving, last, admitted = KEYS[4], KEYS[5], KEYS[6]
 local rate, due, user, window = tonumber(ARGV[1]), ARGV[2] == '1', ARGV[4], tonumber(ARGV[5])
 local t = redis.call('TIME')
 local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
@@ -54,7 +59,7 @@ end
 -- At on-sale time, everyone who joined early gets numbers 1..n in random order, once.
 local function open()
   if redis.call('EXISTS', seq) == 1 then return end
-  local users = redis.call('SMEMBERS', pre)
+  local users = redis.call('HKEYS', early)
   math.randomseed(tonumber(ARGV[3]))
   for i = #users, 2, -1 do
     local j = math.random(i)
@@ -63,13 +68,14 @@ local function open()
   for i, u in ipairs(users) do redis.call('HSET', num, u, i) end
   redis.call('SET', seq, #users)
   redis.call('SET', last, tostring(now))
-  redis.call('DEL', pre)
+  redis.call('DEL', early)
 end
 
 -- Moves serving forward at `rate` per second, never past the last number given out, so a
 -- burst of joiners after a quiet spell is still let in at the fixed rate. Counts at most 15
--- seconds since the last move, more than the 10 a client waits between polls: after an outage
--- nobody could poll through, that many are let in at once, not everyone due meanwhile.
+-- seconds since the last move: after an outage nobody could poll through, that many are let in
+-- at once, not everyone due meanwhile. Customers near the front poll more often than that; only
+-- a queue that nearly everyone has left, with nobody near the front, moves slower than `rate`.
 local function advance()
   local s = tonumber(redis.call('GET', serving) or '0')
   local l = tonumber(redis.call('GET', last) or tostring(now))
@@ -94,7 +100,7 @@ if n then
   redis.call('HDEL', admitted, user)
 end
 if redis.call('EXISTS', seq) == 0 then
-  redis.call('SADD', pre, user)
+  redis.call('HSETNX', early, user, redis.call('HLEN', early))
   return done(nil)
 end
 advance()
@@ -104,15 +110,15 @@ return done(n)
 """
 )
 
-# Returns {} if not in the queue, {0} while waiting for on-sale time, {number, serving} while
-# waiting, or {number, serving, admitted_at} once admitted.
+# Returns {} if not in the queue, {how many joined before them} while waiting for on-sale time,
+# {number, serving} while waiting, or {number, serving, admitted_at} once admitted.
 _STATUS = redis_client.register_script(
     _PRELUDE
     + """
 local n = redis.call('HGET', num, user)
 if not n then
-  if redis.call('SISMEMBER', pre, user) == 1 then return {0} end
-  return {}
+  local before = redis.call('HGET', early, user)
+  return before and {tonumber(before)} or {}
 end
 n = tonumber(n)
 local s = math.floor(advance())
@@ -142,14 +148,14 @@ class StatusOut(BaseModel):
 
 
 def _keys(show_id: uuid.UUID) -> list[str]:
-    names = ("num", "pre", "seq", "serving", "last", "admitted")
+    names = ("num", "early", "seq", "serving", "last", "admitted")
     return [f"queue:{show_id}:{name}" for name in names]
 
 
 async def queue_joined(show_id: uuid.UUID) -> int:
     """Customers who joined the show's waiting room, until its keys expire a day after the show."""
-    num, pre = _keys(show_id)[:2]  # numbered, and waiting for on-sale time to be numbered
-    return await redis_client.hlen(num) + await redis_client.scard(pre)
+    num, early = _keys(show_id)[:2]  # numbered, and waiting for on-sale time to be numbered
+    return await redis_client.hlen(num) + await redis_client.hlen(early)
 
 
 def _args(show: Show, user_id: uuid.UUID) -> list:
@@ -275,7 +281,7 @@ def _open(show: Show | None) -> Show:
 
 
 def _clamp_ms(ms: float) -> int:
-    return int(min(10_000, max(1_000, ms)))
+    return int(min(MAX_POLL_MS, max(1_000, ms)))
 
 
 @router.post("/shows/{show_id}/queue")
@@ -306,11 +312,13 @@ async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user
     if not result:  # Redis lost the queue, or it expired with the show: join again.
         raise not_found("Queue entry")
     if len(result) == 1:  # joined early, numbers are drawn at on-sale time
-        until_sale = (show.sale_starts_at - datetime.now(UTC)).total_seconds()
-        # Up to 3 seconds late, at random: else everyone who joined early polls at the very same
-        # second. Numbers are drawn for all of them at once, so polling later costs no place.
-        wait_ms = until_sale * 1000 + secrets.randbelow(EARLY_POLL_SPREAD_MS)
-        return StatusOut(status="WAITING", poll_after_ms=_clamp_ms(wait_ms))
+        wait_ms = (show.sale_starts_at - datetime.now(UTC)).total_seconds() * 1000
+        if wait_ms > MAX_POLL_MS:
+            return StatusOut(status="WAITING", poll_after_ms=MAX_POLL_MS)
+        # In turn: else everyone who joined early polls at the very same second. Numbers are drawn
+        # for all of them at once, so polling later costs no place.
+        turn_ms = int(result[0]) * 1000 / EARLY_POLLS_PER_SECOND
+        return StatusOut(status="WAITING", poll_after_ms=int(max(1_000, wait_ms) + turn_ms))
     if len(result) == 2:
         position = int(result[0]) - int(result[1])
         # About half the expected wait: often enough to notice the turn, no more.

@@ -85,7 +85,7 @@ async def test_early_joiners_are_shuffled_at_on_sale_time(client, make_user, que
         joined = await _join(client, h, queued)
         assert joined["number"] is None
     status = await _status(client, users[-1], joined["queue_token"])
-    assert status == {"status": "WAITING", "poll_after_ms": 10_000}
+    assert status == {"status": "WAITING", "poll_after_ms": 60_000}
 
     # Holding before on-sale time is refused, queue or not.
     await _set_show(queued, queue_enabled=False)
@@ -152,13 +152,35 @@ async def test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once(
     assert (await _status(client, users[15], tokens[15]))["position"] == 1  # 15 let in, not 16
 
 
-async def test_early_joiners_do_not_all_poll_at_on_sale_time(client, make_user, queued):
-    await _set_show(queued, sale_starts_at=datetime.now(UTC) + timedelta(seconds=5))
+async def test_early_joiners_poll_one_after_another_once_the_sale_opens(
+    client, make_user, queued, monkeypatch
+):
+    monkeypatch.setattr(queue_router, "EARLY_POLLS_PER_SECOND", 0.1)  # one every 10 seconds
+    await _set_show(queued, sale_starts_at=datetime.now(UTC) + timedelta(seconds=50))
+    users = [(await make_user())[1] for _ in range(3)]
+    for h in users:
+        await _join(client, h, queued)
+    # Joining again, as a page does when reloaded, keeps the turn.
+    tokens = [(await _join(client, h, queued))["queue_token"] for h in users]
+    waits = [
+        (await _status(client, h, t))["poll_after_ms"] for h, t in zip(users, tokens, strict=True)
+    ]
+    assert waits == pytest.approx([50_000, 60_000, 70_000], abs=2_000)
+
+
+@pytest.mark.parametrize(("ahead", "poll_after_ms"), [(199, 5_000), (50_000, 60_000)])
+async def test_the_further_back_the_less_often_you_poll(
+    client, make_user, queued, monkeypatch, ahead, poll_after_ms
+):
+    monkeypatch.setattr(settings, "queue_admit_per_second", 20)
+    await redis_client.set(f"queue:{queued}:seq", ahead)
     _, h = await make_user()
     token = (await _join(client, h, queued))["queue_token"]
-    waits = [(await _status(client, h, token))["poll_after_ms"] for _ in range(20)]
-    assert 4_000 <= min(waits) and max(waits) <= 8_000
-    assert max(waits) - min(waits) > 1_000  # spread over 3 seconds after on-sale time
+    await redis_client.set(f"queue:{queued}:serving", 0)
+    await _rewind_queue(queued, 0)
+    status = await _status(client, h, token)
+    assert status["position"] == pytest.approx(ahead + 1, abs=5)  # some come in meanwhile
+    assert status["poll_after_ms"] == pytest.approx(poll_after_ms, abs=150)
 
 
 async def test_used_up_admission_sends_you_to_the_back(client, make_user, queued, monkeypatch):
