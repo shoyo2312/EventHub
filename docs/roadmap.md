@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -226,7 +226,7 @@ Giá tra ngày 13/12/2026, hãy kiểm tra lại trước khi đăng ký. Nguồ
 
 | Khoản | Khi ra mắt | Ghi chú |
 | --- | --- | --- |
-| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc cần 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
+| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc nên có 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
 | VPS staging, 2 vCPU / 4 GB | 24 USD hoặc 26,99 EUR | Tắt khi không dùng để tiết kiệm |
 | Cloudflare (DNS, Tunnel, WAF, cache, Turnstile) | 0 | Gói Free: 10 luật cache, 5 luật WAF, 1 luật giới hạn tần suất |
 | Cloudflare R2 | Khoảng 0 | Miễn phí 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng, không tính phí tải ra |
@@ -2283,9 +2283,10 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 
 **Đo lại trên staging, đêm 24/12/2026**, commit `305b7a4` (đủ các bản sửa), bốn API trên 8 luồng (4 nhân thật):
 - **10.000 khách tới trong 5 giây: đạt cả ba lượt.** Mỗi lượt 10.000 người có vé, 0 lỗi trên khoảng 203.000 request. Lượt tệ nhất: p95 giữ ghế 122 ms, tạo đơn 66 ms, webhook 73 ms, poll 154 ms, sơ đồ ghế 166 ms.
+- **Cùng bài đó trên 4 luồng (2 nhân thật): đạt, nhưng sát ngưỡng** (một lượt). 10.000 người có vé, 0 lỗi, p95 giữ ghế 407 ms, poll 496 ms; trước các bản sửa là 9.084 người và 2,2 giây. Vài khách vẫn chờ tới 20 giây.
 - **100.000 người chờ, thêm 2.000 người mua show khác: chưa đạt** (một lượt). Lỗi 0,69% (trước là 13,3%), 98,4% vào được hàng (trước là 86%), p95 poll trước giờ mở bán 4 ms, trong 30 giây đầu 4 giây. Nhóm mua: 1.616 người có vé, 1,36% lỗi, p95 giữ ghế 1,9 giây. Lần này k6 còn dư CPU.
 - Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nghi do mỗi process chỉ được mở 1.024 file; chưa chứng minh.
-- `check.sql` toàn số 0, không container nào khởi động lại ở cả bốn lượt.
+- `check.sql` toàn số 0, không container nào khởi động lại ở cả năm lượt.
 
 **Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
 - Người ở xa poll mỗi 60 giây thay vì 10 giây. Người gần tới lượt vẫn poll thường xuyên như cũ, vì nhịp là một nửa thời gian còn phải chờ. Đổi lại, người ở xa thấy vị trí của mình cập nhật chậm hơn.
