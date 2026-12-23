@@ -1169,6 +1169,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 | `GET /admin/orders/{id}` | **Đã làm.** Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
 | `POST /admin/orders/{id}/resend-tickets` | **Đã làm.** Tạo lại sự kiện `TicketsIssued`. Vé chưa phát xong thì 409, nếu không email sẽ không có vé nào |
 | `POST /orders/{id}/resend-tickets` | **Đã làm.** Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ cho mỗi đơn |
+| `POST /admin/orders/{id}/cancel` | **Đã làm (24/12/2026).** Huỷ một đơn `PAID` kèm ghi chú: xoá vé, mở bán lại ghế, đơn sang `NEEDS_REFUND` và khách nhận email số tiền được hoàn. Trước đó phải sửa thẳng trong database, hoặc huỷ cả show. Đơn có vé đã quét thì 409 |
 | `GET /admin/outbox?failed=true` | **Đã làm.** Sự kiện đã bỏ cuộc, kèm `last_error`. Luôn chỉ trả sự kiện đã bỏ cuộc, nên không cần truyền `failed` |
 | `POST /admin/outbox/{id}/retry` | **Đã làm.** Đặt lại `attempts = 0`, `failed_at = NULL` |
 
@@ -1177,6 +1178,7 @@ Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo ph
 **Kiểm tra.**
 - [x] Test từng endpoint: đúng kết quả, khách thường nhận 403. Hai endpoint tìm kiếm đã có test trong `tests/test_admin.py`.
 - [x] `EXPLAIN` câu tìm user dùng `ix_users_email_prefix`.
+- [x] Huỷ một đơn `PAID`: vé cũ quét ra 404, ghế bán lại được cho cả chính khách đó, số tiền hoàn đúng khi khách chuyển dư, chuyển hai lần hoặc được chấp nhận thiếu. Huỷ đúng lúc worker đang phát vé cho đơn đó thì không vé nào còn lại, ai tới trước cũng vậy (`test_a_cancelled_order_never_keeps_tickets_issued_at_that_moment`).
 - [ ] Diễn thử: cho một người khác đóng vai khách gọi tới, chỉ đọc mã `EVH...`. Bạn trả lời được "đơn đang ở đâu" trong 30 giây mà không mở `psql`.
 
 **Đạt khi** phép diễn thử đạt. #140 thành ✅ khi có thêm cảnh báo ([5.5](#55-cảnh-báo)).
@@ -3045,6 +3047,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | `PENDING`, `amount_received` nhỏ hơn `total` | Còn thiếu. Nhờ khách chuyển nốt, cùng nội dung |
 | `PENDING`, chưa nhận gì | Ngân hàng chậm, hoặc webhook lỗi. Chờ đối soát, tối đa khoảng 12 phút |
 | `NEEDS_REFUND`, `NEEDS_REVIEW` | Giải thích lý do, xin tài khoản nhận hoàn tiền |
+| `PAID`, khách xin huỷ và bạn đồng ý | `POST /admin/orders/{id}/cancel`, chuyển khoản lại, rồi `refund`. Ghế mở bán lại ngay |
 | `EXPIRED`, chưa nhận gì | Tìm trong `GET /admin/payments`: có giao dịch `UNMATCHED` cùng số tiền không? Có thì `apply` vào đơn |
 
 2. Không tìm thấy ở đâu: xin ảnh chụp giao dịch, so **số tài khoản nhận**. Khách có thể đã chuyển nhầm nơi khác.

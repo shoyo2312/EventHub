@@ -299,7 +299,7 @@ Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Wri
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7 |
 | `admin_id` | `uuid` | NOT NULL, FK → `users` | The organizer for `undo_check_in` |
-| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `create_venue`, `delete_venue`, `set_role`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `undo_check_in` |
+| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `edit_event`, `edit_category`, `cancel_show`, `reschedule_show`, `create_venue`, `delete_venue`, `set_role`, `resend_tickets`, `accept_order`, `cancel_order`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `retry_event`, `undo_check_in` |
 | `target_id` | `uuid` | NOT NULL | The order, payment, user, event, venue or ticket acted on |
 | `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, the venue name, or the scan undone |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |

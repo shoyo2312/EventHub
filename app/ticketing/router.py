@@ -163,11 +163,13 @@ async def order_tickets(session: AsyncSession, order_id: uuid.UUID) -> list[Tick
 
 
 async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
-    payload = event.payload
-    order = await session.get(Order, uuid.UUID(payload["order_id"]))
+    order_id = uuid.UUID(event.payload["order_id"])
+    # Locked against an admin cancelling the order (admin.cancel_order), which deletes its tickets:
+    # issued before that, or not at all.
+    order = await session.get(Order, order_id, with_for_update={"read": True})
     # Issued even if its show was cancelled before the worker got here, and the order now waits
     # for a refund: its seats were sold to it, so they have tickets, shown as cancelled. The
-    # email goes only to a PAID order (_email_tickets).
+    # email goes only to a PAID order (_email_tickets). A cancelled order has no seats left.
     seats = (
         await session.execute(
             select(HoldSeat.show_id, HoldSeat.seat_id, HoldSeat.price, ShowSeat.category_id)
@@ -175,9 +177,11 @@ async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
                 ShowSeat,
                 and_(ShowSeat.show_id == HoldSeat.show_id, ShowSeat.seat_id == HoldSeat.seat_id),
             )
-            .where(HoldSeat.hold_id == order.hold_id)
+            .where(HoldSeat.hold_id == order.hold_id, ShowSeat.hold_id == order.hold_id)
         )
     ).all()
+    if not seats:
+        return
     # UNIQUE (show_id, seat_id): rerunning after a crash inserts nothing twice.
     await session.execute(
         pg_insert(Ticket)
@@ -376,6 +380,7 @@ MONEY_REASONS = {
     "DUPLICATE_PAYMENT": "đơn này đã được thanh toán hoặc đã đóng trước đó",
     "OVERPAID": "số tiền nhiều hơn tổng tiền của đơn. Vé của bạn vẫn giữ nguyên",
     "SHOW_CANCELLED": "suất diễn đã bị huỷ",
+    "ORDER_CANCELLED": "đơn đã được huỷ. Vé của đơn không còn dùng được",
 }
 
 

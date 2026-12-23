@@ -19,6 +19,7 @@ stateDiagram-v2
     HELD --> AVAILABLE: hold released or expired
     HELD --> SOLD: payment confirmed
     AVAILABLE --> SOLD: late transfer, seat still free
+    SOLD --> AVAILABLE: admin cancels the order
     AVAILABLE --> BLOCKED: organizer blocks
     BLOCKED --> AVAILABLE: organizer unblocks
     BLOCKED --> INVITED: organizer gives an invitation
@@ -33,12 +34,13 @@ stateDiagram-v2
 | `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, someone else asks for a seat of an overdue hold, reconciliation finds no transfer, the amount is wrong, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
 | `HELD` | `SOLD` | `confirm_payment` | US-21, US-23 |
 | `AVAILABLE` | `SOLD` | `confirm_payment` for a late transfer while the seat is still free. The seats to sell come from `hold_seats`, because `show_seats.hold_id` was cleared when the hold expired | US-22 |
+| `SOLD` | `AVAILABLE` | An admin cancels the paid order with `POST /admin/orders/{id}/cancel`. Its tickets are deleted, because a seat has one ticket and may be sold again | US-22 |
 | `AVAILABLE` | `BLOCKED` | Organizer takes the seat off sale: behind a pillar, for a camera, for a sponsor. All the seats asked for, or `409` and none: a seat someone holds is never taken from them | 3.15 |
 | `BLOCKED` | `AVAILABLE` | Organizer puts it back on sale | 3.15 |
 | `BLOCKED` | `INVITED` | Organizer issues an invitation: a ticket at price 0 with no order, emailed to the guest | 3.15 |
 | `INVITED` | `BLOCKED` | Organizer withdraws the invitation of a guest who has not come in: the ticket is deleted and the guest emailed | 3.15 |
 
-`SOLD` is final: the seat never returns to sale. A customer cannot cancel a paid order, and a cancelled show keeps its `SOLD` seats, since it sells nothing more. An `INVITED` seat is not `BLOCKED`, so unblocking cannot sell it a second time: its invitation must be withdrawn first.
+A `SOLD` seat returns to sale only when an admin cancels its order. A customer cannot cancel a paid order, and a cancelled show keeps its `SOLD` seats, since it sells nothing more. An `INVITED` seat is not `BLOCKED`, so unblocking cannot sell it a second time: its invitation must be withdrawn first.
 
 ---
 
@@ -55,6 +57,7 @@ stateDiagram-v2
     PAYING --> EXPIRED: not paid in full after 3 extensions, or the show is cancelled
     HELD --> EXPIRED: the show is cancelled
     EXPIRED --> CONFIRMED: late transfer before the show, seats free, within limit
+    CONFIRMED --> RELEASED: admin cancels the paid order
     CONFIRMED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
@@ -71,6 +74,7 @@ stateDiagram-v2
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
 | `HELD`, `PAYING` | `EXPIRED` | An admin cancels the show. Held seats go back to `AVAILABLE`, for a show that sells nothing | 3.12 |
 | `EXPIRED` | `CONFIRMED` | Late transfer, or an admin accepting a short order, before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
+| `CONFIRMED` | `RELEASED` | An admin cancels the paid order. Its seats no longer count towards the 8-ticket limit | US-22 |
 
 Notes:
 
@@ -97,7 +101,7 @@ stateDiagram-v2
     NEEDS_REVIEW --> REFUNDED: admin refunds
     NEEDS_REVIEW --> RESOLVED: admin closes without refund
     NEEDS_REFUND --> REFUNDED: admin refunds
-    PAID --> NEEDS_REFUND: the show is cancelled
+    PAID --> NEEDS_REFUND: the show is cancelled, or an admin cancels the order
     PENDING --> NEEDS_REFUND: the show is cancelled, part paid
     PAID --> [*]
     REFUNDED --> [*]
@@ -120,8 +124,9 @@ stateDiagram-v2
 | `NEEDS_REVIEW` | `RESOLVED` | Admin closes the case without a refund | US-22 |
 | `NEEDS_REFUND` | `REFUNDED` | Admin marks the money as returned | US-22 |
 | `PAID` | `NEEDS_REFUND` | An admin cancels the show with `POST /admin/shows/{id}/cancel`. The customer is emailed (`MoneyToReturn`, reason `SHOW_CANCELLED`) the amount they paid for it. A surplus or a second transfer was already announced on its own, as `OVERPAID` or `DUPLICATE_PAYMENT` | 3.12 |
-| `PENDING` | `NEEDS_REFUND` or `EXPIRED` | The same cancel: `NEEDS_REFUND` with that email if part of the total arrived, otherwise `EXPIRED` | 3.12 |
+| `PENDING` | `NEEDS_REFUND` or `EXPIRED` | The same cancel of the show: `NEEDS_REFUND` with that email if part of the total arrived, otherwise `EXPIRED` | 3.12 |
 | `PENDING`, `EXPIRED` | `NEEDS_REFUND` | A transfer for an order of a cancelled show, whatever its amount | 3.12 |
+| `PAID` | `NEEDS_REFUND` | An admin cancels this one order with `POST /admin/orders/{id}/cancel`: bought twice, or for the wrong day. `409` once one of its tickets was scanned. The customer is emailed (`MoneyToReturn`, reason `ORDER_CANCELLED`) the amount they paid for it, by the same rule as for a cancelled show | US-22 |
 
 Cancelling a show and a transfer for one of its orders never interleave. The cancel updates the show row first; a transfer takes `FOR SHARE` on that row before it locks the order. So either the transfer waits and then finds the show cancelled, or the cancel waits and then finds the order `PAID`. Neither leaves a `PAID` order on a cancelled show. A checkout takes the same lock: either the cancel waits and then expires its order, or the checkout waits and gets `409 SHOW_CANCELLED`. So no order stays `PENDING` on a cancelled show either.
 
@@ -132,6 +137,7 @@ The hold and the order always change together, in the same transaction:
 | `PAYING` | `PENDING` |
 | `CONFIRMED` | `PAID` |
 | `EXPIRED` | `EXPIRED`, `NEEDS_REVIEW` or `NEEDS_REFUND` |
+| `RELEASED` | `NEEDS_REFUND`, after an admin cancelled the paid order |
 | `EXPIRED` or `RELEASED` before checkout | No order |
 
 Two kinds of transfer change no order and are flagged in `payment_events` for an admin instead:
@@ -199,7 +205,7 @@ sequenceDiagram
     end
 
     W->>DB: Take OrderPaid from outbox FOR UPDATE SKIP LOCKED
-    W->>DB: Insert one ticket per row in hold_seats (even if the show was cancelled since), add TicketsIssued to outbox, mark OrderPaid processed
+    W->>DB: Insert one ticket per seat the order still has (even if the show was cancelled since), add TicketsIssued to outbox, mark OrderPaid processed
     W->>DB: Take TicketsIssued from outbox FOR UPDATE SKIP LOCKED
     W->>E: Send the ticket email, if the order is still PAID
     W->>DB: Mark TicketsIssued processed
@@ -211,7 +217,7 @@ Steps 11 and 12 also run in one transaction. If the API crashes between them, no
 
 Issuing tickets and sending the email are two separate outbox events:
 
-- Steps 15 and 16 are one transaction. If the worker dies before it commits, `OrderPaid` is picked up again, and `UNIQUE (show_id, seat_id)` on `tickets` stops any duplicate.
+- Steps 15 and 16 are one transaction. If the worker dies before it commits, `OrderPaid` is picked up again, and `UNIQUE (show_id, seat_id)` on `tickets` stops any duplicate. The transaction locks the order, as an admin cancelling it does: either the cancel comes after and deletes the tickets, or it came before and none are issued.
 - Steps 17–19 handle the email. If the worker dies after sending but before step 19, the email is sent again, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. A password reset email is the exception: each attempt holds a new token, so its key is `outbox-<event id>-<attempt>`.
 
 If both happened in one step, a crash right after marking the event processed but before sending would lose the email for good.

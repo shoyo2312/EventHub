@@ -745,6 +745,50 @@ async def _close_order(
     return out
 
 
+@router.post("/orders/{order_id}/cancel", response_model=AdminOrderOut)
+async def cancel_order(
+    order_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> AdminOrderOut:
+    """Takes one PAID order back, such as one bought for the wrong day: its tickets open no gate,
+    its seats go on sale again, and its money waits for POST .../refund."""
+    order = await _lock_order(session, order_id)
+    if order is None:
+        raise not_found("Order")
+    if order.status != "PAID":
+        raise invalid_state("Only PAID orders can be cancelled.")
+    # Deleted, as a withdrawn invitation is: a seat has one ticket, and these are sold again. A gate
+    # scanning one at this moment is before or after it.
+    scans = await session.scalars(
+        delete(Ticket)
+        .where(Ticket.order_id == order_id)
+        .returning(Ticket.checked_in_at)
+        .execution_options(synchronize_session=False)
+    )
+    if any(scans):
+        raise invalid_state("A ticket of this order has been scanned at the gate.")
+    await session.execute(
+        update(ShowSeat)
+        .where(ShowSeat.hold_id == order.hold_id, ShowSeat.status == "SOLD")
+        .values(status="AVAILABLE", hold_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(Hold)
+        .where(Hold.id == order.hold_id, Hold.status == "CONFIRMED")
+        .values(status="RELEASED")
+        .execution_options(synchronize_session=False)
+    )
+    order.status, order.resolution_note = "NEEDS_REFUND", body.note
+    [out] = await _orders_out(session, [order])
+    money_to_return(session, order_id, out.amount_received, "ORDER_CANCELLED")
+    audit("cancel_order", order_id, note=body.note, amount=out.amount_received)
+    await session.commit()
+    return out
+
+
 @router.post("/orders/{order_id}/refund", response_model=AdminOrderOut)
 async def refund_order(
     order_id: uuid.UUID,

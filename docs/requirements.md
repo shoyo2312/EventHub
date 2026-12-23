@@ -140,6 +140,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - A transfer that names an order but went into another account, or that has the bank reference and amount of another order's transfer, is stored and flagged for review too, not applied.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
+- An admin can cancel one paid order, with a note, for a customer who bought twice or for the wrong day. Its tickets stop opening the gate, its seats go back on sale, and the order becomes `NEEDS_REFUND`. An order with a ticket already scanned cannot be cancelled.
 - An admin who identifies the order of an unmatched payment (a mistyped reference) can apply it to that order. It is then processed as if the reference had matched.
 - When money has to go back to a customer, they are emailed the amount and asked to reply with their bank account. They are emailed again when an admin marks the order refunded.
 - Every admin action is recorded with the admin who did it, and can be listed per order, payment, user, event or venue.

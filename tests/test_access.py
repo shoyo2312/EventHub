@@ -70,6 +70,7 @@ ROUTES = [
     ("PATCH", "/admin/users/{me}", {"role": "admin"}, NOT_ADMIN),
     ("GET", "/admin/orders/{order}", None, NOT_ADMIN),
     ("POST", "/admin/orders/{order}/resend-tickets", None, NOT_ADMIN),
+    ("POST", "/admin/orders/{order}/cancel", NOTE, NOT_ADMIN),
     ("POST", "/admin/orders/{order}/refund", NOTE, NOT_ADMIN),
     ("POST", "/admin/orders/{order}/accept", NOTE, NOT_ADMIN),
     ("POST", "/admin/orders/{order}/resolve", NOTE, NOT_ADMIN),
