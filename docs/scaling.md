@@ -2,7 +2,7 @@
 
 Tài liệu này phân tích EventHub cần thay đổi gì để chịu được 10.000–30.000 người dùng đồng thời trong một đợt mở bán. Phân tích dựa trên code ngày 13/12/2026. Đây là bước trung gian giữa hiện trạng (một VPS, mục tiêu 1.000 người dùng đồng thời với p95 dưới 500 ms) và quy mô CTicket (300.000 người) trong [thiết kế tham khảo](reference-design-cticket.vi.md).
 
-Các con số tải dưới đây là **ước tính từ code**. Ngày 21/12/2026 đã đo thật trên staging, ở 1.000, 10.000 và 100.000 người ([roadmap 6.2](roadmap.md#62-đo-mốc-1000-khách-trên-staging)): mốc 1.000 đạt, mốc 10.000 chưa. Chỗ nghẽn đúng là phần trước cổng hàng chờ như mục 1 dự đoán, nhưng giới hạn là CPU của process API, không phải Postgres: hai process trả lời được khoảng 1.700 lượt poll mỗi giây, đủ cho khoảng 15.000 người chờ.
+Các con số tải dưới đây là **ước tính từ code**. Ngày 21/12/2026 đã đo thật trên staging, ở 1.000, 10.000 và 100.000 người ([roadmap 6.2](roadmap.md#62-đo-mốc-1000-khách-trên-staging)): mốc 1.000 đạt, mốc 10.000 chưa. Chỗ nghẽn đúng là phần trước cổng hàng chờ như mục 1 dự đoán, nhưng giới hạn là CPU của process API, không phải Postgres: hai process trả lời được khoảng 1.700 lượt poll mỗi giây, đủ cho khoảng 15.000 người chờ. Từ 23/12/2026 chạy bốn process; chưa đo lại trên staging.
 
 **Cách hiểu con số.** "30.000 người đồng thời" nghĩa là 30.000 người cùng vào trang lúc mở bán, phần lớn đang chờ trong hàng chờ ảo. Con số này không có nghĩa là 30.000 request ghi mỗi giây, vì hàng chờ ảo chỉ cho một số người cố định mỗi giây đi vào luồng giữ ghế.
 

@@ -54,7 +54,7 @@ async function customer(n) {
   while (Date.now() < STOP) {
     const r = await http.asyncRequest("GET", url, null, params("poll"));
     if (r.status !== 200) {
-      await later(2000); // a busy answer: try again, as a client would
+      await later(Number(r.headers["Retry-After"] || 2) * 1000); // busy: come back when told to
       continue;
     }
     const status = r.json();

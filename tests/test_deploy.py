@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / "ops/deploy.sh"
+ROOT = Path(__file__).parents[1]
+SCRIPT = ROOT / "ops/deploy.sh"
+API = {"old": ["api_a", "api_b"], "new": ["api_a", "api_b", "api_c"]}
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     **{f"GIT_{who}_{what}": "t@t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
@@ -15,7 +17,8 @@ GIT_ENV = {
 
 
 class Server:
-    """A server whose origin has two commits on main, and one on a branch nobody merged."""
+    """A server whose origin has two commits on main, and one on a branch nobody merged. The new
+    commit runs one more copy of the API than the old one."""
 
     def __init__(self, tmp: Path):
         self.calls, self.repo, bin_ = tmp / "calls", tmp / "srv", tmp / "bin"
@@ -35,10 +38,10 @@ class Server:
         (origin / "ops/deploy.sh").write_text(SCRIPT.read_text())
         (origin / "ops/deploy.sh").chmod(0o755)
         self.git("init", "-q", "-b", "main", cwd=origin)
-        self.git("add", ".", cwd=origin)
-        self.old, self.new = self.commit(origin), self.commit(origin)
+        self.old = self.commit(origin, API["old"])
+        self.new = self.commit(origin, API["new"])
         self.git("checkout", "-q", "-b", "unreviewed", cwd=origin)
-        self.unreviewed = self.commit(origin)
+        self.unreviewed = self.commit(origin, API["new"])
         self.git("clone", "-q", str(origin), str(self.repo), cwd=tmp)
 
     def git(self, *args, cwd):
@@ -47,7 +50,10 @@ class Server:
         )
         return run.stdout.strip()
 
-    def commit(self, cwd):
+    def commit(self, cwd, api):
+        services = "".join(f"  {name}: *app\n" for name in (*api, "worker"))
+        (cwd / "compose.prod.yml").write_text(f"services:\n{services}")
+        self.git("add", ".", cwd=cwd)
         self.git("commit", "-q", "--allow-empty", "-m", "x", cwd=cwd)
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
@@ -65,7 +71,7 @@ class Server:
     def steps(self):
         """What was migrated and which containers were replaced, in order."""
         found = re.findall(
-            r"^(\w+) compose (?:up|run|exec) .*?(migrate|api_a|api_b|worker|reload)$",
+            r"^(\w+) compose (?:up|run|exec) .*?(migrate|api_[a-z]|worker|reload)$",
             self.calls.read_text(),
             re.M,
         )
@@ -83,7 +89,7 @@ def server(tmp_path):
 
 
 def replaced(tag):
-    return [f"{tag} api_a", f"{tag} api_b", f"{tag} worker", f"{tag} reload"]
+    return [f"{tag} {what}" for what in (*API[tag], "worker", "reload")]
 
 
 def test_migrates_then_replaces_one_container_at_a_time(server):
@@ -112,7 +118,7 @@ def test_an_instance_that_cannot_reach_the_database_is_stopped(server):
     server.deploy(server.old)
     r = server.deploy(server.new, FAIL="exec .*api_a .*/health/ready")  # the old release too
     assert (r.returncode, server.release) == (1, server.old)
-    assert not any(step.endswith(("api_b", "worker")) for step in server.steps)
+    assert not any(step.endswith(("api_b", "api_c", "worker")) for step in server.steps)
     assert server.calls.read_text().splitlines()[-1] == f"{server.old} compose stop api_a"
     assert "look at the server" in r.stderr
 
@@ -121,8 +127,23 @@ def test_never_touches_the_database_or_redis(server):
     """Compose restarts whatever a command depends on if its settings changed, under load."""
     server.deploy(server.new)
     starting = re.findall(r"^\w+ compose (?:up|run) .*$", server.calls.read_text(), re.M)
-    assert len(starting) == 5
+    assert len(starting) == 6
     assert all("--no-deps" in command for command in starting), starting
+
+
+def test_every_copy_of_the_api_gets_customers_and_is_watched():
+    """nginx and Alloy list the copies too: one left out would sit idle, or fail unseen."""
+
+    def copies(path, pattern):
+        return re.findall(pattern, (ROOT / path).read_text(), re.M)
+
+    api = copies("compose.prod.yml", r"^  (api_[a-z]+):")
+    assert len(api) >= 2, "one copy cannot be replaced without dropping requests"
+    assert (
+        copies("ops/nginx/nginx.conf", r"^ +server (api_[a-z]+):8000 resolve max_fails=1 ") == api
+    )
+    assert copies("ops/nginx/nginx.conf", r"^ +server (api_[a-z]+):8000 .* backup;") == api
+    assert copies("ops/alloy/config.alloy", r'"(api_[a-z]+):8000"') == api
 
 
 def test_going_back_to_an_older_commit_does_not_migrate(server):
@@ -151,4 +172,4 @@ def test_cleaning_up_touches_only_eventhub_images(server):
     [prune] = [line for line in server.calls.read_text().splitlines() if "prune" in line]
     title = re.search(r"label=(\S+)", prune)
     assert title, "would delete the unused images of everything else on the server"
-    assert f"LABEL {title[1]}\n" in (SCRIPT.parents[1] / "Dockerfile").read_text()
+    assert f"LABEL {title[1]}\n" in (ROOT / "Dockerfile").read_text()

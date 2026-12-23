@@ -3,8 +3,6 @@
 # The key GitHub Actions holds can run only this (see authorized_keys); its argument is the commit.
 set -euo pipefail
 
-services=(api_a api_b worker)
-
 ready() { # ready <service>: it reaches the database. Docker's health check only asks if it is alive.
   docker compose exec -T "$1" python -c \
     "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"
@@ -16,6 +14,9 @@ ready() { # ready <service>: it reaches the database. Docker's health check only
 start() {
   export TAG="$1"
   git checkout --quiet --detach "$TAG" || return 1
+  # That commit's own list: going back to one with fewer copies of the API must not ask for more.
+  local services
+  services=($(sed -nE 's/^  (api_[a-z]+):.*/\1/p' compose.prod.yml) worker)
   docker compose pull --quiet "${services[@]}" || return 1
   if [[ "${2:-}" == migrate ]]; then
     docker compose run --rm --no-deps migrate || return 1

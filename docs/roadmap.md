@@ -102,8 +102,8 @@ flowchart LR
     cf -->|"Tunnel, không mở cổng"| tunnel[cloudflared]
     subgraph vps ["Một VPS, Docker Compose"]
         tunnel --> nginx
-        nginx --> a[api_a]
-        nginx --> b[api_b]
+        nginx --> a["api_a, api_b"]
+        nginx --> b["api_c, api_d"]
         a & b --> pg[(PostgreSQL 18)]
         a & b --> redis[(Redis 8)]
         worker --> pg
@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt; đo lại khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc chưa đạt, đã sửa ba chỗ nghẽn đầu, còn đo lại trên staging; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -1488,7 +1488,7 @@ docker compose build postgres
 docker compose up -d --wait postgres redis
 docker compose exec -T postgres psql -U eventhub -v password='<mật khẩu của eventhub_app>' < ops/postgres/app-role.sql
 docker compose run --rm migrate
-docker compose up -d --wait api_a api_b worker
+docker compose up -d --wait api_a api_b api_c api_d worker
 docker compose up -d nginx
 docker compose run --rm api_a python -m app.seed admin <email của bạn>
 echo "$TAG" > .release
@@ -1522,7 +1522,7 @@ echo "$TAG" > .release
 
 🔴 🧪 · 0,5 ngày
 
-**Vì sao.** nginx chia tải giữa hai bản API, nén JSON, chặn request quá lớn (#43), và giấu các đường dẫn nội bộ.
+**Vì sao.** nginx chia tải giữa các bản API, nén JSON, chặn request quá lớn (#43), và giấu các đường dẫn nội bộ.
 
 **Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
 
@@ -1530,6 +1530,7 @@ echo "$TAG" > .release
 
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
+- **Mỗi bản API được khai hai lần trong `upstream`.** Lần đầu với `max_fails=1`: bản nào không nhận kết nối trong 2 giây thì được bỏ qua 2 giây. Lần sau với `backup max_fails=0`: khi **mọi** bản đều đang bị bỏ qua thì đó là quá tải chứ không phải chết máy, nên nginx vẫn gửi tiếp. Thiếu phần `backup`, nginx từ chối tất cả ngay lập tức dù API vẫn chạy ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Chỉ dùng `max_fails=0` cho danh sách chính thì cũng không được: đã thử, giết một bản API ở 500 lượt mỗi giây thì 130 request nhận 503.
 - **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster, 1 MB ở tên miền admin vì venue 40.000 ghế nặng khoảng 90 KB.
 - **Lỗi do nginx tự trả** (413, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
 - **Log** không ghi token hàng chờ nằm trong URL.
@@ -1556,7 +1557,7 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 - Bản mẫu có ba lỗi đã sửa: không nhận `api-staging.<domain>`; lỗi 413 và 503 thiếu header CORS; venue lớn bị chặn ở 64 KB. Ngoài ra log có token hàng chờ.
 - Đường dẫn admin vẫn bị giấu khi viết kiểu khác: `//admin`, `%61dmin`, `x/../admin`.
 - 200 request mỗi giây trong lúc thay lần lượt hai bản API, 3 vòng: 0 lỗi trên 17.001, chậm nhất 61 ms. Tắt hẳn một bản 8 giây, 3 lần: 0 lỗi trên 15.001, một request chờ 2 giây.
-- Giới hạn đã biết: khi một bản API tắt hẳn, request đang nối tới bản đó có thể nhận 503 kèm `Retry-After: 2`, nếu đúng lúc đó nginx cập nhật danh sách máy chủ từ DNS. Gặp 1 lần trong các lần thử.
+- Giới hạn đã biết: khi một bản API tắt hẳn, request đang nối tới bản đó có thể nhận 503, nếu đúng lúc đó nginx cập nhật danh sách máy chủ từ DNS. Đo ngày 23/12/2026, giết hai bản lần lượt ở 500 lượt mỗi giây: 1 lỗi trên 15.001.
 - CI khởi động nginx với file này và kiểm tra các đường dẫn nội bộ trả 404. Đã thử ngược: bỏ luật `/metrics`, bỏ luật admin, sai cú pháp; lần nào CI cũng đỏ.
 
 ### 4.4 Cloudflare: Tunnel, Access, WAF
@@ -1727,6 +1728,7 @@ Sửa so với bản mẫu, mỗi điểm có test trong `tests/test_deploy.py`:
 - **`--no-deps` khi chạy migration.** Không có nó, Compose dựng lại cả Postgres và Redis nếu cấu hình của chúng đã đổi. Đã gặp thật: Postgres khởi động lại giữa lúc có tải, 63 request lỗi 500. Vì vậy `deploy.sh` **không** áp dụng thay đổi của Postgres, Redis, cloudflared, Alloy: chạy tay `docker compose up -d <dịch vụ>` vào lúc vắng khách.
 - **Kiểm tra `/health/ready` sau khi thay mỗi bản API.** Healthcheck của Docker chỉ hỏi app còn sống không, nên sai mật khẩu DB thì cả hai bản đều bị thay.
 - **Chỉ deploy commit đã nằm trên `main`.**
+- **Danh sách bản API đọc từ `compose.prod.yml` của chính commit đang deploy** (23/12/2026). Trước đó nó nằm cứng trong script, nên quay lui về một commit có ít bản API hơn sẽ hỏng.
 - **Chỉ dọn image của EventHub** (theo nhãn trong `Dockerfile`). Bản mẫu xoá image không dùng của mọi dự án trên máy.
 
 Hai điều cần nhớ:
@@ -1738,6 +1740,7 @@ Staging chạy trên máy ở nhà thì GitHub Actions không SSH thẳng vào �
 **Staging (21/12/2026).** Đã chạy tay `./ops/deploy.sh <mã commit>` bằng user `deploy`: deploy commit merge của PR #10, rồi chạy lại vài lần với chính commit đang chạy để nạp `.env.app` mới. Lần nào cũng thay lần lượt `api_a`, `api_b`, `worker` và in `deployed`.
 - Đổi `.env.app` thì chạy lại `deploy.sh` với commit trong `.release`: Compose thấy cấu hình đổi và dựng lại từng bản một, không chạy migration.
 - Chỉ chạy `deploy.sh` khi workflow `deploy` trên `main` đã build xong image. Chạy sớm hơn thì script không tải được image và tự quay về bản cũ.
+- **Lần đầu deploy commit có thêm bản API** (từ hai lên bốn, 23/12/2026): chạy `deploy.sh` **hai lần** với cùng mã commit. Lần đầu vẫn là script cũ, chỉ biết `api_a` và `api_b`; lần hai mới khởi động `api_c` và `api_d`. Giữa hai lần hệ thống vẫn bán bình thường, vì nginx bỏ qua tên chưa có trong DNS. Sau đó chạy `docker compose up -d alloy` để Alloy đọc cấu hình mới.
 - `deploy.sh` không dựng lại Postgres. Khi `ops/postgres/` đổi, chạy tay `docker compose build postgres && docker compose up -d --no-deps postgres`; Postgres khởi động lại trong vài giây.
 
 ### 4.7 Migration không gây gián đoạn
@@ -1811,7 +1814,7 @@ pb stanza-create && pb check && pb --type=full backup
 
 ```bash
 cd /srv/eventhub && export TAG=$(cat .release)
-docker compose stop api_a api_b worker
+docker compose stop api_a api_b api_c api_d worker
 # Postgres còn chạy thì đẩy nốt WAL cuối lên R2, rồi chờ lệnh thứ hai in ra tên bằng hoặc lớn hơn lệnh đầu
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select pg_walfile_name(pg_switch_wal())"'
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select last_archived_wal from pg_stat_archiver"'
@@ -1824,7 +1827,7 @@ docker compose run --rm --no-deps -T --entrypoint gosu postgres postgres \
 docker compose up -d postgres   # rồi chờ "select pg_is_in_recovery()" trả f
 ```
 
-Sau đó làm theo [D.6](#d6-khôi-phục-dữ-liệu) để đối soát lại với SePay, rồi mới mở lại app: `docker compose up -d --no-deps --wait api_a api_b worker`. **Giữ volume dự phòng** tới khi chắc chắn.
+Sau đó làm theo [D.6](#d6-khôi-phục-dữ-liệu) để đối soát lại với SePay, rồi mới mở lại app: `docker compose up -d --no-deps --wait api_a api_b api_c api_d worker`. **Giữ volume dự phòng** tới khi chắc chắn.
 
 Đừng khôi phục sang một volume tên khác rồi trỏ compose sang đó, như bản trước của mục này. `deploy.sh` luôn chạy với `compose.prod.yml` lấy từ git, nên lần deploy hoặc `docker compose up` kế tiếp sẽ âm thầm đưa Postgres về volume cũ, tức là về DB hỏng.
 
@@ -2221,6 +2224,22 @@ Trên VPS các số này sẽ cao hơn. Đây **không phải** kết quả đ�
 
 Phần đã đủ nhanh: Redis xếp số cho 80.000 người vào sớm trong 102 ms. RAM mỗi API cao nhất 257 MB trên 768 MB.
 
+**Đã sửa chỗ nghẽn 1, 2 và 3 (23/12/2026):**
+- Bốn bản API thay vì hai. Dùng thêm container thay vì `uvicorn --workers`, vì mỗi process giữ số liệu Prometheus riêng, và `/metrics` khi đó chỉ trả số của một process ngẫu nhiên.
+- nginx có danh sách `backup` ([4.3](#43-nginx)).
+- 503 do nginx trả kèm `Retry-After` 6 tới 14 giây, ngẫu nhiên, thay vì 2.
+
+Đo trên máy dev (M4 Pro), mọi container EventHub khoá vào 4 luồng CPU, k6 dùng 7 luồng khác. Hai cấu hình cùng một image, chỉ khác số bản API và `nginx.conf`:
+
+| Bài | Hai API, nginx cũ | Bốn API, nginx mới |
+| --- | --- | --- |
+| 10.000 khách mua, tới trong 5 giây; đo 30 giây đầu | 37,8% request lỗi, 33% vào được hàng, 63 đơn có vé, 14.421 dòng `no live upstreams` | 1,7% request lỗi, 91% vào được hàng, 368 đơn có vé, 0 dòng |
+| Trần của `poll.js` | Khoảng 3.000 lượt mỗi giây (đo với hai API và nginx mới) | Khoảng 4.790 lượt mỗi giây |
+
+- 1.000 khách mua trọn luồng với cấu hình mới: 1.000 người có vé, 0 lỗi, p95 giữ ghế 8,6 ms.
+- Phần lỗi còn lại không do nginx nữa, mà do API trả 503 vì chờ kết nối DB quá 3 giây, phần lớn ở lượt vào hàng (chỗ nghẽn 5).
+- Số trên máy dev chỉ để so trước và sau. **Còn phải đo lại 10.000 khách trên staging** sau khi deploy. Chỗ nghẽn 4 tới 8 chưa sửa.
+
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
 - [x] `check.sql` toàn số 0 ở cả ba lần.
@@ -2518,9 +2537,9 @@ EventHub là một sản phẩm thật khi:
 | Đại lượng | Công thức | 10.000 người | 30.000 người |
 | --- | --- | --- | --- |
 | Lượt poll mỗi giây | Số người chờ ÷ 10 (người ở xa poll mỗi 10 giây) | 1.000 | 3.000 |
-| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 850 trên staging ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 2 | 4, chưa tính cú dồn ở giây mở bán |
+| Process API cho việc poll | Lượt poll ÷ số đo được mỗi process: khoảng 850 trên staging ([6.2](#62-đo-mốc-1000-khách-trên-staging)) | 2 | 4, chưa tính cú dồn ở giây mở bán. Đang chạy 4 |
 | Phút để mọi người vào hết | Số người ÷ tốc độ cho vào ÷ 60 | 8 phút với 20 người/giây | 25 phút với 20 người/giây |
-| Kết nối Postgres | Số process × `DB_POOL_SIZE` | Dưới 90 | Trên 90 thì cần [8.3](#83-pgbouncer-và-postgres-riêng) |
+| Kết nối Postgres | Số process × `DB_POOL_SIZE` | 75: bốn API và worker, mỗi process 15 | Trên 90 thì cần [8.3](#83-pgbouncer-và-postgres-riêng) |
 | Email trong giờ đầu | Số đơn dự kiến ÷ 10 email mỗi giây | | 10.000 email mất khoảng 17 phút |
 
 Kết luận từ số đo: phần khó không phải là Postgres, vì hàng chờ đã giữ tải ghi ở mức cố định. Sau bước 6.3, **không cần** đổi kiến trúc cho 30.000 người.
@@ -2539,7 +2558,7 @@ Kết luận từ số đo: phần khó không phải là Postgres, vì hàng ch
 | Máy | Chạy |
 | --- | --- |
 | Cửa vào (1 máy, thêm 1 máy dự phòng) | nginx, cloudflared |
-| App (2–4 máy) | `api_a`, `api_b`; mở cổng **chỉ trên IP mạng riêng** |
+| App (2–4 máy) | `api_a` tới `api_d`; mở cổng **chỉ trên IP mạng riêng** |
 | Dữ liệu | Postgres, Redis, worker, pgBackRest |
 
 2. nginx ở cửa vào liệt kê mọi container API: `server 10.0.0.11:8001; server 10.0.0.11:8002; ...`.
@@ -2879,7 +2898,7 @@ Hậu quả tăng dần: vé không được phát, ghế hết hạn không đ�
 
 ### D.3 Hệ thống chậm trong lúc bán
 
-1. **Giảm số người được vào trước, tìm nguyên nhân sau.** Đã có [8.5](#85-hàng-chờ-chỉnh-được-trong-lúc-bán) thì dùng `PUT /admin/shows/{id}/queue`. Chưa có thì giảm `QUEUE_ADMIT_PER_SECOND` trong `.env.app`, rồi thay lần lượt từng bản: `for s in api_a api_b; do docker compose up -d --no-deps --wait $s; done`.
+1. **Giảm số người được vào trước, tìm nguyên nhân sau.** Đã có [8.5](#85-hàng-chờ-chỉnh-được-trong-lúc-bán) thì dùng `PUT /admin/shows/{id}/queue`. Chưa có thì giảm `QUEUE_ADMIT_PER_SECOND` trong `.env.app`, rồi thay lần lượt từng bản: `for s in api_a api_b api_c api_d; do docker compose up -d --no-deps --wait $s; done`.
 2. Xem câu query đang chạy lâu:
 
 ```sql
