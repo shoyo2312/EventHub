@@ -115,14 +115,17 @@ _building: dict[str, asyncio.Task[bytes]] = {}
 
 
 async def cached(
-    key: str, build: Callable[[], Awaitable[Any]], session: AsyncSession | None = None
+    key: str,
+    build: Callable[[], Awaitable[Any]],
+    session: AsyncSession | None = None,
+    stale_ok: int = 0,
 ) -> Response:
     """The cached response, or build()'s result, shared by every request that misses meanwhile.
 
     Not for endpoints that query PostgreSQL first (get_optional_user does): the waiting requests
     could hold every pooled connection while build() needs one. `session`, the one build()
     reads with, is closed before the cache is written, as in cache_put."""
-    if hit := await cache_get(key):
+    if hit := await cache_get(key, stale_ok):
         return hit
     if (task := _building.get(key)) is None:
 
@@ -131,7 +134,7 @@ async def cached(
 
         task = _building[key] = asyncio.create_task(run())
         task.add_done_callback(lambda _: _building.pop(key))
-    return _public(await asyncio.shield(task), stale_ok=0)
+    return _public(await asyncio.shield(task), stale_ok)
 
 
 async def rate_limit(key: str, limit: int, window_seconds: int) -> str | None:

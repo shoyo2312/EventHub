@@ -1,6 +1,8 @@
 """Catalog (public browsing) and organizer endpoints: US-01, US-02, US-03, US-04, US-05, US-08."""
 
+import asyncio
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime
 
@@ -27,8 +29,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, oauth2_scheme, require_role
-from app.config import LOCAL_TZ
-from app.db import cache_get, cache_put, cached, get_session, rate_limit
+from app.config import LOCAL_TZ, settings
+from app.db import cached, get_session, rate_limit
 from app.errors import (
     AppError,
     forbidden,
@@ -376,31 +378,73 @@ async def list_cities(session: AsyncSession = Depends(get_session)) -> list[str]
 STALE_OK = 30
 
 
+# Free seats by show, kept apart from the pages for CACHE_TTL_SECONDS. Anyone can ask for a page
+# that is not cached (another `from`, another cursor), and counting is nearly all a page costs:
+# about 5 ms for a show of 20,000 seats, for up to 50 shows.
+_free_seats: dict[uuid.UUID, tuple[float, int]] = {}
+_counting = asyncio.Lock()
+
+
+async def _available_seats(
+    session: AsyncSession, show_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    def missing() -> list[uuid.UUID]:
+        now = time.monotonic()
+        return [s for s in show_ids if s not in _free_seats or _free_seats[s][0] <= now]
+
+    if missing():
+        # Back to the pool: requests that wait here must not hold every connection (see cached).
+        await session.close()
+        async with _counting:  # one count at a time in each process, whatever is asked for
+            if shows := missing():
+                available = (
+                    select(func.count())
+                    .select_from(ShowSeat)
+                    .where(ShowSeat.show_id == Show.id, ShowSeat.status == "AVAILABLE")
+                    .scalar_subquery()
+                )
+                rows = await session.execute(select(Show.id, available).where(Show.id.in_(shows)))
+                counts = dict.fromkeys(shows, 0) | dict(rows.all())  # 0: deleted just now
+                until = time.monotonic() + settings.cache_ttl_seconds
+                _free_seats.update({s: (until, n) for s, n in counts.items()})
+    return {s: _free_seats[s][1] for s in show_ids}
+
+
 @router.get("/shows", response_model=Page[ShowListItem])
 async def list_shows(
-    city: str | None = None,
+    city: str | None = Query(default=None, max_length=100),  # no venue's is longer
     from_: AwareDatetime | None = Query(default=None, alias="from"),
     to: AwareDatetime | None = None,
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[ShowListItem]:
-    key = f"shows:{city and city.lower()}:{from_}:{to}:{limit}:{cursor}"
-    if hit := await cache_get(key, STALE_OK):
-        return hit
+    # To the minute, so a website that sends the time now shares the cached page.
+    from_, to = (t and t.replace(second=0, microsecond=0) for t in (from_, to))
+    city = city and city.lower()  # #28, ix_venues_city
+    return await cached(
+        f"shows:{city}:{from_}:{to}:{limit}:{cursor}",
+        lambda: _show_page(session, city, from_, to, limit, cursor),
+        session,
+        STALE_OK,
+    )
+
+
+async def _show_page(
+    session: AsyncSession,
+    city: str | None,
+    from_: datetime | None,
+    to: datetime | None,
+    limit: int,
+    cursor: str | None,
+) -> Page[ShowListItem]:
     min_price = (
         select(func.min(TicketCategory.price))
         .where(TicketCategory.show_id == Show.id)
         .scalar_subquery()
     )
-    available = (
-        select(func.count())
-        .select_from(ShowSeat)
-        .where(ShowSeat.show_id == Show.id, ShowSeat.status == "AVAILABLE")
-        .scalar_subquery()
-    )
     stmt = (
-        select(Show, Event, Venue, min_price, available)
+        select(Show, Event, Venue, min_price)
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
         .where(
@@ -414,10 +458,11 @@ async def list_shows(
     if to is not None:
         stmt = stmt.where(Show.starts_at <= to)
     if city is not None:
-        stmt = stmt.where(func.lower(Venue.city) == city.lower())  # #28, ix_venues_city
+        stmt = stmt.where(func.lower(Venue.city) == city)
     if cursor is not None:
         stmt = stmt.where(tuple_(Show.starts_at, Show.id) > tuple_(*decode_cursor(cursor)))
     rows = (await session.execute(stmt)).all()
+    available = await _available_seats(session, [show.id for show, *_ in rows[:limit]])
     items = [
         ShowListItem(
             show_id=show.id,
@@ -425,13 +470,12 @@ async def list_shows(
             event=EventBrief(id=event.id, title=event.title, poster_url=event.poster_url),
             venue=VenueBrief.model_validate(venue),
             min_price=price,
-            available_seats=seats,
+            available_seats=available[show.id],
         )
-        for show, event, venue, price, seats in rows[:limit]
+        for show, event, venue, price in rows[:limit]
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
-    page = Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
-    return await cache_put(key, page, STALE_OK, session)
+    return Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -441,24 +485,34 @@ async def get_event(
     session: AsyncSession = Depends(get_session),
 ) -> EventDetail:
     # Only published events are cached, and those look the same to everyone.
-    if hit := await cache_get(f"event:{event_id}", STALE_OK):
-        return hit
-    event = await session.get(Event, event_id)
-    if event is not None and event.status != "PUBLISHED":
-        # Asked only now: as a dependency, every customer's token would cost a query.
+    try:
+        return await cached(
+            f"event:{event_id}", lambda: _public_event(session, event_id), session, STALE_OK
+        )
+    except AppError:  # not published: only its organizer and admins see it, never from the cache
+        # Asked only now: as a dependency, every customer's token would cost a query (see cached).
         user = await get_optional_user(token, session)
+        if user is None:
+            raise
+        event = await session.get(Event, event_id)
         # Admins see unpublished events too, so they can check shows and prices before approving.
-        if user is None or (user.role != "admin" and user.id != event.organizer_id):
-            event = None
-    if event is None:
+        if event is None or (user.role != "admin" and user.id != event.organizer_id):
+            raise
+        return await _event_detail(session, event)
+
+
+async def _public_event(session: AsyncSession, event_id: uuid.UUID) -> EventDetail:
+    event = await session.get(Event, event_id)
+    if event is None or event.status != "PUBLISHED":
         raise not_found("Event")
-    detail = EventDetail(
+    return await _event_detail(session, event)
+
+
+async def _event_detail(session: AsyncSession, event: Event) -> EventDetail:
+    return EventDetail(
         **EventOut.model_validate(event).model_dump(),
         shows=await _shows_out(session, Show.event_id == event.id),
     )
-    if event.status != "PUBLISHED":
-        return detail
-    return await cache_put(f"event:{event_id}", detail, STALE_OK, session)
 
 
 class SeatOut(BaseModel):

@@ -14,6 +14,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import db
 from app.booking import router as booking_router
+from app.catalog import router as catalog_router
 from app.config import settings
 from app.db import SessionLocal, engine, rate_limit, redis_client
 from app.errors import AppError
@@ -335,6 +336,7 @@ async def test_public_pages_are_cached_briefly(client, make_user, published, mon
     assert (await client.get(f"/events/{event_id}")).json() == event
 
     await redis_client.flushdb()
+    catalog_router._free_seats.clear()
     after = (await client.get(f"/shows/{show}/seats")).json()
     assert after["sections"][0]["rows"][0]["seats"][0]["status"] == "HELD"
     assert (await client.get("/shows")).json()["items"][0]["available_seats"] == 8

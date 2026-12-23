@@ -68,7 +68,7 @@ Every error uses the same body:
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
 | 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
-| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
+| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. An IPv6 /64 counts as one address |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, or a query or lock wait runs out of time, it comes with `Retry-After: 2`. From nginx, when no copy of the API answers in time, it comes with 6 to 14 seconds. Wait that long before trying again |
@@ -318,8 +318,8 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 
 | Query | Type | Notes |
 | --- | --- | --- |
-| `city` | string | The venue city, any case (`hanoi` finds `Hanoi`). `GET /cities` lists every city with a venue |
-| `from`, `to` | datetime | `starts_at` range. `from` defaults to now |
+| `city` | string | The venue city, any case (`hanoi` finds `Hanoi`), up to 100 characters. `GET /cities` lists every city with a venue |
+| `from`, `to` | datetime | `starts_at` range, to the minute: seconds are dropped. `from` defaults to now. Leave it out rather than send the current time: the CDN keeps one copy per URL, so a URL that changes on every visit always reaches the server |
 | `limit`, `cursor` | | Pagination |
 
 ```json
@@ -338,7 +338,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 }
 ```
 
-Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. `GET /events/{event_id}` is cached the same way, published events only. A copy from the cache costs no database query, signed in or not: the token is read only for an event that is not published.
+Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. It is counted once per show in that time, whichever pages are asked for, so a page no cache has costs little. `GET /events/{event_id}` is cached the same way, published events only. A copy from the cache costs no database query, signed in or not: the token is read only for an event that is not published.
 
 `GET /shows/{show_id}/seats` and `GET /shows/{show_id}/seats/status` are sent with `public, max-age=2` only: at most 2 seconds old from Redis, plus 2 from the CDN. Seat holds always re-check PostgreSQL.
 

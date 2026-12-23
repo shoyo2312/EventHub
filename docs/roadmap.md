@@ -1532,7 +1532,8 @@ echo "$TAG" > .release
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
 - **Mỗi bản API được khai hai lần trong `upstream`.** Lần đầu với `max_fails=1`: bản nào không nhận kết nối trong 2 giây thì được bỏ qua 2 giây. Lần sau với `backup max_fails=0`: khi **mọi** bản đều đang bị bỏ qua thì đó là quá tải chứ không phải chết máy, nên nginx vẫn gửi tiếp. Thiếu phần `backup`, nginx từ chối tất cả ngay lập tức dù API vẫn chạy ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Chỉ dùng `max_fails=0` cho danh sách chính thì cũng không được: đã thử, giết một bản API ở 500 lượt mỗi giây thì 130 request nhận 503.
 - **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster, 1 MB ở tên miền admin vì venue 40.000 ghế nặng khoảng 90 KB.
-- **Lỗi do nginx tự trả** (413, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
+- **Giới hạn theo địa chỉ.** Danh sách show, `/cities`, trang sự kiện và sơ đồ ghế: mỗi IP được 200 lượt dồn, rồi 50 lượt mỗi giây; IPv6 thì cả dải /64 tính là một, như trong app. Quá thì 429 `RATE_LIMITED` kèm `Retry-After`. Con số để cao vì cả một trường học hay nhà mạng có thể dùng chung một IP. `seats/status` không bị tính, vì trang chọn ghế hỏi nó liên tục. Đặt ở nginx vì gói Cloudflare Free chỉ có một luật tần suất, đã dành cho `/auth/` ([4.4](#44-cloudflare-tunnel-access-waf)).
+- **Lỗi do nginx tự trả** (413, 429, 503) có thân JSON đúng khuôn của API, kèm `Access-Control-Allow-Origin`. Thiếu header này thì trình duyệt giấu nội dung lỗi với frontend.
 - **Log** không ghi token hàng chờ nằm trong URL.
 - **`/api/v1/admin/`, `/metrics`, `/docs`** trả 404 ở tên miền công khai.
 
@@ -1559,6 +1560,8 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 - 200 request mỗi giây trong lúc thay lần lượt hai bản API, 3 vòng: 0 lỗi trên 17.001, chậm nhất 61 ms. Tắt hẳn một bản 8 giây, 3 lần: 0 lỗi trên 15.001, một request chờ 2 giây.
 - Giới hạn đã biết: khi một bản API tắt hẳn, request đang nối tới bản đó có thể nhận 503, nếu đúng lúc đó nginx cập nhật danh sách máy chủ từ DNS. Đo ngày 23/12/2026, giết hai bản lần lượt ở 500 lượt mỗi giây: 1 lỗi trên 15.001.
 - CI khởi động nginx với file này và kiểm tra các đường dẫn nội bộ trả 404. Đã thử ngược: bỏ luật `/metrics`, bỏ luật admin, sai cú pháp; lần nào CI cũng đỏ.
+- Giới hạn theo địa chỉ (23/12/2026), thử trong container thật: một IP gọi danh sách show 1.000 lần liền thì 205 lượt qua và 795 lượt nhận 429; IP khác, dải /64 khác và `seats/status` không bị ảnh hưởng. CI kiểm tra lại, và đã thử ngược: bỏ `limit_req`, hoặc tính cả `seats/status`, thì CI đỏ.
+- Vì sao cần: 60 khách mua vé trong lúc 100 kết nối gọi `GET /shows` với `from` luôn đổi, 20 show 20.000 ghế, bốn API trên máy dev. p95 của giữ ghế, tạo đơn và webhook là 3.417, 2.879 và 2.204 ms; đếm ghế riêng theo show thì còn 620, 484 và 391 ms; chỉ còn 50 lượt gọi mỗi giây như nginx cho qua thì 26, 18 và 22 ms, bằng lúc không ai gọi dồn.
 
 ### 4.4 Cloudflare: Tunnel, Access, WAF
 
@@ -2349,13 +2352,14 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | Mỗi email mở một kết nối SMTP mới | `app/mailer.py` | Khi `outbox_pending` không giảm kịp. Giữ kết nối và gửi nhiều email |
 | Worker giữ transaction trong lúc gửi mail | `process_outbox` | Khi thấy nhiều kết nối `idle in transaction`. Đánh dấu "đang gửi", commit, gửi, rồi đánh dấu xong |
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
-| `GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache | `list_shows` | Đo được 17 ms mỗi lần với 20 show × 20.000 ghế. Nếu bị lợi dụng thì làm tròn `from` tới phút |
+| ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
 | `outbox`, `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá dòng đã xử lý quá 90 ngày |
 | Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
 | `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
 | ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
 | ~~Trang sự kiện đọc user từ DB trước cả khi đọc cache~~ | `get_event` | **Đã làm 21/12/2026.** Mỗi lượt xem của khách đã đăng nhập tốn một câu SQL và giữ một kết nối DB trong lúc đọc Redis. Nay chỉ đọc user khi sự kiện chưa xuất bản, như sơ đồ ghế (`test_a_cached_event_page_costs_signed_in_customers_no_query`) |
+| ~~Danh sách show và trang sự kiện: mỗi người mở lúc cache hết hạn tự đọc DB~~ | `list_shows`, `get_event` | **Đã làm 23/12/2026.** Nay họ dùng chung một lượt đọc ở mỗi process, như sơ đồ ghế. 400 người mở liên tục một trang sự kiện trong 5 giây, bốn API trên máy dev: số lần đọc sự kiện 405 và 557 → 13 và 13, số kết nối DB bận cùng lúc 53 → 4, trang chậm nhất 277 → 140 ms (`test_simultaneous_event_pages_share_the_work`) |
 
 **Kiểm tra.** Với mục nào đã làm: chạy lại đúng phép đo đã khiến bạn chọn nó, và `check.sql`.
 
