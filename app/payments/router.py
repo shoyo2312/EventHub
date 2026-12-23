@@ -527,6 +527,25 @@ async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
     return True
 
 
+async def _store(
+    session: AsyncSession, transfer: Transfer, bank_reference: str, order_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """The new row's ID, or None if the transfer's SePay ID or bank reference is stored already."""
+    return await session.scalar(
+        pg_insert(PaymentEvent)
+        .values(
+            provider_transaction_id=transfer.transaction_id,
+            bank_reference=bank_reference,
+            order_id=order_id,
+            amount=transfer.amount,
+            transfer_content=transfer.content,
+            payload=transfer.payload,
+        )
+        .on_conflict_do_nothing()  # any unique index: the ID or the bank reference
+        .returning(PaymentEvent.id)
+    )
+
+
 async def record_payment(session: AsyncSession, transfer: Transfer) -> str | None:
     """Stores one SePay transfer and applies it. Returns None if it changes nothing: one already
     stored, or one into another account that is not for an order."""
@@ -547,19 +566,7 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
         order_id = None
     # Stored before processing, in the same transaction. A repeat of the same transfer, by
     # SePay ID or by bank reference, hits a unique index and changes nothing (US-21).
-    event_id = await session.scalar(
-        pg_insert(PaymentEvent)
-        .values(
-            provider_transaction_id=transfer.transaction_id,
-            bank_reference=transfer.bank_reference,
-            order_id=order_id,
-            amount=transfer.amount,
-            transfer_content=transfer.content,
-            payload=transfer.payload,
-        )
-        .on_conflict_do_nothing()  # any unique index: the ID or the bank reference
-        .returning(PaymentEvent.id)
-    )
+    event_id = await _store(session, transfer, transfer.bank_reference, order_id)
     if event_id is None:
         earlier = await session.scalar(
             select(PaymentEvent)
@@ -573,20 +580,20 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
         if earlier is None:
             return None
         if _find_reference(earlier.transfer_content) != reference:
-            # A bank reused its reference for the same amount: this money is recorded nowhere.
-            log.error(
-                "SePay transaction %s was not recorded: an earlier transfer to another order has"
-                " its bank reference %r and amount. Check it by hand.",
-                transfer.transaction_id,
-                transfer.bank_reference,
-            )
-            return None
-        if order_id is None or earlier.order_id is not None or earlier.resolved_at is not None:
+            # A bank gave two transfers of one amount the same reference. This one is money too:
+            # kept under a reference of its own, which a repeat of it hits.
+            problem = "Same amount and bank reference as a transfer for another order"
+            order_id = None
+            bank_reference = f"{transfer.bank_reference} ({reference})"
+            event_id = await _store(session, transfer, bank_reference, order_id)
+            if event_id is None:
+                return None
+        elif order_id is None or earlier.order_id is not None or earlier.resolved_at is not None:
             # The same transfer names the same order, whether SePay repeats it or reports it once
             # through the webhook and once through the API, whose IDs differ.
             return None
-        # Kept as paid into another account, until BANK_ACCOUNT_NUMBER was put right.
-        earlier.order_id, event_id = order_id, earlier.id
+        else:  # kept as paid into another account, until BANK_ACCOUNT_NUMBER was put right
+            earlier.order_id, event_id = order_id, earlier.id
     if problem:
         log.error(
             "SePay transaction %s is kept as UNMATCHED, for an admin to apply: %s",
@@ -743,7 +750,9 @@ async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
     the rest."""
     async with SessionLocal() as session:
         stored = await session.execute(
-            select(PaymentEvent.bank_reference, PaymentEvent.amount).where(
+            select(
+                PaymentEvent.bank_reference, PaymentEvent.amount, PaymentEvent.transfer_content
+            ).where(
                 PaymentEvent.provider == "sepay",
                 PaymentEvent.order_id.is_not(None),  # the others may have found theirs by now
                 tuple_(PaymentEvent.bank_reference, PaymentEvent.amount).in_(
@@ -751,10 +760,10 @@ async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
                 ),
             )
         )
-        known = {tuple(row) for row in stored}
+        known = {(ref, amount, _find_reference(content)) for ref, amount, content in stored}
     recorded, done = 0, True
     for t in transfers:
-        if (t.bank_reference, t.amount) in known:
+        if (t.bank_reference, t.amount, _find_reference(t.content)) in known:
             continue
         try:
             async with SessionLocal() as session:

@@ -516,25 +516,72 @@ async def test_no_answer_of_sepay_keeps_seats_off_sale(
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
-async def test_a_transfer_lost_as_a_repeat_of_another_orders_is_reported(
-    client, make_user, show, caplog
+async def test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_an_admin(
+    client, make_user, published, monkeypatch, caplog
 ):
-    """Two transfers with one bank reference and amount: the second is not recorded (roadmap
-    7.1 finds out whether banks do that). At least it must not vanish without a word."""
+    """A bank gave two transfers of one amount the same reference (roadmap 7.1 finds out whether
+    any does). The second one's money is real too, so it must not be lost as a repeat."""
+    show, admin_h = published["show_id"], published["admin"]
     seats = [s["seat_id"] for s in await seat_map(client, show)]
-    (_, a), (_, b) = [await make_user() for _ in range(2)]
-    first = await checkout(client, a, show, [seats[0]])
-    second = await checkout(client, b, show, [seats[1]])
-    amount, ref = first["total"], first["payment"]["reference"]
+    (_, a), (_, b), (_, c) = [await make_user() for _ in range(3)]
+    orders = [
+        await checkout(client, h, show, [seat])
+        for h, seat in zip((a, b, c), seats[:3], strict=True)
+    ]
+    amount, refs = orders[0]["total"], [o["payment"]["reference"] for o in orders]
 
-    # Delivered twice, then seen again under another ID, as the API shows it: no alarm.
+    # Delivered twice, then seen again under another ID, as the API shows it: one transfer.
     for transaction_id in (9_001, 9_001, 9_002):
-        await webhook(client, amount, ref, transaction_id, reference_code="FT77")
-    assert "was not recorded" not in caplog.text
-    # Another customer's transfer, same bank reference and amount.
-    await webhook(client, amount, second["payment"]["reference"], 9_003, reference_code="FT77")
-    assert "SePay transaction 9003 was not recorded" in caplog.text
+        await webhook(client, amount, refs[0], transaction_id, reference_code="FT77")
     assert await db(select(func.count()).select_from(PaymentEvent)) == 1
+    assert errors(caplog) == []
+
+    # Two other customers' transfers. The third one's webhook is lost, so only the API has it.
+    for transaction_id in (9_003, 9_003, 9_004):
+        await webhook(client, amount, refs[1], transaction_id, reference_code="FT77")
+    in_api = [sepay(f"api-{n}", amount, ref, "FT77") for n, ref in enumerate(refs)]
+
+    async def found(since):
+        yield in_api
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert ["another order" in e for e in errors(caplog)] == [True, True]  # one each
+
+    kept = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    assert [(p["transfer_content"], p["outcome"], p["amount"]) for p in kept] == [
+        (refs[1], "UNMATCHED", amount),
+        (refs[2], "UNMATCHED", amount),
+    ]
+    assert all("another order" in p["resolution_note"] for p in kept)
+    assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PENDING"
+    url = f"/admin/payments/{kept[0]['id']}/apply"
+    body = {"order_id": orders[1]["id"], "note": "in the bank statement"}
+    r = await client.post(url, json=body, headers=admin_h)
+    assert (r.status_code, r.json()["outcome"]) == (200, "CONFIRMED")
+    assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PAID"
+
+
+async def test_a_transfer_an_admin_applied_is_not_kept_again_when_it_is_seen_again(
+    client, make_user, published, monkeypatch, caplog
+):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await webhook(client, order["total"], "tien ve", 9_001, reference_code="FT78")
+    [kept] = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    body = {"order_id": order["id"], "note": "the customer sent a receipt"}
+    await client.post(f"/admin/payments/{kept['id']}/apply", json=body, headers=admin_h)
+
+    async def found(since):
+        yield [sepay("api-1", order["total"], "tien ve", "FT78")]
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 0
+    await webhook(client, order["total"], "tien ve", 9_001, reference_code="FT78")
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 1
+    assert errors(caplog) == []
 
 
 async def test_a_transfer_is_recorded_however_odd_the_answer_around_it(

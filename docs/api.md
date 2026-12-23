@@ -741,7 +741,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 
 **Processing**, in one transaction:
 
-1. Insert into `payment_events`. A duplicate transaction ID does nothing.
+1. Insert into `payment_events`. A transfer already stored, by transaction ID or by bank reference and amount, does nothing. If the stored one names another order, a bank has given two transfers the same reference: this one is stored too, as `UNMATCHED`, and logged as an error.
 2. Find the order by the payment reference in the transfer content.
 3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`.
 
