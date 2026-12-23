@@ -4,6 +4,7 @@ Every job uses conditional UPDATEs or SKIP LOCKED, so running several workers at
 """
 
 import asyncio
+import faulthandler
 import logging
 from pathlib import Path
 
@@ -26,6 +27,7 @@ EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler 
 # over the limit fails and the outbox retries it.
 EMAIL_SENDERS = 4
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
+BLOCKED_SECONDS = 60  # see _end_if_blocked
 METRICS_PORT = 9100  # reached by Alloy inside the cluster only
 # The same checks the load test runs: the Dockerfile copies this one file into the image.
 CHECKS = text((Path(__file__).resolve().parents[1] / "ops/load/check.sql").read_text())
@@ -106,23 +108,29 @@ _HEARTBEAT = monitor(
     },
 )
 
-# (job, seconds between runs)
+# (job, seconds between runs, and how long one may take where that is more than five minutes)
 JOBS = [
     # US-24: tickets a few seconds after payment, however slow the mail server is
     (issue_tickets, TICK_SECONDS),
-    *[(send_emails, TICK_SECONDS)] * EMAIL_SENDERS,
+    # 100 emails a run, and a mail server that does not answer costs 10 seconds each
+    *[(send_emails, TICK_SECONDS, 3600)] * EMAIL_SENDERS,
     (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
     (_HEARTBEAT(reconcile_payments), 60),  # US-23: every minute
-    (sweep_transfers, 600),  # US-22: late transfers whose webhook was lost
+    # US-22: late transfers whose webhook was lost; days of them after an outage of SePay's
+    (sweep_transfers, 600, 3600),
     (measure, 60),  # dashboards and alerts (roadmap 5.4)
 ]
 
 
-async def run_every(job, every: float) -> None:
-    """Runs one job forever. Each job has its own loop, so a slow one cannot delay the others."""
+async def run_every(job, every: float, limit: float = 300) -> None:
+    """Runs one job forever. Each job has its own loop, so a slow one cannot delay the others. A
+    run longer than `limit` seconds hangs, on a server that never answers for example: it is given
+    up on, which is logged as an error, and the next one starts afresh."""
     while True:
         try:
-            if n := await job():
+            async with asyncio.timeout(limit):
+                n = await job()
+            if n:
                 log.info("%s: %d", job.__name__, n)
             # compose.prod.yml calls the worker unhealthy when this file gets old. One tiny syscall.
             ALIVE_FILE.touch()  # noqa: ASYNC240
@@ -133,8 +141,17 @@ async def run_every(job, every: float) -> None:
         await asyncio.sleep(every)
 
 
+async def _end_if_blocked() -> None:
+    """Whatever blocks the event loop also blocks run_every's timeouts, and Docker restarts only a
+    process that ended. So a thread prints where each one stands and ends this process, unless the
+    loop comes round to put it off."""
+    while True:
+        faulthandler.dump_traceback_later(BLOCKED_SECONDS, exit=True)  # replaces the last one
+        await asyncio.sleep(BLOCKED_SECONDS / 4)
+
+
 async def main() -> None:
-    await asyncio.gather(*(run_every(job, every) for job, every in JOBS))
+    await asyncio.gather(_end_if_blocked(), *(run_every(*job) for job in JOBS))
 
 
 if __name__ == "__main__":

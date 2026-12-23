@@ -514,6 +514,11 @@ async def main() -> None:
 
 **Đạt khi** test trên đạt và `uv run python -m app.worker` chạy bình thường ở máy dev.
 
+**Cập nhật (24/12/2026): worker treo hay dừng không còn giữ ghế lại.** Trước đó một việc chờ mãi một máy chủ không trả lời thì không báo lỗi và không chạy lần nào nữa, còn file `/tmp/worker-alive` vẫn mới vì các việc khác cũng chạm vào nó.
+- Mỗi lượt chạy có hạn trong `run_every`: 5 phút, riêng gửi email và quét bù giao dịch là 1 giờ vì có thể chạy lâu thật. Quá hạn thì lượt đó bị bỏ và ghi lỗi, lượt sau chạy lại từ đầu. Đã thử với một kết nối Postgres chết ngầm (không gói tin nào đi qua, không báo ngắt): việc đó chạy lại được sau 3,4 giây với hạn 1 giây.
+- Có gì đó chặn cả tiến trình thì không hạn nào ở trên chạy được. Khi đó `faulthandler` in ra chỗ đang kẹt và cho worker thoát sau 60 giây, rồi Docker bật lại.
+- Ghế của lượt giữ quá hạn không đợi worker nữa: sơ đồ ghế hiện là còn trống, và `POST /holds` tự nhả các ghế được hỏi. Đo trên show 20.000 ghế: câu nhả ghế vẫn dưới 0,1 ms khi không có gì quá hạn, 0,5 ms khi 5.000 lượt giữ quá hạn; đọc trạng thái ghế từ 2,5 thành 2,8 ms. Viết kiểu `IN (SELECT ... LIMIT 1000)` thì Postgres đọc cả bảng `holds`, 6 ms mỗi lần giữ ghế.
+
 ### 1.5 Gửi mail an toàn
 
 🔴 🧪 · 0,25 ngày
@@ -1999,7 +2004,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 
    Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
-3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Vì vậy vẫn cần mục 2.
+3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Worker bị treo thì tự bỏ lượt chạy đó hoặc tự thoát ([1.4](#14-worker-mỗi-việc-một-vòng-lặp)). Worker không khởi động nổi thì chỉ mục 2 báo cho bạn biết.
 
 **Kiểm tra trên staging.**
 - [ ] `docker compose stop worker`: có cảnh báo trong 10 phút (#143).
@@ -2947,7 +2952,7 @@ print(asyncio.run(sweep_transfers(hours=48)), 'transfers recorded')"
 
 ### D.2 Worker ngừng chạy
 
-Hậu quả tăng dần: vé không được phát, ghế hết hạn không được nhả, đơn không được đối soát. Tiền vẫn được webhook ghi nhận bình thường.
+Hậu quả tăng dần: vé không được phát, đơn quá hạn không được đối soát nên ghế của chúng không được nhả. Ghế mới giữ mà chưa thanh toán vẫn bán lại được, và tiền vẫn được webhook ghi nhận bình thường.
 
 1. `docker compose logs --tail 100 worker`, rồi `docker compose restart worker`.
 2. Xem tồn đọng: `SELECT event_type, count(*), min(created_at) FROM outbox WHERE processed_at IS NULL GROUP BY 1`.

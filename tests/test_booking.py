@@ -182,10 +182,10 @@ async def test_expired_holds_are_released(client, make_user, show):
     _, b_h = await make_user()
     seats = [s["seat_id"] for s in await seat_map(client, show)]
 
-    # The customer's own overdue hold does not block a new one, even before the job runs.
+    # The customer's own overdue hold does not block one for other seats, even before the job runs.
     first = (await hold(client, a_h, show, seats[:1])).json()["id"]
     await _set_hold(first, expires_at=_past())
-    second = (await hold(client, a_h, show, seats[:2])).json()["id"]
+    second = (await hold(client, a_h, show, seats[1:2])).json()["id"]
     assert (await client.get(f"/holds/{first}", headers=a_h)).json()["status"] == "EXPIRED"
 
     paying = (await hold(client, b_h, show, seats[2:3])).json()["id"]
@@ -200,6 +200,72 @@ async def test_expired_holds_are_released(client, make_user, show):
     async with SessionLocal() as session:
         assert await session.scalar(select(Hold.status).where(Hold.id == paying)) == "PAYING"
     assert await release_expired_holds() == 0
+
+
+async def _hold_status(hold_id) -> str:
+    async with SessionLocal() as session:
+        return await session.scalar(select(Hold.status).where(Hold.id == hold_id))
+
+
+async def test_overdue_seats_sell_while_the_worker_is_down(client, make_user, show):
+    """US-13: only the worker used to release other customers' overdue holds, so while it was down
+    their seats showed as taken, and were."""
+    (_, a_h), (_, b_h) = await make_user(), await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    old = (await hold(client, a_h, show, seats[:2])).json()["id"]
+    assert (await hold(client, b_h, show, seats[1:3])).status_code == 409  # not overdue yet
+    await _set_hold(old, expires_at=_past())
+
+    assert (await statuses(client, show))[:3] == ["AVAILABLE"] * 3
+    r = await client.get(f"/shows/{show}/seats/status")
+    assert r.json()["status"] == "A" * 9
+    r = await hold(client, b_h, show, seats[1:3])
+    assert r.status_code == 201, r.text
+    assert (await statuses(client, show))[:3] == ["AVAILABLE", "HELD", "HELD"]
+    assert await _hold_status(old) == "EXPIRED"  # with its other seat, which nobody asked for
+    async with SessionLocal() as session:
+        first = select(ShowSeat.status).where(ShowSeat.seat_id == uuid.UUID(seats[0]))
+        assert await session.scalar(first) == "AVAILABLE"
+
+
+async def test_a_request_takes_over_only_overdue_seats_it_can_have(client, make_user, show):
+    (_, a_h), (_, b_h), (_, c_h) = [await make_user() for _ in range(3)]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    paying = (await hold(client, a_h, show, seats[:1])).json()["id"]
+    await _set_hold(paying, status="PAYING", expires_at=_past())  # may have paid: US-23 decides
+    overdue = (await hold(client, b_h, show, seats[1:2])).json()["id"]
+    await _set_hold(overdue, expires_at=_past())
+    assert (await statuses(client, show))[:2] == ["HELD", "AVAILABLE"]
+
+    r = await hold(client, c_h, show, seats[:2])
+    assert r.status_code == 409
+    assert r.json()["error"]["details"]["seat_ids"] == seats[:1]
+    # All or nothing, and a request for other seats has nothing to do with it.
+    assert (await hold(client, c_h, show, seats[2:3])).status_code == 201
+    assert (await _hold_status(paying), await _hold_status(overdue)) == ("PAYING", "HELD")
+
+
+async def test_only_one_customer_gets_an_overdue_seat(client, make_user, show, monkeypatch):
+    monkeypatch.setattr("app.booking.router.HOLDS_PER_MINUTE", 1000)
+    owner, *users = [(await make_user())[1] for _ in range(31)]
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    for n in range(20):
+        r = await hold(client, owner, show, [seat])
+        assert r.status_code == 201, r.text
+        await _set_hold(r.json()["id"], expires_at=_past())
+        # Every other time the worker comes back at that moment, and may be first to release it.
+        others = [] if n % 2 else [release_expired_holds()]
+        results = await asyncio.gather(*(hold(client, h, show, [seat]) for h in users), *others)
+        won = [r.json()["id"] for r in results[: len(users)] if r.status_code == 201]
+        assert len(won) == 1 or (others and not won), [r.status_code for r in results[:30]]
+        lost = {r.json()["error"]["code"] for r in results[: len(users)] if r.status_code != 201}
+        assert lost == {"SEAT_UNAVAILABLE"}
+        async with SessionLocal() as session:
+            of = select(ShowSeat.hold_id).where(ShowSeat.seat_id == uuid.UUID(seat))
+            assert [str(h) for h in await session.scalars(of) if h] == won
+            await session.execute(update(ShowSeat).values(status="AVAILABLE", hold_id=None))
+            await session.execute(update(Hold).values(status="RELEASED"))
+            await session.commit()
 
 
 async def _minutes_pass(user, minutes: float) -> None:

@@ -107,7 +107,7 @@ As a customer, I want to cancel my hold so that I can pick different seats.
 **US-13: Release expired holds automatically**
 As the system, I want expired holds released automatically so that unpaid seats return to sale.
 - A hold still `HELD` after its expiry becomes `EXPIRED`, and its seats become `AVAILABLE`.
-- Seats are released within 60 seconds of expiry.
+- Seats are released within 60 seconds of expiry. The seat map shows them as free, and another customer can hold them, from the moment of expiry, even while the worker is down.
 - Holds in `PAYING` are never released by this job (see US-23).
 
 ### Phase D: Payment (core feature 2)

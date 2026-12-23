@@ -328,7 +328,7 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON users (lower(email) text_pattern_ops)` | Admin finds users by the start of their email. The unique index above sorts by the database's collation, so it cannot serve `LIKE 'lan%'`. The query sorts with `USING ~<~`, this index's own order | US-06 |
 | `UNIQUE ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` | At most one active hold per customer per show. A second one returns 409 `ACTIVE_HOLD_EXISTS` | US-10, Decision 2 |
 | `ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING', 'CONFIRMED')` | Counting seats toward the 8-ticket limit | US-11 |
-| `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job finds expired holds | US-13 |
+| `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job, hold requests and seat maps find expired holds | US-13 |
 | `ON holds (expires_at) WHERE status = 'PAYING'` | Reconciliation finds overdue payments | US-23 |
 | `ON show_seats (show_id) WHERE status = 'AVAILABLE'` | Counting available seats per show | US-02 |
 | `ON show_seats (hold_id)` | Releasing or selling all seats of a hold | US-12, US-13, US-21 |
@@ -364,6 +364,7 @@ These are the constraints and locks that make the core features correct. Each on
 | A late transfer is confirmed while the same customer creates a new hold, together exceeding 8 tickets | Both paths take `pg_advisory_xact_lock(hashtextextended(user_id::text \|\| ':' \|\| show_id::text, 0))` before counting | US-11, US-22 |
 | A late transfer re-sells seats that someone else just took | `confirm_payment` reads the seats from `hold_seats`, then runs `UPDATE show_seats SET status = 'SOLD' ... WHERE status = 'AVAILABLE'`. Fewer rows than seats means rollback and `NEEDS_REFUND` | US-22 |
 | The cleanup job expires a hold at the moment the customer checks out | Both use `UPDATE holds ... WHERE status = 'HELD'`. Only one changes the row, the other sees 0 rows | US-13, US-20 |
+| Many customers ask for a seat of the same overdue hold, or the cleanup job runs at that moment | Each expires the hold with `FOR UPDATE SKIP LOCKED`: one gets it and the seat, the others find the seat taken and get 409. Nobody waits | US-10, US-13 |
 | A webhook is delivered twice at the same time | `UNIQUE (provider, provider_transaction_id)` on `payment_events`. The second insert does nothing | US-21 |
 | The webhook and reconciliation record the same transfer under different SePay IDs | Unique index on `(provider, bank_reference, amount)`. The second insert does nothing | US-21, US-23 |
 | An admin cancels a show while a customer checks out or a transfer arrives | The cancel updates the show row first, and checkout and `confirm_payment` take `FOR SHARE` on it, so one waits for the other. No order is left `PENDING` or `PAID` on a cancelled show | US-20, US-21, 3.12 |

@@ -30,7 +30,7 @@ stateDiagram-v2
 | From | To | Triggered by | Story |
 | --- | --- | --- | --- |
 | `AVAILABLE` | `HELD` | Customer holds seats | US-10 |
-| `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, reconciliation finds no transfer, the amount is wrong, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
+| `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, someone else asks for a seat of an overdue hold, reconciliation finds no transfer, the amount is wrong, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
 | `HELD` | `SOLD` | `confirm_payment` | US-21, US-23 |
 | `AVAILABLE` | `SOLD` | `confirm_payment` for a late transfer while the seat is still free. The seats to sell come from `hold_seats`, because `show_seats.hold_id` was cleared when the hold expired | US-22 |
 | `AVAILABLE` | `BLOCKED` | Organizer takes the seat off sale: behind a pillar, for a camera, for a sponsor. All the seats asked for, or `409` and none: a seat someone holds is never taken from them | 3.15 |
@@ -65,7 +65,7 @@ stateDiagram-v2
 | (new) | `HELD` | Customer holds seats. Expires in 10 minutes | US-10 |
 | `HELD` | `PAYING` | Checkout. Deadline set to now plus 5 minutes | US-20 |
 | `HELD` | `RELEASED` | Customer cancels | US-12 |
-| `HELD` | `EXPIRED` | Cleanup job, after the 10-minute deadline | US-13 |
+| `HELD` | `EXPIRED` | Cleanup job, after the 10-minute deadline, or before it runs, a hold request for one of its seats or by the same customer | US-13 |
 | `PAYING` | `PAYING` | Reconciliation finds no transfer yet, or only part of the total. Deadline plus 2 minutes, at most 3 times | US-22, US-23 |
 | `PAYING` | `CONFIRMED` | `confirm_payment` from the webhook or reconciliation, once the transfers reach the total | US-21, US-23 |
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
@@ -76,6 +76,7 @@ Notes:
 
 - `HELD` and `PAYING` are the active states. The partial unique index on `holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` guarantees at most one active hold per customer per show.
 - The cleanup job only touches `HELD`. Only reconciliation can expire a `PAYING` hold, because the customer may already have paid.
+- Seats of an overdue `HELD` hold do not wait for the cleanup job: `GET /shows/{id}/seats` and `/seats/status` show them as `AVAILABLE`, and `POST /holds` expires the overdue holds on the seats it asks for before taking them. So a worker that is down costs no sale.
 - The 8-ticket limit counts `HELD`, `PAYING` and `CONFIRMED` holds.
 - `EXPIRED` and `RELEASED` holds of the last hour decide whether the customer has to wait before the next one (US-32). Each counts from `created_at` to the earlier of `updated_at` and `expires_at`, 10 minutes at most. From 30 minutes on, `POST /holds` answers 429 until 15 minutes after the last one ended.
 
