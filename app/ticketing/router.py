@@ -21,11 +21,12 @@ from app.auth.router import (
     email_password_reset,
     email_verification,
 )
-from app.auth.security import get_current_user
+from app.auth.security import get_current_user, require_role
 from app.db import SessionLocal, get_session, rate_limit
 from app.errors import forbidden, invalid_state, not_found
 from app.mailer import render, send_email
 from app.models import (
+    AdminAction,
     Event,
     EventStaff,
     HoldSeat,
@@ -46,6 +47,9 @@ from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 MAX_ATTEMPTS = 15
 RESEND_WINDOW = 60 * 60
 RESENDS_PER_ORDER = 3
+# A scan uses the ticket up, so it counts only from this long before the show to this long after its
+# start: trying the scanner out on a real ticket the day before must not keep its customer out.
+GATE_OPENS, GATE_CLOSES = timedelta(hours=6), timedelta(hours=12)
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ticketing"])
@@ -94,8 +98,11 @@ class MyOrderOut(ShowRef):
     paid_at: LocalDatetime | None
 
 
-class CheckInIn(BaseModel):
+class TicketCodeIn(BaseModel):
     code: str = Field(min_length=1, max_length=100)
+
+
+class CheckInIn(TicketCodeIn):
     show_id: uuid.UUID  # the show this gate admits; a ticket for another show is refused
 
 
@@ -588,7 +595,7 @@ async def gate_shows(
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
         .where(
-            Show.starts_at.between(now - timedelta(hours=12), now + timedelta(hours=24)),
+            Show.starts_at.between(now - GATE_CLOSES, now + timedelta(hours=24)),
             Event.status == "PUBLISHED",
             Show.cancelled_at.is_(None),
             _works_gate(user),
@@ -637,7 +644,13 @@ async def check_in(
 ) -> CheckInOut:
     found = (
         await session.execute(
-            select(Ticket.id, Ticket.show_id, Show.cancelled_at, _works_gate(user).label("allowed"))
+            select(
+                Ticket.id,
+                Ticket.show_id,
+                Show.cancelled_at,
+                Show.starts_at,
+                _works_gate(user).label("allowed"),
+            )
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
@@ -652,11 +665,16 @@ async def check_in(
         return CheckInOut(valid=False, reason="WRONG_SHOW")
     if found.cancelled_at is not None:
         return CheckInOut(valid=False, reason="SHOW_CANCELLED")
+    now = datetime.now(UTC)
+    if now < found.starts_at - GATE_OPENS:
+        return CheckInOut(valid=False, reason="TOO_EARLY")
+    if now > found.starts_at + GATE_CLOSES:
+        return CheckInOut(valid=False, reason="TOO_LATE")
     # Two gates scanning at once: only one UPDATE finds checked_in_at still NULL.
     checked_in_at = await session.scalar(
         update(Ticket)
         .where(Ticket.id == found.id, Ticket.checked_in_at.is_(None))
-        .values(checked_in_at=func.now())
+        .values(checked_in_at=func.now(), checked_in_by=user.id)
         .returning(Ticket.checked_in_at)
         .execution_options(synchronize_session=False)
     )
@@ -667,3 +685,39 @@ async def check_in(
     _, seat, category = (await session.execute(_tickets().where(Ticket.id == found.id))).one()
     seat_label = SeatLabel(section=seat.section, row_label=seat.row_label, number=seat.number)
     return CheckInOut(valid=True, checked_in_at=checked_in_at, seat=seat_label, category=category)
+
+
+@router.post("/check-ins/undo", status_code=204)
+async def undo_check_in(
+    body: TicketCodeIn,
+    user: User = Depends(require_role("organizer")),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """For a ticket scanned by mistake: it opens the gate again. For the event's organizer alone,
+    since whoever can do this can let two people in with one ticket, and always recorded."""
+    found = (
+        await session.execute(
+            select(Ticket, Event.organizer_id)
+            .join(Show, Show.id == Ticket.show_id)
+            .join(Event, Event.id == Show.event_id)
+            .where(Ticket.code == body.code)
+            .with_for_update(of=Ticket)
+        )
+    ).first()
+    if found is None:
+        raise not_found("Ticket")
+    ticket, organizer_id = found
+    if organizer_id != user.id:
+        raise forbidden()
+    if ticket.checked_in_at is None:
+        raise invalid_state("This ticket has not been scanned.")
+    scan = {
+        "checked_in_at": ticket.checked_in_at.isoformat(),
+        "checked_in_by": ticket.checked_in_by and str(ticket.checked_in_by),
+    }
+    session.add(
+        AdminAction(admin_id=user.id, action="undo_check_in", target_id=ticket.id, details=scan)
+    )
+    ticket.checked_in_at = ticket.checked_in_by = None
+    await session.commit()
+    return Response(status_code=204)

@@ -39,6 +39,7 @@ from app.models import (
     Seat,
     Show,
     ShowSeat,
+    Ticket,
     TicketCategory,
     User,
     Venue,
@@ -50,7 +51,13 @@ from app.payments.router import (
     money_to_return,
 )
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
-from app.ticketing.router import SeatLabel, TicketOut, email_tickets_again, order_tickets
+from app.ticketing.router import (
+    SeatLabel,
+    TicketOut,
+    _ticket_fields,
+    _tickets,
+    email_tickets_again,
+)
 
 # One object, so an endpoint that also asks for the admin reuses the router's check.
 admin_only = require_role("admin")
@@ -616,13 +623,17 @@ class OutboxOut(BaseModel):
     created_at: LocalDatetime
 
 
+class AdminTicketOut(TicketOut):
+    checked_in_by: str | None  # the email of whoever scanned it
+
+
 class AdminOrderDetailOut(AdminOrderOut):
     pay_by: LocalDatetime | None  # only while PENDING
     event_title: str
     starts_at: LocalDatetime
     customer: UserOut
     seats: list[OrderSeatOut]
-    tickets: list[TicketOut]
+    tickets: list[AdminTicketOut]
     payments: list[AdminPaymentOut]  # every transfer, oldest first
     events: list[OutboxOut]  # issuing tickets and sending emails, oldest first
 
@@ -662,6 +673,13 @@ async def order_detail(
         .where(HoldSeat.hold_id == order.hold_id)
         .order_by(Seat.id)
     )
+    tickets = await session.execute(
+        _tickets()
+        .add_columns(User.email)
+        .outerjoin(User, User.id == Ticket.checked_in_by)
+        .where(Ticket.order_id == order_id)
+        .order_by(Seat.id)
+    )
     payments = await session.scalars(
         select(PaymentEvent)
         .where(PaymentEvent.order_id == order_id)
@@ -678,7 +696,10 @@ async def order_detail(
         starts_at=starts_at,
         customer=UserOut.model_validate(customer),
         seats=[OrderSeatOut(**row) for row in seats.mappings()],
-        tickets=await order_tickets(session, order_id),
+        tickets=[
+            AdminTicketOut(**_ticket_fields(*row), checked_in_by=scanner)
+            for *row, scanner in tickets
+        ],
         payments=await _payments_out(session, list(payments)),
         events=[OutboxOut.model_validate(e) for e in events],
     )

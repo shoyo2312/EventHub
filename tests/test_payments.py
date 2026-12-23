@@ -849,6 +849,7 @@ async def test_check_in(client, make_user, published, monkeypatch):
     await pay(client, order)
     await ticketing.process_outbox()
     first, second = (await client.get(f"/orders/{order['id']}", headers=h)).json()["tickets"]
+    await start_show(show)
 
     async def scan(code, headers=org_h, show_id=show):
         body = {"code": code, "show_id": show_id}

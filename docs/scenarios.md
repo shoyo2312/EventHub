@@ -222,8 +222,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
-| 147 | Quét vé hợp lệ | ✅ `valid: true` kèm ghế và hạng vé | — |
-| 148 | Quét lại vé đã vào | ✅ `valid: false`, `ALREADY_CHECKED_IN`, kèm giờ vào lần đầu | — |
+| 147 | Quét vé hợp lệ | ✅ `valid: true` kèm ghế và hạng vé. (đã sửa) Lưu cả người quét. Chỉ quét được từ 6 giờ trước tới 12 giờ sau giờ diễn: ngoài khoảng đó nhận `TOO_EARLY` hoặc `TOO_LATE` và vé vẫn chưa bị dùng, nên thử máy quét bằng vé thật trước ngày diễn không làm khách bị chặn ở cổng | — |
+| 148 | Quét lại vé đã vào | ✅ `valid: false`, `ALREADY_CHECKED_IN`, kèm giờ vào lần đầu. Quét nhầm thì organizer (không phải nhân viên cổng) hoàn tác bằng `POST /check-ins/undo`, có ghi lại ai hoàn tác và lượt quét nào | — |
 | 149 | Hai cổng quét cùng một vé cùng lúc | ✅ Chỉ một cổng nhận `valid: true` | — |
 | 150 | Mã vé không tồn tại | ✅ 404 | — |
 | 151 | Vé của sự kiện organizer khác | ✅ 403 | — |

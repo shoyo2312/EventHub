@@ -167,10 +167,12 @@ As a customer, I want to see all my tickets so that I can show them at the gate 
 
 **US-26: Check in at the gate**
 As an organizer, I want to scan a ticket's QR code so that only valid tickets get in.
-- A valid, unused ticket returns `valid: true` with seat and category, and records the check-in time.
+- A valid, unused ticket returns `valid: true` with seat and category, and records the check-in time and who scanned it.
 - A ticket already scanned returns `valid: false` with the first check-in time.
 - The gate sends the show it admits. A ticket for another show, even of the same event, returns `valid: false` with `WRONG_SHOW` and stays unused.
+- A ticket can be scanned from 6 hours before the show starts to 12 hours after. Outside that window it returns `valid: false` with `TOO_EARLY` or `TOO_LATE` and stays unused, so that trying out the scanner on a real ticket does not use it up.
 - When the same ticket is scanned at two gates at the same time, exactly one scan succeeds.
+- The event's organizer, but not its gate staff, can undo a scan made by mistake. The ticket then opens the gate again, and who undid which scan is recorded.
 - Organizers can scan only tickets for their own events. They can list other accounts as gate staff of an event: those scan its tickets too, see how many people are in, and see nothing else.
 
 ### Phase F: Flash-sale traffic (core feature 3)

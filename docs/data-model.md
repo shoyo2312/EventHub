@@ -45,10 +45,11 @@ erDiagram
     show_seats ||--o{ hold_seats : "requested in"
     holds ||--o| orders : "checked out as"
     orders ||--o{ tickets : issues
+    users |o--o{ tickets : scans
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category or an outbox row.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category, an outbox row or a ticket.
 
 ---
 
@@ -264,7 +265,8 @@ Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that l
 | `category_id` | `uuid` | NOT NULL, FK → `ticket_categories` | Category at the time of purchase |
 | `price` | `bigint` | NOT NULL | Price paid, copied at checkout; 0 for an invitation. Revenue (US-08) sums this column, so later price changes do not rewrite history |
 | `code` | `text` | NOT NULL, UNIQUE | Random 128-bit value encoded in the QR code (US-24) |
-| `checked_in_at` | `timestamptz` | NULL | Set once at the gate (US-26) |
+| `checked_in_at` | `timestamptz` | NULL | Set by the one scan that lets the ticket in (US-26). Undoing the scan clears it |
+| `checked_in_by` | `uuid` | NULL, FK → `users` | Who made that scan. NULL too for scans from before 24/12/2026. No index: users are never deleted, and nothing looks tickets up by it |
 | `guest_email`, `guest_name` | `text` | NULL | Who an invitation was given to. The guest needs no account |
 | `created_at` | `timestamptz` | NOT NULL | |
 
@@ -291,15 +293,15 @@ Events written in the same transaction as the data change, then processed by a w
 
 ### 3.15 `admin_actions`
 
-Who did what under `/admin` (roadmap 1.8). Written in the same transaction as the action it records.
+Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Written in the same transaction as the action it records.
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7 |
-| `admin_id` | `uuid` | NOT NULL, FK → `users` | |
-| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `create_venue`, `delete_venue`, `set_role`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment` |
-| `target_id` | `uuid` | NOT NULL | The order, payment, user, event or venue acted on |
-| `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, or the venue name |
+| `admin_id` | `uuid` | NOT NULL, FK → `users` | The organizer for `undo_check_in` |
+| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `create_venue`, `delete_venue`, `set_role`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `undo_check_in` |
+| `target_id` | `uuid` | NOT NULL | The order, payment, user, event, venue or ticket acted on |
+| `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, the venue name, or the scan undone |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 
 ### 3.16 `event_staff`

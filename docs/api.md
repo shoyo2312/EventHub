@@ -124,6 +124,7 @@ Every error uses the same body:
 | GET | `/me/gate-shows` | Any user | US-26 |
 | GET | `/shows/{show_id}/check-ins/summary` | Owning organizer, gate staff | US-26 |
 | POST | `/check-ins` | Owning organizer, gate staff | US-26 |
+| POST | `/check-ins/undo` | Owning organizer | US-26 |
 | POST | `/shows/{show_id}/queue` | Customer | US-30 |
 | GET | `/queue/{queue_token}` | Customer | US-30, US-31 |
 | POST | `/holds` | Customer | US-10, US-11 |
@@ -552,9 +553,21 @@ A ticket for another show, even of the same event, is refused and stays unused:
 { "valid": false, "reason": "WRONG_SHOW" }
 ```
 
-A ticket of a cancelled show is refused the same way, with `"reason": "SHOW_CANCELLED"`.
+The same way, and also left unused:
+
+| `reason` | When |
+| --- | --- |
+| `SHOW_CANCELLED` | The show was cancelled |
+| `TOO_EARLY` | More than 6 hours before the show starts |
+| `TOO_LATE` | More than 12 hours after the show started |
 
 `404` if no ticket has this code. `403` if the caller does not work the gate of the ticket's event.
+
+### `POST /check-ins/undo` (US-26)
+
+For a ticket scanned by mistake. Body `{ "code": "q3V9x..." }`. `204`, and the ticket opens the gate again. Only the event's organizer may do this, not its gate staff: whoever can undo a scan can let two people in with one ticket. Who undid it, and whose scan it was, are recorded: admins read them with `GET /admin/actions?target_id=<ticket id>`.
+
+`404` if no ticket has this code, `403` for anyone but the event's organizer, `409 INVALID_STATE` if the ticket has not been scanned.
 
 ---
 
@@ -767,7 +780,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `PATCH /admin/events/{event_id}` | Fixes the `title` or `description` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
 | `PATCH /admin/ticket-categories/{category_id}` | Changes the `name` or `price` of a category, at any time. Orders already placed keep their total; a customer who holds a seat pays the new price at checkout. The old and new values are kept in the audit log |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except what is flagged and refunded on its own: `DUPLICATE_PAYMENT` transfers, and the surplus of an `OVERPAID` one |
-| `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets`, `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
+| `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets` (each with `checked_in_by`, the email of whoever scanned it), `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
 | `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are emailed too |
 | `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future, within 5 years, and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. `409 SHOW_CANCELLED` for a cancelled show |
@@ -783,7 +796,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
 | `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`, in which `<address>` stands for the customer's email address. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
-| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
+| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, or which scans of a ticket its organizer undid, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
 Any transition not allowed by the state machines returns `409 INVALID_STATE`.
 

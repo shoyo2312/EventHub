@@ -1245,6 +1245,12 @@ app.add_middleware(
 
 **Đạt khi** test đạt, và hai điện thoại soát cùng lúc ở staging cho kết quả đúng.
 
+**Cập nhật (24/12/2026): khung giờ, người quét, hoàn tác.** Trước đó vé quét được ngay từ lúc mua, nên thử máy quét bằng vé thật là khách bị chặn ở cổng, và không biết ai đã quét.
+- Chỉ quét được từ 6 giờ trước tới 12 giờ sau giờ diễn. Ngoài khoảng đó: `valid: false` với `TOO_EARLY` hoặc `TOO_LATE`, vé vẫn chưa bị dùng. **Muốn thử máy quét trước ngày diễn** thì dùng một show thử có giờ diễn trong ngày.
+- Cột mới `tickets.checked_in_by`. Admin thấy email người quét ở `GET /admin/orders/{id}`. Migration thêm cột và khoá ngoại trong một câu lệnh, nên Postgres không đọc bảng `tickets`: 0,9 ms với 500.000 vé, so với 32 ms khi tách làm hai.
+- `POST /check-ins/undo` `{code}` cho chủ sự kiện. Nhân viên cổng không được dùng, vì ai hoàn tác được thì cho được hai người vào bằng một vé. Mỗi lần hoàn tác để lại một dòng trong `admin_actions` (`undo_check_in`).
+- Test: `test_the_gate_scans_from_6_hours_before_the_show_to_12_hours_after`, `test_a_scan_records_who_made_it_and_the_organizer_can_undo_it`.
+
 ### 3.12 Huỷ show và đổi giờ diễn
 
 🟡 · 3 ngày · sau 3.2, 3.8
