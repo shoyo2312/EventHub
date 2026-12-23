@@ -577,6 +577,7 @@ Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email
 | --- | --- |
 | `sqlstate` bắt đầu bằng `22` (giá trị Postgres không lưu được) | 422 `VALIDATION_ERROR` |
 | Hết kết nối trong pool; `55P03` chờ khoá quá lâu; `57014` query quá lâu; `53300` Postgres hết kết nối | 503 `SERVICE_UNAVAILABLE`, kèm `Retry-After: 2` |
+| Từ 24/12/2026: Postgres đang tắt hoặc đang khởi động (`57P..`), không nối được hoặc mất kết nối (`08...`), không trả lời trong 15 giây | Cũng 503. Mỗi lỗi 503 của bảng này để lại một dòng `PostgreSQL is busy or away` kèm lý do trong log |
 | Còn lại | `raise exc`, để thành 500 và có traceback |
 
 3. `app/schemas.py`: `decode_cursor` bắt thêm `AttributeError`.
@@ -598,6 +599,16 @@ ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 - [x] Ở dev: `docker compose exec postgres psql -U eventhub -c "SHOW statement_timeout"` trả `10s`.
 
 **Đạt khi** các test đạt, và `docs/api.md` mục 1.1 ghi 503 kèm `Retry-After`.
+
+**24/12/2026:** Postgres khởi động lại thì mọi request cần DB nhận 500, vì asyncpg báo lỗi mất kết nối theo bốn kiểu khác nhau và `app/errors.py` không biết kiểu nào. `statement_timeout` lại do chính Postgres tính, nên Postgres (hoặc mạng tới nó) **treo** thì không ai dừng câu query: request chờ, và giữ kết nối, cho tới khi hết treo. Nay `app/db.py` cho 5 giây để kết nối và 15 giây cho một câu query, lớn hơn 10 giây của Postgres và nhỏ hơn 30 giây của nginx. Đo ở máy dev, một process, mỗi bài một lượt (số request lỗi khác nhau vì Postgres mất 0,9 và 1,9 giây để khởi động lại):
+
+| | Trước | Sau |
+| --- | --- | --- |
+| Khởi động lại Postgres trong lúc có tải: request lỗi | 272, toàn bộ là 500 | 72, toàn bộ là 503 |
+| Postgres đứng hình 45 giây: request chờ lâu nhất | 45,5 giây (nginx cắt ở giây 30) | 17,5 giây |
+| Request tốt đầu tiên sau khi hết đứng hình | 1,0 giây | 0,5 giây |
+
+Test: `test_no_connection_to_the_database_is_a_503`, `test_a_query_cut_off_by_a_restart_is_a_503`, `test_a_connection_lost_between_two_queries_is_a_503`, `test_a_database_that_stops_answering_is_a_503`.
 
 ### 1.8 Nhật ký thao tác của admin
 

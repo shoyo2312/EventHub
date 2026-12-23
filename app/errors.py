@@ -1,5 +1,6 @@
 """One error body for the whole API (docs/api.md section 1.1)."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -10,6 +11,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
+log = logging.getLogger("eventhub")
+
 _HTTP_CODES = {
     401: "UNAUTHENTICATED",
     403: "FORBIDDEN",
@@ -18,7 +21,8 @@ _HTTP_CODES = {
     503: "SERVICE_UNAVAILABLE",
 }
 # PostgreSQL is busy, not broken: lock wait too long, statement too long, out of connections.
-_BUSY_SQLSTATES = {"55P03", "57014", "53300"}
+# Or it is away: shutting down or starting (57P..), no connection to it (08...).
+_BUSY_SQLSTATES = ("55P03", "57014", "53300", "57P", "08")
 
 
 class AppError(Exception):
@@ -82,13 +86,19 @@ def install(app: FastAPI) -> None:
         return JSONResponse(body, status_code=503)
 
     @app.exception_handler(PoolTimeoutError)
+    @app.exception_handler(TimeoutError)  # command_timeout in app/db.py
     @app.exception_handler(DBAPIError)
     async def _database(_: Request, exc: Exception) -> JSONResponse:
         sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or ""
         if sqlstate.startswith("22"):  # a value PostgreSQL cannot store, e.g. a NUL in text
             body = _body("VALIDATION_ERROR", "Request is invalid.", {"fields": []})
             return JSONResponse(body, status_code=422)
-        if isinstance(exc, PoolTimeoutError) or sqlstate in _BUSY_SQLSTATES:
+        if (
+            isinstance(exc, PoolTimeoutError | TimeoutError)
+            or exc.connection_invalidated  # lost since the last query
+            or sqlstate.startswith(_BUSY_SQLSTATES)
+        ):
+            log.warning("PostgreSQL is busy or away: %r", getattr(exc, "orig", exc))
             body = _body("SERVICE_UNAVAILABLE", "We are busy right now. Please try again.")
             return JSONResponse(body, status_code=503, headers={"Retry-After": "2"})
         raise exc  # a real bug: a 500 with its traceback in the log

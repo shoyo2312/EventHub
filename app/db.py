@@ -4,6 +4,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+import asyncpg
 import redis.asyncio as redis
 from fastapi import Response
 from pydantic_core import to_json
@@ -15,6 +16,16 @@ from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 from app.errors import AppError
 
+
+async def _connect(*args: Any, **kwargs: Any) -> asyncpg.Connection:
+    """asyncpg.connect, with one of its own errors for a network failure too. SQLAlchemy would pass
+    that on as a plain OSError, which app/errors.py cannot tell from a bug."""
+    try:
+        return await asyncpg.connect(*args, **kwargs)
+    except OSError as exc:  # refused, cut off, no such host, or too slow
+        raise asyncpg.ClientCannotConnectError(f"cannot connect: {exc!r}") from exc
+
+
 engine = create_async_engine(
     settings.database_url,
     pool_pre_ping=True,
@@ -24,6 +35,9 @@ engine = create_async_engine(
     # Error messages, so logs, Sentry and outbox.last_error, never show the values of a
     # query: emails, password hashes, tokens.
     hide_parameters=True,
+    # Seconds to connect, and for one query. PostgreSQL ends a slow query itself after 10
+    # (ops/postgres/app-role.sql): the second one is for when PostgreSQL hangs, or the network.
+    connect_args={"async_creator_fn": _connect, "timeout": 5, "command_timeout": 15},
 )
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 # Calls beyond max_connections wait for a free one. The default pool raises instead, and the
