@@ -178,8 +178,8 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴 · staging chạy trên máy ở nhà, cạnh Coolify: user `deploy`, sysctl, tự chạy lại sau khi khởi động lại máy; còn tường lửa, và VPS cho production
-- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging chạy đủ 7 dịch vụ, 5 trên 7 mục kiểm tra đạt, tự chạy lại sau khi khởi động lại máy; còn hai mục kiểm tra và production
-- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; còn IP thật từ điện thoại, 413 và gzip ở staging
+- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging đạt cả 7 mục kiểm tra, tự chạy lại sau khi khởi động lại máy; còn production
+- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; 413 và gzip đạt ở staging; còn IP thật từ điện thoại
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
@@ -188,7 +188,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
-- [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
+- [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong, project Sentry đã tạo và staging đã cấu hình; còn thử ba mục ở staging
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · nhịp tim của đối soát xong (code và test); còn tạo Uptime Monitor và thử hai cảnh báo ở staging
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
@@ -1501,8 +1501,8 @@ echo "$TAG" > .release
 **Kiểm tra.**
 - [x] `docker compose ps`: mọi dịch vụ `healthy` hoặc `running`.
 - [x] `docker compose exec nginx curl -s -H 'Host: api.<domain>' http://127.0.0.1/health/ready` trả `"status":"ok"`.
-- [ ] `time docker compose stop worker` dưới 2 giây.
-- [ ] `docker compose restart redis`, rồi poll hàng chờ: vị trí không mất.
+- [x] `time docker compose stop worker` dưới 2 giây.
+- [x] `docker compose restart redis`, rồi poll hàng chờ: vị trí không mất.
 - [x] `docker compose exec api_a touch /srv/x` báo lỗi "Read-only file system".
 - [x] `docker compose exec api_a printenv | grep -c TUNNEL` trả `0`.
 - [x] `docker compose exec postgres psql -U eventhub -Atc "SELECT usename, usesuper FROM pg_user"`: `eventhub_app` là `f`.
@@ -1515,7 +1515,7 @@ echo "$TAG" > .release
 - Sửa so với bản mẫu: healthcheck của Postgres hỏi qua TCP (`-h 127.0.0.1`), vì lúc tạo dữ liệu lần đầu, một Postgres tạm trả "sẵn sàng" qua socket rồi tắt đi. Image Alloy ghim `v1.22.1`, bản đã `validate`.
 - CI kiểm tra cú pháp `compose.prod.yml`. Dependabot theo dõi cả các image trong hai file compose và `ops/postgres`, trừ phiên bản lớn của Postgres: bản mới không đọc được dữ liệu của bản cũ.
 
-**Kết quả trên staging (21/12/2026).** Dựng bằng đúng các lệnh trên, cả 7 dịch vụ. Năm mục đã đánh dấu là đạt; còn đo thời gian dừng worker và thử khởi động lại Redis. Khởi động lại máy: cả cụm tự chạy lại trong khoảng một phút, `pgbackrest check` vẫn đạt.
+**Kết quả trên staging (21/12/2026).** Dựng bằng đúng các lệnh trên, cả 7 dịch vụ. Năm mục đã đánh dấu là đạt; hai mục còn lại đạt ngày 24/12/2026: worker dừng trong 0,2 giây (ba lần), Redis khởi động lại mất 0,7 giây và khách vẫn giữ số 600, chỉ một lượt poll nhận 503. Khởi động lại máy: cả cụm tự chạy lại trong khoảng một phút, `pgbackrest check` vẫn đạt.
 - Chạy `docker compose run --rm --no-deps api_a python -c "import app.config"` trước khi dựng: lệnh này báo ngay biến nào còn thiếu trong `.env.app`, chưa cần tới DB.
 - `.env` có `TAG=unused`, nên mọi lệnh `docker compose` gõ tay phải chạy sau `export TAG=$(cat .release)`. Thiếu dòng đó thì `docker compose up -d nginx` cố dựng lại API bằng image `:unused` và báo lỗi.
 - Thêm `COMPOSE_FILE=compose.prod.yml` vào `.env` để khỏi phải `export COMPOSE_FILE` mỗi lần.
@@ -1548,11 +1548,11 @@ n admin.<domain> /api/v1/admin/events    # 401
 n api.<domain> /metrics                  # 404
 ```
 
-Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Còn ba mục dưới đây.
+Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Trong ba mục dưới đây còn mục đầu.
 
 - [ ] Đăng nhập sai từ điện thoại dùng 4G, rồi `docker compose exec redis redis-cli --scan --pattern 'rl:login:ip*'`: thấy đúng IP công cộng của điện thoại, không phải `172.30.*`.
-- [ ] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
-- [ ] Sơ đồ ghế có `Content-Encoding: gzip` khi gửi `Accept-Encoding: gzip`. Bản thử: 138 KB còn 18 KB với 1.000 ghế.
+- [x] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
+- [x] Sơ đồ ghế có `Content-Encoding: gzip` khi gửi `Accept-Encoding: gzip`. Bản thử: 138 KB còn 18 KB với 1.000 ghế. Staging (24/12/2026): 3,43 MB còn 447 KB với 25.000 ghế.
 
 **Đạt khi** mọi điều trên đúng.
 
@@ -1920,8 +1920,9 @@ Mục đích: khi có sự cố, bạn biết **trước** khách, và tìm ra n
 
 **Kiểm tra.**
 - [x] `test_request_id_is_in_the_response_and_the_log`.
-- [ ] Trên staging: gọi một API, lấy `X-Request-ID`, tìm thấy đúng dòng đó ở cả log nginx lẫn log app.
-- [ ] `docker compose logs --since 1h | grep -iE '@gmail|eyJ'` không ra gì.
+- [x] Trên staging: gọi một API, lấy `X-Request-ID`, tìm thấy đúng dòng đó ở cả log nginx lẫn log app.
+- [x] `docker compose logs --since 1h | grep -iE '@gmail|eyJ'` không ra gì.
+  - Staging, 24/12/2026: tìm mọi địa chỉ email và token trong khoảng 395.000 dòng log của chín container, gồm cả loạt đo tải và năm request cố tình mang email, token: 0 dòng. Chưa gồm đăng ký thật, vì CAPTCHA chặn script.
 
 **Đạt khi** ba điều trên đúng.
 
