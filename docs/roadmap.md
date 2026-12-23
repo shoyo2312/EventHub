@@ -1972,7 +1972,7 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 
 **Kết quả (18/12/2026).** Code và test xong (`tests/test_observability.py`, với một transport giả giữ lại báo cáo). `SENTRY_DSN` bắt buộc khi `APP_ENV=production`; trống ở dev thì không gửi gì. Thêm so với kế hoạch:
 - `data_collection` tắt thêm cookie, query string (`?email=`) và tham số SQL.
-- Engine đặt `hide_parameters=True`: thông báo lỗi SQL, nên cả log, Sentry và `outbox.last_error`, không còn chứa giá trị của câu lệnh, như email hay hash mật khẩu.
+- Engine đặt `hide_parameters=True`: thông báo lỗi SQL, nên cả log, Sentry và `outbox.last_error`, không còn chứa giá trị của câu lệnh, như email hay hash mật khẩu. Lỗi của máy chủ mail cũng vậy (23/12/2026): `send_email` thay địa chỉ của khách bằng `<address>`, giữ lại mã lỗi và lý do.
 - Mỗi báo cáo có tag `request_id`, nối sang dòng log của request đó.
 - Đã thử ngược: bỏ `data_collection` thì IP khách và biến cục bộ lọt vào báo cáo, test hỏng; bỏ `event_level` thì lỗi của worker không được báo, test hỏng.
 

@@ -4,11 +4,14 @@ import base64
 import hashlib
 import hmac
 import json
+import smtplib
 import ssl
 import time
+import traceback
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import func, select, update
 
 from app import mailer
@@ -62,6 +65,27 @@ def test_a_line_break_in_the_subject_cannot_break_the_email(monkeypatch):
     [msg] = sent
     assert msg["Subject"] == "Vé của bạn: Dem nhac Bcc: x@evil.test"
     assert msg["Bcc"] is None
+
+
+def test_an_error_of_the_mail_server_does_not_name_the_customer(monkeypatch):
+    """smtplib names the recipients a server refused, and the server may too. The error goes to
+    the log, to Sentry and to outbox.last_error, where only the reason is needed."""
+    fake_smtp(monkeypatch)
+    customer = "khach.hang@b.test"
+
+    def refuse(self, msg):
+        why = b"5.1.1 <KHACH.Hang@b.test>: user unknown, monthly quota"
+        raise smtplib.SMTPRecipientsRefused({msg["To"]: (550, why)})
+
+    monkeypatch.setattr(FakeSMTP, "send_message", refuse)
+    with pytest.raises(smtplib.SMTPException) as failed:
+        mailer.send_email(customer, mailer.Email("Vé", "<p>vé</p>", "vé"))
+
+    logged = "".join(traceback.format_exception(failed.value))
+    for text in (logged, repr(failed.value)):
+        assert "SMTPRecipientsRefused" in text and "550" in text
+        assert "user unknown, monthly quota" in text  # what the runbook looks for (roadmap D.4)
+        assert "hang" not in text.lower()
 
 
 def test_money_and_times_read_the_vietnamese_way():

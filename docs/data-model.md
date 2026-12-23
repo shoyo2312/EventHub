@@ -284,7 +284,7 @@ Events written in the same transaction as the data change, then processed by a w
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
 | `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries |
-| `last_error` | `text` | NULL | |
+| `last_error` | `text` | NULL | Without the customer's email address |
 | `processed_at` | `timestamptz` | NULL | Set when done |
 | `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue: `GET /admin/outbox` lists them, and a retry sets this back to NULL |
 | `created_at` | `timestamptz` | NOT NULL | |

@@ -781,7 +781,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `DELETE /admin/venues/{venue_id}` | Deletes a venue and its seats. A venue entered wrong is fixed by deleting it and creating it again. `204`; `409 INVALID_STATE` while a show uses it |
 | `GET /admin/users?email=` | The first 20 users whose email starts with this, case ignored. Each item has the same fields as `GET /me` |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
-| `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`. The payload is not shown |
+| `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`, in which `<address>` stands for the customer's email address. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
 | `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
