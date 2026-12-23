@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt trên 4 nhân thật (một lượt, còn hai lượt), chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -2279,7 +2279,13 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 - **Danh sách show** đếm lại 198.000 ghế của 22 show, có câu mất 1,2 giây, và chiếm hết kết nối DB: 470 lượt vào hàng nhận 503 trong một giây. Đã sửa (`9033f1b`); trên máy dev với 2 CPU, lỗi giảm từ 0,82% xuống 0,01%. Chưa đo trên staging.
 - **`uvloop` chỉ nhận một kết nối mới mỗi vòng lặp.** Khi API bận, kết nối nằm chờ trong kernel: 876 request chờ đủ 30 giây mà Python chưa thấy. Vẫn giữ `uvloop`: đổi sang vòng lặp chuẩn thì hết treo, nhưng lỗi trên 2 CPU tăng từ 0,05% lên 3,43%, và từ 0,01% lên 2,34% khi đã sửa `GET /shows`.
 - **100.000 người** là bài toán của lượt poll. `poll_after_ms` tối đa 10 giây, nên họ tạo 10.000 lượt mỗi giây, gấp bốn lần trần. Bốn API chạy hết CPU từ khi mới có khoảng 25.000 người vào. Sau đó k6 cũng dùng hết tám luồng của nó, nên số giây chờ ở bài này không chính xác; muốn đo đúng phải có máy riêng cho k6.
-- Còn lại: hai lượt nữa của bài 10.000 khách và đo lại bài 100.000 người với bản có đủ các sửa đổi; chỗ nghẽn 6, 7 và 8.
+- Còn lại: chỗ nghẽn 6, 7 và 8.
+
+**Đo lại trên staging, đêm 24/12/2026**, commit `305b7a4` (đủ các bản sửa), bốn API trên 8 luồng (4 nhân thật):
+- **10.000 khách tới trong 5 giây: đạt cả ba lượt.** Mỗi lượt 10.000 người có vé, 0 lỗi trên khoảng 203.000 request. Lượt tệ nhất: p95 giữ ghế 122 ms, tạo đơn 66 ms, webhook 73 ms, poll 154 ms, sơ đồ ghế 166 ms.
+- **100.000 người chờ, thêm 2.000 người mua show khác: chưa đạt** (một lượt). Lỗi 0,69% (trước là 13,3%), 98,4% vào được hàng (trước là 86%), p95 poll trước giờ mở bán 4 ms, trong 30 giây đầu 4 giây. Nhóm mua: 1.616 người có vé, 1,36% lỗi, p95 giữ ghế 1,9 giây. Lần này k6 còn dư CPU.
+- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nghi do mỗi process chỉ được mở 1.024 file; chưa chứng minh.
+- `check.sql` toàn số 0, không container nào khởi động lại ở cả bốn lượt.
 
 **Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
 - Người ở xa poll mỗi 60 giây thay vì 10 giây. Người gần tới lượt vẫn poll thường xuyên như cũ, vì nhịp là một nửa thời gian còn phải chờ. Đổi lại, người ở xa thấy vị trí của mình cập nhật chậm hơn.
