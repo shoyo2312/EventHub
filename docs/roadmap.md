@@ -178,10 +178,10 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴 · staging chạy trên máy ở nhà, cạnh Coolify: user `deploy`, sysctl, tự chạy lại sau khi khởi động lại máy; còn tường lửa, và VPS cho production
-- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging đạt cả 7 mục kiểm tra, tự chạy lại sau khi khởi động lại máy; còn production
+- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging đạt cả 7 mục kiểm tra, tự chạy lại sau khi khởi động lại máy; còn production, gồm cả tunnel, Access và thêm tên miền của nó vào các luật ở 4.4 và 4.5
 - [x] [4.3](#43-nginx) nginx 🔴 🧪 · đường dẫn nội bộ, 413, gzip và IP thật của điện thoại dùng 4G đều đúng ở staging
-- [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
-- [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
+- [x] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · cả sáu bước đều chạy đúng ở staging
+- [x] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · chạy đúng ở staging: 716 lượt xem một trang trong 8 giây, 5 request tới máy chủ
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
 - [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
@@ -283,6 +283,8 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 | `APP_ENV` | `development` | `production` | `production` |
 
 Staging cũng đặt `APP_ENV=production`, để lỗi thiếu cấu hình lộ ra ở đó chứ không phải ở máy thật.
+
+Nếu tên miền còn dùng cho trang khác thì `api`, `admin` hoặc `media` có thể đã có chủ. Khi đó dùng `api-eventhub.<domain>`, `admin-eventhub.<domain>` và `eventhub-media.<domain>`: nginx nhận mọi tên bắt đầu bằng `api.`, `api-`, `admin.` hoặc `admin-`.
 
 **Kiểm tra.** `dig +short NS <domain>` trả về máy chủ tên miền của Cloudflare.
 
@@ -1610,35 +1612,45 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
    - Gọi từ terminal: `cloudflared access curl https://admin.<domain>/api/v1/admin/orders -H "Authorization: Bearer ..."`.
    - Làm tương tự cho `api-staging.<domain>`, trừ hai đường dẫn webhook của SePay và Resend cùng `/health/live`: thêm chính sách Bypass cho ba đường dẫn này.
 
-3. **SSL/TLS:** bật "Always Use HTTPS", TLS tối thiểu 1.2, và HSTS với thời hạn ngắn (1 tháng) trước, tăng dần sau.
+3. **SSL/TLS → Edge Certificates:** bật "Always Use HTTPS", TLS tối thiểu 1.2, và HSTS với thời hạn ngắn (1 tháng) trước, tăng dần sau. Để tắt includeSubDomains và Preload. Các mục này áp dụng cho cả tên miền, gồm mọi trang khác dùng chung nó.
 
-4. **Tắt Bot Fight Mode.** Nó có thể chặn API, ứng dụng di động và webhook. Gói Free không miễn trừ được từng đường dẫn, vì luật WAF không có tác dụng với nó. Việc chống bot do Turnstile lo ([3.4](#34-captcha-khi-đăng-ký)).
+4. **Tắt Bot Fight Mode** (Security → Settings, lọc "Bot traffic"). Nó có thể chặn API, ứng dụng di động và webhook. Gói Free không miễn trừ được từng đường dẫn, vì luật WAF không có tác dụng với nó. Việc chống bot do Turnstile lo ([3.4](#34-captcha-khi-đăng-ký)).
 
 5. **Luật WAF** (gói Free có 5 luật, không dùng được biểu thức chính quy):
 
 | Luật | Biểu thức | Hành động |
 | --- | --- | --- |
-| Đường dẫn rác | `http.host eq "api.<domain>" and not starts_with(http.request.uri.path, "/api/") and not starts_with(http.request.uri.path, "/health/")` | Block |
-| Phương thức lạ | `not (http.request.method in {"GET" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "HEAD"})` | Block |
+| Đường dẫn rác | `http.host eq "api.<domain>" and not starts_with(http.request.uri.path, "/api/") and not starts_with(http.request.uri.path, "/health/") and not starts_with(http.request.uri.path, "/cdn-cgi/")` | Block |
+| Phương thức lạ | `http.host in {"api.<domain>" "admin.<domain>"} and not http.request.method in {"GET" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "HEAD"}` | Block |
+
+   `/cdn-cgi/` là đường dẫn Cloudflare tự dùng, kể cả cho trang đăng nhập Access. Cả hai luật ghi rõ tên máy, vì trang khác có thể dùng chung tên miền.
 
    Chỉ dùng **Block** cho API, đừng dùng Managed Challenge. Ứng dụng gọi API không hiện được trang thử thách nên sẽ hỏng.
 
-6. **Giới hạn tần suất** (gói Free có 1 luật, đếm theo IP trong 10 giây): đường dẫn bắt đầu bằng `/api/v1/auth/`, quá 50 request mỗi 10 giây thì chặn 10 giây. Để cao như vậy vì cả một trường học hay một nhà mạng có thể dùng chung một IP.
+6. **Giới hạn tần suất** (gói Free có 1 luật, đếm theo IP trong 10 giây): đường dẫn bắt đầu bằng `/api/v1/auth/`, quá 50 request mỗi 10 giây thì chặn 10 giây. Để cao như vậy vì cả một trường học hay một nhà mạng có thể dùng chung một IP. Gói Free chỉ lọc được theo đường dẫn, nên luật này áp dụng cho mọi trang dưới tên miền.
 
 **Kiểm tra.**
 - [x] `curl -s https://api.<domain>/health/live` trả đúng mã commit.
 - [x] `curl -s -o /dev/null -w '%{http_code}' https://admin.<domain>/api/v1/admin/events` trả 302 hoặc 403 của Access, **không phải** 401 của app.
 - [x] `curl -sI http://api.<domain>/health/live` chuyển hướng sang `https`. Ở staging ngày 24/12/2026: 301.
-- [ ] `https://api.<domain>/wp-login.php` trả 403.
-- [ ] Trong SePay (chế độ Test), bấm gửi thử webhook: nhật ký của SePay ghi 200. Trong Cloudflare → Security → Events, không có mục nào chặn request đó.
+- [x] `https://api.<domain>/wp-login.php` trả 403. Ở staging ngày 24/12/2026: 403, cả với `/.env`, `/` và phương thức `PROPFIND`.
+- [x] Quá 50 request tới `/api/v1/auth/` trong 10 giây thì nhận 429, khoảng 10 giây sau tự mở lại. Ở staging ngày 24/12/2026: 30 request liền nhau qua hết, 75 trong 100 request tiếp theo bị chặn. Trong lúc đó webhook và `/health/live` gọi từ chính IP đó vẫn chạy.
+- [x] Trong SePay (chế độ Test), gửi thử một giao dịch: SePay ghi thành công, và log của nginx có request đó với mã 200, tức là Cloudflare không chặn. Ở staging ngày 24/12/2026, khi mọi luật đã bật: 200 sau 0,03 giây; giao dịch không có mã đơn được giữ lại là `UNMATCHED`.
 
 **Đạt khi** mọi điều trên đúng.
 
-**Kết quả trên staging (21/12/2026).** Đã làm bước 1 (Tunnel) và bước 2 (Access); chưa làm bước 3 tới 6.
+**Kết quả trên staging (21/12/2026).** Đã làm bước 1 (Tunnel) và bước 2 (Access).
 - Giao diện Cloudflare mới chỉ cho thêm route sau khi connector đã nối. Vì vậy chạy `docker compose up -d --no-deps cloudflared` sớm, ngay khi `.env` có `TUNNEL_TOKEN`; ba file `.env` còn lại chỉ cần tồn tại. Route là loại "Published application", Service `http://nginx:80`.
 - Tài khoản Zero Trust mới chưa có cách đăng nhập nào ngoài "Cloudflare": phải thêm One-time PIN ở Integrations → Identity providers. Ba đường dẫn Bypass (hai webhook và `/health/live`) nằm trong một app Access riêng; Access xét đường dẫn cụ thể nhất trước.
 - Gọi từ ngoài vào: ba đường dẫn Bypass tới được app; `/health/ready` và mọi đường dẫn ở `admin-staging` bị chuyển sang trang đăng nhập. Qua được Access thì app trả 401 vì chưa có token.
 - Webhook SePay (Test) lúc đầu nhận 200 nhưng app bỏ qua giao dịch ("went to another account"): `BANK_ACCOUNT_NUMBER` phải là số VA, như #95. Từ 23/12/2026, giao dịch như vậy mà có mã đơn thì được giữ lại và báo lỗi (#108). Từ 20:39 tới khoảng 21:45 giờ Việt Nam, SePay báo "Connection timed out", dù từ nơi khác endpoint trả lời trong 0,1 giây; có một lần app đã trả 200 mà SePay vẫn ghi lỗi. Lỗi tự hết. `sweep_transfers` đã ghi bù đủ các giao dịch, và mục Security → Events chưa được xem.
+
+**Kết quả trên staging (24/12/2026).** Bước 3 tới 6 xong.
+- "Always Use HTTPS" và TLS 1.2 đã bật từ trước: TLS 1.0 và 1.1 bị từ chối. HSTS là `max-age=2592000`.
+- Lần lưu HSTS đầu tiên, Cloudflare ghi là vừa đổi mà header không xuất hiện. Nhiều khả năng công tắc "Enable HSTS" bên trong hộp thoại còn tắt. Vì vậy kiểm tra bằng header, đừng nhìn nút: `curl -s -o /dev/null -D - https://api.<domain>/health/live | grep -i strict-transport`.
+- Ba đường dẫn Bypass, trang đăng nhập Access và một trang khác cùng tên miền chạy như trước khi có luật.
+- `cloudflared access login` phải kèm một đường dẫn mà luật "Đường dẫn rác" cho qua, ví dụ `https://api-staging.<domain>/api/v1/shows`. Chỉ ghi tên miền thì lần đăng nhập kết thúc ở `/` và bị luật đó chặn ("Sorry, you have been blocked").
+- Khi dựng production: tạo tunnel và Access riêng, rồi thêm tên miền của nó vào hai luật chặn và luật cache ở [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn). HSTS, Bot Fight Mode và giới hạn tần suất đã áp dụng cho cả tên miền.
 
 ### 4.5 Cache dữ liệu công khai ở CDN
 
@@ -1673,32 +1685,39 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
    - Điều kiện: `http.host eq "api.<domain>" and http.request.method eq "GET" and (http.request.uri.path eq "/api/v1/shows" or http.request.uri.path wildcard "/api/v1/shows/*/seats*" or http.request.uri.path wildcard "/api/v1/events/*")`
    - Cache eligibility: **Eligible for cache**.
    - Edge TTL: **Use cache-control header if present, bypass cache if not**. Đừng chọn "Ignore cache-control": khi đó gói Free buộc tối thiểu 2 giờ.
-   - Browser TTL: Respect origin.
-4. Bật Smart Tiered Cache, để các trung tâm dữ liệu hỏi nhau trước khi hỏi máy chủ của bạn.
+   - Browser TTL: **Respect origin**. Theo tài liệu Cloudflare, thiếu dòng này thì Browser Cache TTL chung của tên miền (4 giờ) thay cho `max-age=2`, và trình duyệt giữ sơ đồ ghế cũ tới 4 giờ.
+4. Bật Smart Tiered Cache, để các trung tâm dữ liệu hỏi nhau trước khi hỏi máy chủ của bạn. Tắt Always Online: khi nó bật, Cloudflare bỏ qua `stale-while-revalidate`.
 
 **Kiểm tra.**
 - [x] `test_only_public_pages_may_be_cached`: đúng header ở từng endpoint, cả lúc mới dựng lẫn lúc lấy từ Redis; 404 và sự kiện nháp là `no-store`.
-- [ ] Trên staging:
+- [x] Trên staging. Ngày 24/12/2026: đúng như ghi chú ở từng dòng.
 
 ```bash
-U=https://api.<domain>/api/v1/shows
-h() { curl -s -o /dev/null -D - "$1"; }                      # không dùng curl -I: API trả 405 cho HEAD, và luật ở trên chỉ áp dụng cho GET
-for i in 1 2 3; do h "$U" | grep -i cf-cache-status; done     # MISS, rồi HIT, HIT
-sleep 3; h "$U" | grep -iE 'cf-cache-status|^age'             # age nhỏ, không tăng mãi
-h "https://api.<domain>/api/v1/events/00000000-0000-0000-0000-000000000000" | grep -iE 'HTTP|cf-cache'   # 404, và không bao giờ HIT
+U=https://api-staging.<domain>/api/v1
+cloudflared access login --quiet "$U/shows"                   # staging nằm sau Access; ở production thì bỏ dòng này và mọi chỗ có $T
+T=$(cloudflared access token --app="$U/shows")
+h() { curl -s -o /dev/null -D - -H "cf-access-token: $T" "$1"; }   # không dùng curl -I: API trả 405 cho HEAD, và luật ở trên chỉ áp dụng cho GET
+for i in 1 2 3; do h "$U/shows" | grep -i cf-cache-status; done     # MISS hoặc EXPIRED, rồi HIT, HIT
+sleep 3; h "$U/shows" | grep -iE 'cf-cache-status|^age'       # UPDATING, age nhỏ, không tăng mãi
+h "$U/events/00000000-0000-0000-0000-000000000000" | grep -iE '^HTTP|cf-cache'   # 404, và không bao giờ HIT
 ```
 
-- [ ] Giữ một ghế, đợi 5 giây, xem lại sơ đồ: ghế đã `HELD`.
-- [ ] Duyệt một sự kiện mới: trang sự kiện mở được trong vòng 5 giây, kể cả khi trước đó đã có người mở và nhận 404.
-
-**Nếu không bao giờ thấy `HIT`:** tài liệu Cloudflare không nói rõ mức tối thiểu 2 giờ của gói Free có áp dụng cho `max-age=2` do máy chủ gửi hay không. Khi đó dùng `proxy_cache` của nginx với `proxy_cache_lock on`. Máy chủ vẫn nhận request, nhưng app thì không.
+- [x] Giữ một ghế, đợi 5 giây, xem lại sơ đồ: ghế đã `HELD`. Ở staging ngày 24/12/2026: người khác thấy sau 0,7 giây ở `/seats/status` và 0,4 giây ở `/seats`; khi khách trả ghế thì sau 1,2 và 0,7 giây. Đọc liên tục khoảng 15 giây, bản `/seats/status` cũ nhất là 2,0 giây.
+- [x] Duyệt một sự kiện mới: trang sự kiện mở được trong vòng 5 giây, kể cả khi trước đó đã có người mở và nhận 404. Ở staging ngày 24/12/2026: 404 là `BYPASS`, trang mở được 0,1 giây sau khi sự kiện thành `PUBLISHED`. Sự kiện thử được thêm thẳng vào DB ở trạng thái đó, không qua nút duyệt.
 
 **Đạt khi** bốn mục trên đúng.
 
-**Kết quả (19/12/2026).** Phần code (bước 1 và 2) xong: 203 test đạt, coverage 96,56%. Các mục còn lại cần tên miền và Cloudflare.
+**Kết quả (19/12/2026).** Phần code (bước 1 và 2) xong: 203 test đạt, coverage 96,56%.
 - Cloudflare đưa cùng một bản cho mọi người, nên test gọi từng trang hai lần: lần đầu không có `Origin`, lần sau từ Redis, có `Origin` lạ và cookie. Cả hai lần đều phải là `*`.
 - `CACHE_TTL_SECONDS=0` tắt luôn cache ở CDN và trình duyệt: mọi trang trả `no-store`.
 - Đã thử ngược: bỏ header CORS, bản lấy từ Redis thiếu `stale-*`, cache cả sự kiện nháp, cho sơ đồ ghế cũ 30 giây, tắt cache mà vẫn trả `public`, lỗi không có `no-store`. Lần nào test cũng hỏng.
+
+**Kết quả trên staging (24/12/2026).** Bước 3 và 4 xong.
+- Gói Free nhận `max-age=2` do máy chủ gửi, nên không cần `proxy_cache` của nginx.
+- Cả bốn endpoint công khai: `MISS`, rồi `HIT`. Quá 2 giây thì trang show và trang sự kiện là `UPDATING` (trả ngay bản cũ, lấy bản mới ở phía sau), còn sơ đồ ghế là `EXPIRED` (chờ bản mới).
+- 10 kết nối mở liên tục một trang sự kiện trong 8 giây: 716 câu trả lời, 5 request tới nginx. Cache đỡ 99%; mục tiêu trong `requirements.md` là 90%.
+- Sơ đồ ghế không ai xem trong 38 giây, rồi 40 khách mở cùng lúc: 1 `EXPIRED`, 39 `HIT`, không ai nhận bản cũ.
+- Người chưa đăng nhập Access vẫn nhận 302, kể cả với trang đang có trong cache.
 
 ### 4.6 Deploy tự động và quay lui
 
