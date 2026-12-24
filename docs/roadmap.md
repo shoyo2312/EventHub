@@ -83,7 +83,7 @@ Hai bẫy khác lấy từ tài liệu chính thức của Cloudflare, chưa t�
 | --- | --- | --- |
 | Một VPS chạy Docker Compose | Kubernetes, dịch vụ quản lý sẵn | Đúng phạm vi README. Bài đo 1.000 người dùng chưa tới 1 nhân CPU cho mỗi thành phần |
 | Cloudflare Tunnel, rồi tới nginx | Mở cổng 443 và tự lo chứng chỉ | Máy chủ không mở cổng web nào, nên không ai đi vòng qua Cloudflare được. Không phải gia hạn chứng chỉ, không vướng việc Docker tự mở cổng vượt qua `ufw` |
-| Hai container API, mỗi cái một process | `uvicorn --workers N` | Deploy thay từng cái nên không rớt request. Số liệu của mỗi process tách riêng |
+| Bốn container API (`api_a` tới `api_d`), mỗi cái một process | `uvicorn --workers N` | Deploy thay từng cái nên không rớt request. Số liệu của mỗi process tách riêng |
 | Upload poster qua API rồi đẩy lên R2 | Link upload trực tiếp từ trình duyệt | Giữ nguyên API và phần kiểm tra nội dung ảnh. Link ký sẵn của R2 không giới hạn được dung lượng file |
 | Resend qua SMTP | Resend qua HTTP API | `app/mailer.py` đã nói SMTP, nên chỉ đổi cấu hình. SMTP của Resend vẫn hỗ trợ khoá chống gửi trùng |
 | JWT 7 ngày, thu hồi bằng cột `tokens_valid_after` | Access token ngắn hạn cộng refresh token | App đã đọc user từ DB ở mỗi request, nên kiểm tra thêm một cột là miễn phí, và thu hồi có hiệu lực ngay. Không cần thêm bảng hay logic xoay token |
@@ -125,7 +125,7 @@ flowchart LR
 - **Commit:** tiền tố `feat:`, `fix:`, `docs:`, `test:`, `chore:`. Mỗi bước một hoặc vài commit, mỗi commit đều chạy được.
 - **Test trước:** viết test, chạy để thấy nó **trượt** đúng lý do, rồi mới sửa code. Test đạt ngay từ đầu thì không chứng minh được gì.
 - **Trước khi commit:** `uv run ruff check . && uv run ruff format --check . && uv run pytest -q`.
-- **Coverage:** không thấp hơn 90% (hiện tại 91%).
+- **Coverage:** không thấp hơn 90% (97% ngày 24/12/2026).
 - **Migration:** `uv run alembic check` phải báo không lệch. Chỉ thêm, chưa xoá (xem [4.7](#47-migration-không-gây-gián-đoạn)).
 - **Tài liệu:** đổi hành vi thì sửa `api.md`, `flows.md`, `data-model.md`, và đổi ⚠️ thành ✅ trong `scenarios.md`, ngay trong commit đó.
 - **Bí mật:** không bao giờ vào git, log, hay báo cáo lỗi. Repo này công khai.
@@ -498,18 +498,18 @@ JOBS = [
     (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
     (reconcile_payments, 60),  # US-23: every minute
     (sweep_transfers, 600),
+    (measure, 60),  # added in 5.4
+    (delete_old_events, 24 * 3600),  # added on 24/12/2026
 ]
 
 async def main() -> None:
     """Every job runs on its own, so a slow mail server cannot keep seats off sale."""
-    async with asyncio.TaskGroup() as tasks:
-        for job, every in JOBS:
-            tasks.create_task(_repeat(job, every))
+    await asyncio.gather(*(run_every(*job) for job in JOBS))
 ```
 
-   `_repeat` chạy việc, bắt mọi lỗi bằng `log.exception`, rồi ngủ `every` giây.
+   `run_every` chạy việc, bắt mọi lỗi bằng `log.exception`, rồi ngủ `every` giây.
 
-3. Sau mỗi lượt thành công, `_repeat` chạm vào file `/tmp/worker-alive`. Docker dùng tuổi của file này để biết worker còn sống ([4.2](#42-compose-cho-production)).
+3. Sau mỗi lượt thành công, `run_every` chạm vào file `/tmp/worker-alive`. Docker dùng tuổi của file này để biết worker còn sống ([4.2](#42-compose-cho-production)).
 
 **Kiểm tra.**
 - [x] `test_slow_mail_server_does_not_keep_seats_off_sale`: 8 email, mỗi email mất 1 giây, một lượt giữ đã quá hạn. Mong đợi ghế được nhả trong vòng 1 giây kể từ khi worker chạy. Code cũ trượt.
@@ -541,7 +541,7 @@ async def main() -> None:
 Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email đều đi qua đây, kể cả tiêu đề đã lưu từ trước.
 
 **Kiểm tra.**
-- [x] `test_ticket_email_survives_a_line_break_in_the_event_title`: thay `smtplib.SMTP` bằng lớp giả ghi lại `context` và `msg`, rồi chạy luồng mua vé thật. Mong đợi `Subject` là `"Your tickets: Dem nhac Ha Noi"`, `context.verify_mode == ssl.CERT_REQUIRED`, và outbox không còn sự kiện chưa xử lý.
+- [x] `test_ticket_email_survives_a_line_break_in_the_event_title`: thay `smtplib.SMTP` bằng lớp giả ghi lại `context` và `msg`, rồi chạy luồng mua vé thật. Mong đợi `Subject` là `"Vé của bạn: Dem nhac Ha Noi"`, `context.verify_mode == ssl.CERT_REQUIRED`, và outbox không còn sự kiện chưa xử lý.
 
 **Đạt khi** test đạt và coverage của `app/mailer.py` trên 80% (hiện tại 91%).
 
@@ -554,7 +554,7 @@ Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email
 **Cách làm.** Trong `app/config.py`, đổi `_production_needs_payment_settings` thành `_production_needs_real_settings`:
 1. Thêm `smtp_host` vào danh sách bắt buộc.
 2. Từ chối `public_base_url` không bắt đầu bằng `https://`.
-3. Các bước sau thêm tiếp biến của mình vào đây. Cột "Bắt buộc ở production" trong [Phụ lục B](#phụ-lục-b-biến-môi-trường) là danh sách cuối cùng.
+3. Các bước sau thêm tiếp biến của mình vào đây. Danh sách cuối cùng là cột "Bắt buộc ở production" trong [Phụ lục B](#phụ-lục-b-biến-môi-trường), trừ sáu biến ghi ngay dưới bảng đó.
 
 **Kiểm tra.**
 - [x] `test_production_requires_real_settings`: cấu hình đủ thì khởi tạo được; bỏ từng biến một thì `ValidationError` phải nêu đúng tên biến đó.
@@ -802,22 +802,7 @@ Mọi action đều ghim theo **mã commit**, không theo nhãn phiên bản. L�
 
 2. **Luật cho nhánh `main`** (Settings → Rules → Rulesets): bắt buộc pull request, bắt buộc hai job `test` và `image` xanh, cấm force push, cấm xoá nhánh.
 3. **Bảo mật** (Settings → Advanced Security): bật Dependabot alerts, secret scanning, push protection, và CodeQL ở chế độ mặc định. Tất cả miễn phí với repo công khai.
-4. **Cập nhật tự động**: tạo `.github/dependabot.yml`:
-
-```yaml
-version: 2
-updates:
-  - package-ecosystem: uv
-    directory: /
-    schedule: { interval: weekly }
-    groups: { python: { patterns: ["*"] } }
-  - package-ecosystem: github-actions
-    directory: /
-    schedule: { interval: weekly }
-  - package-ecosystem: docker
-    directories: [/, /ops/postgres, /ops/pgbouncer]
-    schedule: { interval: weekly }
-```
+4. **Cập nhật tự động**: [`.github/dependabot.yml`](../.github/dependabot.yml) xem mỗi tuần các gói Python, GitHub Actions, Dockerfile và image trong các file compose. Bản Postgres lớn mới thì bỏ qua, vì nó không đọc được dữ liệu cũ. Thêm `/ops/pgbouncer` khi làm [8.3](#83-pgbouncer-và-postgres-riêng).
 
 **Kiểm tra.**
 - [x] `touch .env.postgres && git status --short` không hiện file đó.
@@ -2587,10 +2572,11 @@ Câu lệnh ẩn danh một tài khoản, chạy sau khi đã xác minh đúng n
 BEGIN;
 UPDATE users SET email = 'deleted-' || id || '@invalid', full_name = 'Deleted user',
        password_hash = 'deleted', tokens_valid_after = now() WHERE id = :user_id;
-DELETE FROM refund_accounts WHERE order_id IN (SELECT id FROM orders WHERE user_id = :user_id);
 DELETE FROM password_reset_tokens WHERE user_id = :user_id;
 COMMIT;
 ```
+
+Bảng `refund_accounts` chưa có. Khi làm [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) mục 3 thì thêm vào trước `COMMIT` một lệnh xoá các dòng của những đơn thuộc khách này.
 
 Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 
@@ -2917,6 +2903,8 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT` | ✅ | 5.2 | `staging` hoặc `production` |
 | `SENTRY_TRACES_SAMPLE_RATE` | | 5.2 | `0.05`; giảm còn `0.005` trong đợt bán lớn |
 
+Thiếu một biến ✅ thì app không khởi động, trừ sáu biến có sẵn giá trị mặc định cho máy dev: `DATABASE_URL`, `REDIS_URL`, `SMTP_PORT` (`1025`), `BANK_CODE` (`MBBank`), `BANK_ACCOUNT_NAME` (`EVENTHUB`) và `SENTRY_ENVIRONMENT` (`development`). Quên chúng thì app vẫn chạy với giá trị sai, nên phải tự kiểm tra.
+
 `APP_ENV` và `FORWARDED_ALLOW_IPS` nằm sẵn trong `compose.prod.yml`. `RELEASE` nằm trong image.
 
 ### `.env.postgres`
@@ -2968,7 +2956,7 @@ Các file này được chép tự động từ bản đã chạy thử hoặc �
 
 ### C.7 Alloy
 
-Ở [`ops/alloy/config.alloy`](../ops/alloy/config.alloy) (bước [5.4](#54-số-liệu-và-bảng-theo-dõi)), đã qua `alloy validate` với Alloy v1.22.1.
+Ở [`ops/alloy/config.alloy`](../ops/alloy/config.alloy) (bước [5.4](#54-số-liệu-và-bảng-theo-dõi)), đã qua `alloy validate` với Alloy v1.23.0, bản đang ghim trong `compose.prod.yml`.
 
 ### C.8 Kiểm tra dữ liệu
 
@@ -2980,7 +2968,7 @@ Phễu bán vé của một show là `GET /shows/{id}/funnel` ([5.6](#56-theo-d�
 
 ### C.10 Kịch bản k6
 
-Ở [`ops/load/`](../ops/load/) (bước [6.1](#61-kịch-bản-mở-bán-bằng-k6)): `seed.py`, `on_sale.js`, `poll.js`. File trong repo là bản đúng; `tests/test_load_seed.py` chạy `seed.py` trong CI.
+Ở [`ops/load/`](../ops/load/) (bước [6.1](#61-kịch-bản-mở-bán-bằng-k6)): `seed.py`, `on_sale.js`, `poll.js`, `crowd.js`. File trong repo là bản đúng; `tests/test_load_seed.py` chạy `seed.py` trong CI.
 
 ### C.11 PgBouncer
 
@@ -3190,9 +3178,8 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 ### Chưa kiểm chứng, phải thử ở staging
 
 - Mã tham chiếu ngân hàng có giống nhau giữa webhook và API của SePay hay không. **Quan trọng nhất**, xem [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
-- cloudflared và Alloy chạy cùng cụm production. Riêng `compose.prod.yml` và nginx đã chạy trên máy dev ngày 19/12/2026 ([4.2](#42-compose-cho-production), [4.3](#43-nginx)). Các workflow GitHub Actions chưa từng chạy thật.
-- Gói Free của Cloudflare có cache theo `max-age=2` hay không.
-- Gửi mail thật qua Resend, R2 thật, Cloudflare Access.
+- Alloy gửi số liệu và log thật lên Grafana Cloud ([5.4](#54-số-liệu-và-bảng-theo-dõi)).
+- Workflow deploy vào máy chủ qua SSH ([4.6](#46-deploy-tự-động-và-quay-lui)). CI và phần build image đã chạy thật trên GitHub.
 - Mọi bước không có ký hiệu 🧪.
 
 ### Nguồn

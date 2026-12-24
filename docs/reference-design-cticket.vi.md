@@ -8,8 +8,8 @@ Tài liệu này thiết kế một nền tảng bán vé concert ở quy mô c�
 | --- | --- |
 | 4 service trên Kubernetes | Một app FastAPI chia module `catalog`, `queue`, `booking`, `ticketing` |
 | Outbox đẩy sang Kafka | Worker đọc thẳng bảng outbox bằng `FOR UPDATE SKIP LOCKED` |
-| Multi-AZ, Patroni, PgBouncer, CDN, WAF, DR theo region | Một VPS, Docker Compose, backup hằng ngày |
-| Hàng đợi số thứ tự trên Redis | Giữ nguyên thiết kế, làm ở giai đoạn sau |
+| Multi-AZ, Patroni, PgBouncer, CDN, WAF, DR theo region | Một VPS, Docker Compose, Cloudflare làm CDN và WAF, backup hằng ngày cộng lưu WAL liên tục |
+| Hàng đợi số thứ tự trên Redis | Giữ nguyên thiết kế, nằm ở `app/queue/` |
 | REAL FAN, đợt mở bán, lọc theo vị trí | Ngoài phạm vi |
 | Soát vé offline, nhiều cổng thanh toán | Ngoài phạm vi |
 | 300k người đồng thời, 30k–60k RPS đọc | Từ 1.000 người dùng đồng thời, p95 dưới 500 ms, đo bằng k6 |

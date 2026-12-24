@@ -8,8 +8,8 @@ This document designs a concert ticketing platform at the scale of CTicket, Viet
 | --- | --- |
 | 4 services on Kubernetes | One FastAPI app with `catalog`, `queue`, `booking` and `ticketing` modules |
 | Outbox pushed to Kafka | A worker reads the outbox table directly with `FOR UPDATE SKIP LOCKED` |
-| Multi-AZ, Patroni, PgBouncer, CDN, WAF, regional DR | One VPS, Docker Compose, daily backups |
-| Redis ticket-number queue | Same design, built in a later phase |
+| Multi-AZ, Patroni, PgBouncer, CDN, WAF, regional DR | One VPS, Docker Compose, Cloudflare as CDN and WAF, daily backups plus WAL archiving |
+| Redis ticket-number queue | Same design, in `app/queue/` |
 | REAL FAN, sale phases, geo filtering | Out of scope |
 | Offline check-in, multiple payment gateways | Out of scope |
 | 300k concurrent users, 30k–60k read RPS | At least 1,000 concurrent users, p95 under 500 ms, measured with k6 |

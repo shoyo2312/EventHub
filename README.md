@@ -35,7 +35,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 | --- | --- |
 | 🪑 **No double-selling** | Time-limited seat holds on top of PostgreSQL row locks and unique constraints. 100 buyers race for one seat and exactly one wins. |
 | 💳 **Exactly-once payments** | Idempotency keys, a webhook event log, a transactional outbox and a reconciliation job that catches missed webhooks. |
-| 🚦 **Built for the rush** | A Redis-backed virtual waiting room, per-user rate limits and caching. Tickets still sell if Redis goes down. |
+| 🚦 **Built for the rush** | A Redis-backed virtual waiting room, per-user rate limits and caching. If Redis goes down, shows without a waiting room keep selling. |
 | 🎟️ **End to end** | From poster upload and event approval to QR tickets and one-scan-only gate checks. |
 
 ## 🚀 Quick start
@@ -91,7 +91,7 @@ Each one ships with a test or script in this repo that proves it works.
 1. **Concurrent seat booking with no double-selling.** Time-limited seat holds, PostgreSQL row-level locking and unique constraints, a limit of 8 tickets per user per show.
 2. **Exactly-once payment processing.** Idempotency keys, a webhook event log, the transactional outbox pattern and a reconciliation job.
 3. **Handling flash-sale traffic.** A Redis-backed virtual waiting room, per-user rate limiting and caching, measured with k6 load tests.
-4. **Production readiness.** CI/CD with GitHub Actions, Docker Compose deployment behind Nginx with SSL, error monitoring and tested daily backups.
+4. **Production readiness.** CI/CD with GitHub Actions, Docker Compose deployment behind Nginx and Cloudflare, which handles HTTPS, error monitoring and tested daily backups.
 
 ### Basic features, working but not optimized
 
@@ -141,7 +141,7 @@ flowchart LR
 **Design principles**
 
 - **PostgreSQL is the source of truth.** Seats are reserved and paid inside PostgreSQL transactions.
-- **Redis only speeds things up.** If it is down, tickets still sell.
+- **Redis only speeds things up.** If it is down, shows without a waiting room keep selling. A show with one lets nobody new in until Redis is back.
 - **A crash loses nothing that matters.** Issuing tickets and sending emails go through an outbox table that the worker drains.
 - **One codebase, two processes.** The API and the worker share the same code.
 
@@ -155,14 +155,17 @@ app/
 ├── booking/      # seat holds and checkout
 ├── payments/     # SePay webhook, idempotency, reconciliation
 ├── queue/        # virtual waiting room
-├── ticketing/    # QR tickets and gate scanning
+├── ticketing/    # QR tickets, gate scanning and the outbox
 ├── admin/        # event review, venues, roles, flagged payments
 ├── storage.py    # S3-compatible poster storage
 ├── mailer.py     # SMTP emails
-├── worker.py     # background jobs and the outbox
+├── captcha.py    # Cloudflare Turnstile
+├── observability.py  # logs, Sentry, Prometheus metrics
+├── worker.py     # runs the background jobs
 └── main.py       # FastAPI app
 migrations/       # Alembic migrations
 tests/            # pytest suite, runs against real services
+ops/              # nginx, PostgreSQL backups, monitoring, load tests, deploy script
 docs/             # requirements, API, flows, data model, roadmap
 ```
 
