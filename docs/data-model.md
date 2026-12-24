@@ -115,7 +115,7 @@ UNIQUE (`venue_id`, `section`, `row_label`, `number`).
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | |
 | `organizer_id` | `uuid` | NOT NULL, FK → `users` | Organizers edit only their own events (US-03) |
-| `title` | `text` | NOT NULL | |
+| `title` | `text` | NOT NULL | Searched without accents, with the extension `unaccent` |
 | `description` | `text` | NOT NULL, default `''` | |
 | `status` | `text` | NOT NULL, CHECK in (`DRAFT`, `PENDING_REVIEW`, `PUBLISHED`, `REJECTED`) | US-03, US-04 |
 | `reject_reason` | `text` | NULL | Required when `status = 'REJECTED'` |
@@ -382,9 +382,9 @@ These are the constraints and locks that make the core features correct. Each on
 
 ## 6. Retention
 
-All rows are kept indefinitely, except in `outbox`. There is no cleanup job for `payment_events`, holds or orders (Decision 3).
+All rows are kept indefinitely, except in `outbox` and `password_reset_tokens`. There is no cleanup job for `payment_events`, holds or orders (Decision 3).
 
-Once a day the worker deletes the `outbox` events it processed more than 90 days ago (`delete_old_events` in `app/worker.py`). Without that the table grows by about 235 MB for every million events, and keeps the old address of every customer who changed their email. Events that still wait, or that the worker gave up on, stay however old they are.
+Once a day the worker deletes the `outbox` events it processed more than 90 days ago, and the password reset links that expired as long ago (`delete_old_rows` in `app/worker.py`). Without that the `outbox` grows by about 235 MB for every million events, and keeps the old address of every customer who changed their email. Events that still wait, or that the worker gave up on, stay however old they are.
 
 ---
 

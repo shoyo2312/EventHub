@@ -502,6 +502,11 @@ async def test_shows_are_found_by_title_and_genre(client, make_user):
     assert await found() == ["MUSIC", "THEATER"]
     assert await found(genre="THEATER") == ["THEATER"]
     assert await found(q="  ĐÊM   nhạc ") == ["MUSIC"]
+    assert await found(q="dem nhac") == ["MUSIC"]
+    assert await found(q="KICH") == ["THEATER"]
+    assert await found(q="nha\u0323c") == ["MUSIC"]  # how some keyboards write nhạc
+    assert await found(q="trịnh nhạc") == ["MUSIC"]  # every word, in any order
+    assert await found(q="trịnh kịch") == []
     assert await found(q="100%") == ["MUSIC"]
     assert await found(q="%") == ["MUSIC"]  # a character to look for, not a wildcard
     assert await found(q="_") == []

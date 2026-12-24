@@ -15,7 +15,7 @@ from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Hold, Outbox, Ticket
+from app.models import Hold, Outbox, PasswordResetToken, Ticket
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
 from tests.test_observability import metric
@@ -221,6 +221,22 @@ async def test_events_are_deleted_90_days_after_they_were_processed():
     async with SessionLocal() as session:
         left = set(await session.scalars(select(Outbox.event_type)))
     assert left == events.keys() - {"processed 91 days ago"}
+
+
+async def test_password_reset_links_are_deleted_90_days_after_they_expired(make_user):
+    user, _ = await make_user()
+
+    def link(name: str, days: int) -> PasswordResetToken:
+        expired = datetime.now(UTC) - timedelta(days=days)
+        return PasswordResetToken(user_id=user.id, token_hash=name, expires_at=expired)
+
+    async with SessionLocal() as session:
+        session.add_all([link("old", 91), link("recent", 89), link("valid", -1)])
+        await session.commit()
+    assert await worker.delete_old_rows() == 1
+    async with SessionLocal() as session:
+        left = set(await session.scalars(select(PasswordResetToken.token_hash)))
+    assert left == {"recent", "valid"}
 
 
 async def test_only_a_successful_run_marks_the_worker_alive(tmp_path, monkeypatch):

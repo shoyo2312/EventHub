@@ -8,7 +8,7 @@ from typing import Literal
 import sentry_sdk
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, tuple_, update
+from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
@@ -52,8 +52,9 @@ from app.payments.router import (
     confirm_payment,
     money_to_return,
 )
-from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.schemas import LocalDatetime, Page, paginate
 from app.ticketing.router import (
+    GATE_OPENS,
     SeatLabel,
     TicketOut,
     _ticket_fields,
@@ -151,20 +152,10 @@ async def review_queue(
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[EventOut]:
-    stmt = (
-        select(Event)
-        .where(Event.status == status)
-        .order_by(Event.created_at, Event.id)  # oldest first
-        .limit(limit + 1)
-    )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Event.created_at, Event.id) > tuple_(*decode_cursor(cursor)))
-    events = (await session.scalars(stmt)).all()
-    last = events[limit - 1] if len(events) > limit else None
-    return Page(
-        items=[EventOut.model_validate(e) for e in events[:limit]],
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    stmt = select(Event).where(Event.status == status)
+    # Oldest first, as in every list of things to do.
+    rows, next_cursor = await paginate(session, stmt, Event.created_at, cursor, limit)
+    return Page(items=[EventOut.model_validate(e) for (e,) in rows], next_cursor=next_cursor)
 
 
 async def _review(session: AsyncSession, event_id: uuid.UUID, *where, **values) -> Event:
@@ -188,8 +179,11 @@ async def _review(session: AsyncSession, event_id: uuid.UUID, *where, **values) 
 async def approve(
     event_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
 ) -> Event:
-    # Its shows may have started while it waited: there would be nothing to sell (#62).
-    to_come = exists().where(Show.event_id == Event.id, Show.starts_at > func.now())
+    # Its shows may have started while it waited, or be cancelled: there would be nothing to sell
+    # (#62).
+    to_come = exists().where(
+        Show.event_id == Event.id, Show.starts_at > func.now(), Show.cancelled_at.is_(None)
+    )
     event = await _review(
         session, event_id, to_come, status="PUBLISHED", published_at=func.now(), reject_reason=None
     )
@@ -375,7 +369,16 @@ async def reschedule_show(
     before = show.starts_at.isoformat()
     show.starts_at = body.starts_at
     _sale_before_show(show)
-    audit("reschedule_show", show_id, before=before, after=body.starts_at.isoformat())
+    # Moved to another day with the gates already open: tickets scanned on the first day have to
+    # work on the new one. A start put off by a few hours keeps its scans: those people are inside.
+    cleared = await session.execute(
+        update(Ticket)
+        .where(Ticket.show_id == show_id, Ticket.checked_in_at < body.starts_at - 2 * GATE_OPENS)
+        .values(checked_in_at=None, checked_in_by=None)
+        .execution_options(synchronize_session=False)
+    )
+    after = body.starts_at.isoformat()
+    audit("reschedule_show", show_id, before=before, after=after, scans_cleared=cleared.rowcount)
     await session.execute(_TELL_SHOW_CHANGED, {"show_id": show_id, "before": before})
     await session.commit()
     [out] = await _shows_out(session, Show.id == show_id)
@@ -598,7 +601,7 @@ async def search_orders(
     if not searched and status not in (None, *FLAGGED_ORDERS):
         # It would read every order: only the flagged ones are indexed by status.
         raise validation_error("Give a reference or an email to list orders of this status.")
-    stmt = select(Order).order_by(Order.created_at, Order.id).limit(limit + 1)  # oldest first
+    stmt = select(Order)
     if reference is not None:
         stmt = stmt.where(Order.payment_reference == reference.strip().upper())
     if email is not None:
@@ -610,14 +613,8 @@ async def search_orders(
         stmt = stmt.where(Order.status == status)
     elif not searched:
         stmt = stmt.where(Order.status.in_(FLAGGED_ORDERS))
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Order.created_at, Order.id) > tuple_(*decode_cursor(cursor)))
-    orders = (await session.scalars(stmt)).all()
-    last = orders[limit - 1] if len(orders) > limit else None
-    return Page(
-        items=await _orders_out(session, orders[:limit]),
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    rows, next_cursor = await paginate(session, stmt, Order.created_at, cursor, limit)
+    return Page(items=await _orders_out(session, [o for (o,) in rows]), next_cursor=next_cursor)
 
 
 class OrderSeatOut(SeatLabel):
@@ -849,25 +846,13 @@ async def payments(
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[AdminPaymentOut]:
-    stmt = (
-        select(PaymentEvent)
-        .order_by(PaymentEvent.received_at, PaymentEvent.id)  # oldest first
-        .limit(limit + 1)
-    )
+    stmt = select(PaymentEvent)
     if flagged:
         stmt = stmt.where(
             PaymentEvent.outcome.in_(FLAGGED_PAYMENTS), PaymentEvent.resolved_at.is_(None)
         )
-    if cursor is not None:
-        stmt = stmt.where(
-            tuple_(PaymentEvent.received_at, PaymentEvent.id) > tuple_(*decode_cursor(cursor))
-        )
-    events = (await session.scalars(stmt)).all()
-    last = events[limit - 1] if len(events) > limit else None
-    return Page(
-        items=await _payments_out(session, events[:limit]),
-        next_cursor=last and encode_cursor(last.received_at, last.id),
-    )
+    rows, next_cursor = await paginate(session, stmt, PaymentEvent.received_at, cursor, limit)
+    return Page(items=await _payments_out(session, [e for (e,) in rows]), next_cursor=next_cursor)
 
 
 @router.post("/payments/{payment_id}/resolve", response_model=AdminPaymentOut)
@@ -950,20 +935,9 @@ async def failed_events(
     session: AsyncSession = Depends(get_session),
 ) -> Page[OutboxOut]:
     """Emails and ticket issues the worker gave up on, oldest first."""
-    stmt = (
-        select(Outbox)
-        .where(Outbox.failed_at.is_not(None))
-        .order_by(Outbox.failed_at, Outbox.id)
-        .limit(limit + 1)
-    )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Outbox.failed_at, Outbox.id) > tuple_(*decode_cursor(cursor)))
-    rows = (await session.scalars(stmt)).all()
-    last = rows[limit - 1] if len(rows) > limit else None
-    return Page(
-        items=[OutboxOut.model_validate(e) for e in rows[:limit]],
-        next_cursor=last and encode_cursor(last.failed_at, last.id),
-    )
+    stmt = select(Outbox).where(Outbox.failed_at.is_not(None))
+    rows, next_cursor = await paginate(session, stmt, Outbox.failed_at, cursor, limit)
+    return Page(items=[OutboxOut.model_validate(e) for (e,) in rows], next_cursor=next_cursor)
 
 
 @router.post("/outbox/{event_id}/retry", response_model=OutboxOut)
@@ -1007,19 +981,8 @@ async def admin_actions(
     session: AsyncSession = Depends(get_session),
 ) -> Page[AdminActionOut]:
     """What admins did to one order, payment, user, event or venue, newest first."""
-    stmt = (
-        select(AdminAction)
-        .where(AdminAction.target_id == target_id)
-        .order_by(AdminAction.created_at.desc(), AdminAction.id.desc())
-        .limit(limit + 1)
+    stmt = select(AdminAction).where(AdminAction.target_id == target_id)
+    rows, next_cursor = await paginate(
+        session, stmt, AdminAction.created_at, cursor, limit, newest_first=True
     )
-    if cursor is not None:
-        stmt = stmt.where(
-            tuple_(AdminAction.created_at, AdminAction.id) < tuple_(*decode_cursor(cursor))
-        )
-    rows = (await session.scalars(stmt)).all()
-    last = rows[limit - 1] if len(rows) > limit else None
-    return Page(
-        items=[AdminActionOut.model_validate(a) for a in rows[:limit]],
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    return Page(items=[AdminActionOut.model_validate(a) for (a,) in rows], next_cursor=next_cursor)

@@ -119,7 +119,7 @@ jobs:
       - name: nginx shows the website, passes on the API and hides the internal paths
         run: |
           docker network create site
-          docker run -d --name web --network site --user nginx --read-only --tmpfs /tmp --cap-drop ALL \
+          docker run -d --name web_a --network site --user nginx --read-only --tmpfs /tmp --cap-drop ALL \
             -e MEDIA_BASE_URL=https://media.example.com eventhub-web:ci
           docker run -d --name nginx --network site -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
             "$(grep -oE 'nginx:[^ ]+@sha256:[0-9a-f]+' compose.prod.yml)" nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
@@ -146,7 +146,7 @@ jobs:
           grep -qi '^content-encoding: gzip' headers
           test "$(status tickets /assets/of-an-older-release.js)" = 404 # not the home page
           test "$(status tickets /_head/)" = 404
-          docker stop web
+          docker stop web_a # and there is no web_b
           test "$(status tickets /)" = 503
           # nginx made that 503 itself: a browser may read when to retry and the request ID.
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)

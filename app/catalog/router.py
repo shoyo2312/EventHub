@@ -22,7 +22,6 @@ from sqlalchemy import (
     or_,
     select,
     text,
-    tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import aggregate_order_by
@@ -58,7 +57,7 @@ from app.models import (
     Venue,
 )
 from app.queue.router import queue_joined
-from app.schemas import LocalDatetime, Page, PersonName, decode_cursor, encode_cursor
+from app.schemas import LocalDatetime, Page, PersonName, paginate
 from app.storage import delete_public, save_public
 from app.ticketing.router import (
     RESEND_WINDOW,
@@ -478,23 +477,20 @@ async def _show_page(
             Show.starts_at >= (from_ or datetime.now(UTC)),
             Show.cancelled_at.is_(None),
         )
-        .order_by(Show.starts_at, Show.id)
-        .limit(limit + 1)
     )
     if to is not None:
         stmt = stmt.where(Show.starts_at <= to)
     if city is not None:
         stmt = stmt.where(func.lower(Venue.city) == city)
     if q:
-        # ponytail: reads every upcoming show's title, and needs the accents typed. A few hundred
-        # shows are fine; add unaccent and a pg_trgm index beyond that.
-        stmt = stmt.where(func.lower(Event.title).contains(q, autoescape=True))
+        # ponytail: reads every upcoming show's title. A few hundred are fine; add a pg_trgm index
+        # beyond that.
+        title = func.unaccent(func.lower(Event.title))
+        stmt = stmt.where(*(func.strpos(title, func.unaccent(word)) > 0 for word in q.split()))
     if genre is not None:
         stmt = stmt.where(Event.genre == genre)
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Show.starts_at, Show.id) > tuple_(*decode_cursor(cursor)))
-    rows = (await session.execute(stmt)).all()
-    available = await _available_seats(session, [show.id for show, *_ in rows[:limit]])
+    rows, next_cursor = await paginate(session, stmt, Show.starts_at, cursor, limit)
+    available = await _available_seats(session, [show.id for show, *_ in rows])
     items = [
         ShowListItem(
             show_id=show.id,
@@ -506,10 +502,9 @@ async def _show_page(
             min_price=price,
             available_seats=available[show.id],
         )
-        for show, event, venue, price in rows[:limit]
+        for show, event, venue, price in rows
     ]
-    last = rows[limit - 1][0] if len(rows) > limit else None
-    return Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
+    return Page(items=items, next_cursor=next_cursor)
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -712,20 +707,11 @@ async def my_events(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> Page[EventOut]:
-    stmt = (
-        select(Event)
-        .where(Event.organizer_id == user.id)
-        .order_by(Event.created_at.desc(), Event.id.desc())
-        .limit(limit + 1)
+    stmt = select(Event).where(Event.organizer_id == user.id)
+    rows, next_cursor = await paginate(
+        session, stmt, Event.created_at, cursor, limit, newest_first=True
     )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Event.created_at, Event.id) < tuple_(*decode_cursor(cursor)))
-    events = (await session.scalars(stmt)).all()
-    last = events[limit - 1] if len(events) > limit else None
-    return Page(
-        items=[EventOut.model_validate(e) for e in events[:limit]],
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    return Page(items=[EventOut.model_validate(e) for (e,) in rows], next_cursor=next_cursor)
 
 
 @router.patch("/events/{event_id}", response_model=EventOut)
@@ -1210,20 +1196,11 @@ async def list_invitations(
     session: AsyncSession = Depends(get_session),
 ) -> Page[InvitationOut]:
     await _reported_show(session, show_id, user)
-    stmt = (
-        _tickets()
-        .where(Ticket.show_id == show_id, Ticket.order_id.is_(None))
-        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-        .limit(limit + 1)
+    stmt = _tickets().where(Ticket.show_id == show_id, Ticket.order_id.is_(None))
+    rows, next_cursor = await paginate(
+        session, stmt, Ticket.created_at, cursor, limit, newest_first=True
     )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Ticket.created_at, Ticket.id) < tuple_(*decode_cursor(cursor)))
-    rows = (await session.execute(stmt)).all()
-    last = rows[limit - 1][0] if len(rows) > limit else None
-    return Page(
-        items=[_invitation_out(*row) for row in rows[:limit]],
-        next_cursor=last and encode_cursor(last.created_at, last.id),
-    )
+    return Page(items=[_invitation_out(*row) for row in rows], next_cursor=next_cursor)
 
 
 async def _owned_invitation(

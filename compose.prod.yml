@@ -38,7 +38,7 @@ services:
   api_c: *api
   api_d: *api
 
-  web: # the website's files (web/), behind nginx
+  web_a: &web # the website's files (web/), behind nginx
     image: ghcr.io/${IMAGE_OWNER:?}/eventhub:web-${TAG:?}
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -49,6 +49,7 @@ services:
     # The only address pictures may come from, as in .env.app. Not set: any https address.
     environment: { MEDIA_BASE_URL: "${MEDIA_BASE_URL:-https:}" }
     networks: [app]
+  web_b: *web
 
   worker:
     <<: *app
@@ -143,7 +144,7 @@ services:
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
     volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
     networks: [app]
-    depends_on: [api_a, api_b, api_c, api_d, web]
+    depends_on: [api_a, api_b, api_c, api_d, web_a, web_b]
 
   cloudflared: # the only way in; the server opens no port for the web
     image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4

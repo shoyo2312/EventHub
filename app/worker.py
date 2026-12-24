@@ -17,7 +17,7 @@ from app import observability
 from app.admin.router import FLAGGED_ORDERS, FLAGGED_PAYMENTS
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
-from app.models import Order, Outbox, PaymentEvent
+from app.models import Order, Outbox, PasswordResetToken, PaymentEvent
 from app.payments.router import reconcile_payments, sweep_transfers
 from app.ticketing.router import HANDLERS, process_outbox
 
@@ -26,7 +26,7 @@ EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler 
 # Emails sent at once. Resend accepts 10 emails a second for the whole account and each takes a few
 # hundred ms, so 4 stay under it; an email over the limit fails and the outbox retries it.
 EMAIL_SENDERS = 4
-KEEP_EVENTS = timedelta(days=90)  # after they were processed
+KEEP_ROWS = timedelta(days=90)  # see delete_old_rows
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
 BLOCKED_SECONDS = 60  # see _end_if_blocked
 METRICS_PORT = 9100  # reached by Alloy inside the cluster only
@@ -58,17 +58,21 @@ async def send_emails() -> int:
     return await process_outbox(event_types=EMAIL_EVENTS)
 
 
-async def delete_old_events() -> int:
-    """Every order adds two events or more, and once processed they are only read in the admin's
-    order detail. One statement is enough: 1.3 million took half a second, of the 10 allowed."""
+async def delete_old_rows() -> int:
+    """Outbox events long processed, and password reset links long expired. Every order adds two
+    events or more, and once processed they are only read in the admin's order detail. One statement
+    is enough: 1.3 million took half a second, of the 10 allowed."""
+    deleted = 0
     async with SessionLocal() as session:
-        deleted = await session.execute(
-            delete(Outbox)
-            .where(Outbox.processed_at < func.now() - KEEP_EVENTS)
-            .execution_options(synchronize_session=False)
-        )
+        for table, done_at in (
+            (Outbox, Outbox.processed_at),
+            (PasswordResetToken, PasswordResetToken.expires_at),
+        ):
+            old = delete(table).where(done_at < func.now() - KEEP_ROWS)
+            result = await session.execute(old.execution_options(synchronize_session=False))
+            deleted += result.rowcount
         await session.commit()
-    return deleted.rowcount
+    return deleted
 
 
 def _count(model, *where):
@@ -134,7 +138,7 @@ JOBS = [
     # US-22: late transfers whose webhook was lost; days of them after an outage of SePay's
     (sweep_transfers, 600, 3600),
     (measure, 60),  # dashboards and alerts (roadmap 5.4)
-    (delete_old_events, 24 * 3600),
+    (delete_old_rows, 24 * 3600),
 ]
 
 

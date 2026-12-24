@@ -500,7 +500,7 @@ JOBS = [
     (reconcile_payments, 60),  # US-23: every minute
     (sweep_transfers, 600),
     (measure, 60),  # added in 5.4
-    (delete_old_events, 24 * 3600),  # added on 24/12/2026
+    (delete_old_rows, 24 * 3600),  # added on 24/12/2026
 ]
 
 async def main() -> None:
@@ -1553,10 +1553,18 @@ echo "$TAG" > .release
 **Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
 
 - **Tên miền.** Tên bắt đầu bằng `admin.` hoặc `admin-` là của admin; mọi tên khác nhận trang web cùng API công khai. Vì vậy staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ những tên khai trong Tunnel mới tới được nginx.
-- **Trang web.** Container `web` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai.
+- **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay.
 - **Xem trước link chia sẻ.** Facebook và Zalo không chạy JavaScript. nginx chèn vào mỗi trang các thẻ `og:` mà API viết (`/_head/events/{id}`), và giữ lại 60 giây. API không trả lời trong 2 giây thì trang vẫn mở, chỉ mang tên EventHub ([`ops/nginx/website.conf`](../ops/nginx/website.conf)).
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
+- **`resolver_timeout 2s`.** DNS của Docker trả SERVFAIL cho tên của container đang tắt. Khi đó nginx giữ IP cũ, và chỉ hỏi lại sau `resolver_timeout`, mặc định 30 giây; `valid=5s` không áp dụng cho lần hỏi hỏng. Đo ngày 24/12/2026 trên máy dev, 50 request mỗi giây, mỗi cách ba lượt:
+
+  | | Mặc định | `2s` |
+  | --- | --- | --- |
+  | Thay lần lượt 4 bản API, mỗi bản vắng 1 giây | 2 lỗi trên 7.500 request; 2 trên 12 lần, bản mới bị bỏ quên hơn 20 giây | 0 lỗi; chậm nhất 4,5 giây |
+  | Một bản chết, 6 giây sau chạy lại ở IP khác | được dùng lại sau 27 giây; 46 request chờ hơn 1 giây | được dùng lại sau 1,4–1,8 giây; 2 request chờ hơn 1 giây |
+
+  Mỗi lần một bản chết đột ngột vẫn mất 1 request: nó đang chờ ở IP cũ đúng lúc nginx đổi sang IP mới.
 - **Mỗi bản API được khai hai lần trong `upstream`.** Lần đầu với `max_fails=1`: bản nào không nhận kết nối trong 2 giây thì được bỏ qua 2 giây. Lần sau với `backup max_fails=0`: khi **mọi** bản đều đang bị bỏ qua thì đó là quá tải chứ không phải chết máy, nên nginx vẫn gửi tiếp. Thiếu phần `backup`, nginx từ chối tất cả ngay lập tức dù API vẫn chạy ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Chỉ dùng `max_fails=0` cho danh sách chính thì cũng không được: đã thử, giết một bản API ở 500 lượt mỗi giây thì 130 request nhận 503.
 - **Giới hạn body.** 64 KB cho mọi đường dẫn, 6 MB riêng cho poster, 1 MB ở tên miền admin vì venue 40.000 ghế nặng khoảng 90 KB.
 - **Giới hạn theo địa chỉ.** Danh sách show, `/cities`, trang sự kiện và sơ đồ ghế: mỗi IP được 200 lượt dồn, rồi 50 lượt mỗi giây; IPv6 thì cả dải /64 tính là một, như trong app. Quá thì 429 `RATE_LIMITED` kèm `Retry-After`. Con số để cao vì cả một trường học hay nhà mạng có thể dùng chung một IP. `seats/status` không bị tính, vì trang chọn ghế hỏi nó liên tục. Đặt ở nginx vì gói Cloudflare Free chỉ có một luật tần suất, đã dành cho `/auth/` ([4.4](#44-cloudflare-tunnel-access-waf)).
@@ -2535,9 +2543,9 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
 | ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
-| ~~`outbox` không bao giờ được dọn~~ | `delete_old_events` trong `app/worker.py` | **Đã làm 24/12/2026.** Mỗi ngày worker xoá sự kiện đã xử lý quá 90 ngày; sự kiện đang chờ hoặc đã bỏ cuộc thì giữ lại. Trước đó mỗi triệu sự kiện thêm khoảng 235 MB, mãi mãi. Đo với 1,3 triệu sự kiện: xoá 300.000 dòng cũ mất 0,3 giây, lượt không có gì để xoá 0,1 giây (`test_events_are_deleted_90_days_after_they_were_processed`) |
-| `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá link đã hết hạn quá 90 ngày |
-| Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
+| ~~`outbox` không bao giờ được dọn~~ | `delete_old_rows` trong `app/worker.py` | **Đã làm 24/12/2026.** Mỗi ngày worker xoá sự kiện đã xử lý quá 90 ngày; sự kiện đang chờ hoặc đã bỏ cuộc thì giữ lại. Trước đó mỗi triệu sự kiện thêm khoảng 235 MB, mãi mãi. Đo với 1,3 triệu sự kiện: xoá 300.000 dòng cũ mất 0,3 giây, lượt không có gì để xoá 0,1 giây (`test_events_are_deleted_90_days_after_they_were_processed`) |
+| ~~`password_reset_tokens` không bao giờ được dọn~~ | `delete_old_rows` trong `app/worker.py` | **Đã làm 24/12/2026.** Xoá link đã hết hạn quá 90 ngày, cùng lượt với `outbox` (`test_password_reset_links_are_deleted_90_days_after_they_expired`) |
+| ~~Đoạn phân trang lặp ở 9 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi~~ | `app/schemas.py`, `app/booking/router.py` | **Đã làm 24/12/2026.** Gom thành `paginate()` và `tickets_taken()`, bớt 60 dòng |
 | `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
 | ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
 | ~~Trang sự kiện đọc user từ DB trước cả khi đọc cache~~ | `get_event` | **Đã làm 21/12/2026.** Mỗi lượt xem của khách đã đăng nhập tốn một câu SQL và giữ một kết nối DB trong lúc đọc Redis. Nay chỉ đọc user khi sự kiện chưa xuất bản, như sơ đồ ghế (`test_a_cached_event_page_costs_signed_in_customers_no_query`) |

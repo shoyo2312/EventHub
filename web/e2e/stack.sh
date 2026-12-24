@@ -14,13 +14,13 @@ if [[ "${1:-}" == down ]]; then stack --profile ops down -v; exit; fi
 if [[ $# -gt 0 ]]; then stack "$@"; exit; fi
 
 stack --profile ops down -v
-stack build --quiet api_a web postgres
+stack build --quiet api_a web_a postgres
 stack up -d --wait postgres redis mailpit minio
 stack run --rm minio-init
 # As on a server: the app connects as a role that owns nothing, migrations run as the owner.
 stack exec -T postgres psql -q -U eventhub -v password=e2e < ops/postgres/app-role.sql
 stack run --rm --no-deps migrate
-stack up -d --wait api_a api_b api_c api_d worker web nginx
+stack up -d --wait api_a api_b api_c api_d worker web_a web_b nginx
 stack exec -T api_a python - <<'PY'
 import asyncio
 from app.seed import create_admin
