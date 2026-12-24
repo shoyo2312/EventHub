@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './test'
+import { comeBackLater, expect, test, type Page } from './test'
 import { ADMIN_SITE, API, SITE } from './where'
 import {
   admin,
@@ -47,6 +47,17 @@ test('an event is sent back with a reason, then another is approved', async ({ p
   await page.getByRole('button', { name: 'Xong' }).click()
   await expect(page.getByText('Mô tả trước: Một đêm diễn để thử.')).toBeVisible() // the log
   await expect(page.getByText('Mô tả sau: Quản trị đã sửa lỗi chính tả.')).toBeVisible()
+})
+
+test('losing the network for a while keeps the note being written', async ({ page }) => {
+  const event = await newEvent({ title: title('Rớt mạng'), pending: true })
+  await page.clock.install()
+  await signIn(page, `/admin/events/${event.id}`)
+  await page.getByRole('button', { name: 'Trả lại để sửa' }).click()
+  await write(page, 'Cần sửa gì', 'Đang viết')
+  await page.route('**/api/v1/**', (r) => r.abort())
+  await comeBackLater(page)
+  await expect(page.getByLabel('Cần sửa gì')).toHaveValue('Đang viết')
 })
 
 test('a show is repriced, moved, then cancelled, and its money goes back', async ({ page }) => {

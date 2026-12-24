@@ -1,12 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, ApiError, body, explain, type Schemas } from '../api/client'
+import { api, ApiError, body, explain, retry, type Schemas } from '../api/client'
 import { NotFound } from '../components/Layout'
 import { Countdown, Failure, Loading, Notice, SeatMapPicture } from '../components/ui'
 import { dateTime, money, seatName } from '../lib/format'
-import { useEvent, useMe } from '../lib/hooks'
+import { useEvent, useIsPast, useMe, useOpenSection } from '../lib/hooks'
 import { letters, lost, MAX_SEATS, sections, type PickedSeat } from '../lib/seats'
+import { onDevice } from '../lib/session'
 
 type Event = Schemas['EventDetail']
 type Show = Schemas['ShowOut']
@@ -27,12 +28,11 @@ export function Buy() {
   // Also kept on the device: someone who leaves and comes back would otherwise find their own
   // seats marked as taken.
   const holdKey = `eventhub.hold.${showId}`
-  const holdId = params.get('hold') ?? localStorage.getItem(holdKey)
+  const holdId = params.get('hold') ?? onDevice.get(holdKey)
 
   const openHold = useCallback(
     (id: string | null, why = '') => {
-      if (id) localStorage.setItem(holdKey, id)
-      else localStorage.removeItem(holdKey)
+      onDevice.set(holdKey, id)
       setNotice(why)
       setParams(id ? { hold: id } : {}, { replace: true })
     },
@@ -40,22 +40,28 @@ export function Buy() {
   )
   const openOrder = useCallback(
     (id: string) => {
-      localStorage.removeItem(holdKey)
+      onDevice.set(holdKey, null)
       navigate(`/orders/${id}`, { replace: true })
     },
     [navigate, holdKey],
   )
 
+  const show = event.data?.shows.find((s) => s.id === showId)
+  const begun = useIsPast(show?.starts_at)
+  const opened = useIsPast(show?.sale_starts_at)
+
   if (event.error instanceof ApiError && [404, 422].includes(event.error.status)) return <NotFound />
-  const error = event.error ?? me.error
-  if (error)
-    return (
+  // Only while there is nothing to show: a lost connection must not cost anyone the seats they picked.
+  if (!event.data || !me.data) {
+    const error = event.error ?? me.error
+    return error ? (
       <div className="page py-16">
-        <Failure error={error} retry={() => (event.refetch(), me.refetch())} />
+        <Failure error={error} retry={() => Promise.all([event.refetch(), me.refetch()])} />
       </div>
+    ) : (
+      <Loading />
     )
-  if (!event.data || !me.data) return <Loading />
-  const show = event.data.shows.find((s) => s.id === showId)
+  }
   if (!show) return <NotFound />
 
   return (
@@ -84,8 +90,20 @@ export function Buy() {
           <Unverified email={me.data.email} recheck={me.refetch} />
         ) : holdId ? (
           <Checkout holdId={holdId} leave={openHold} onOrder={openOrder} />
+        ) : begun ? (
+          <Notice tone="warn">Suất diễn này đã bắt đầu, nên không bán vé nữa.</Notice>
         ) : show.queue_enabled && !admission ? (
           <WaitingRoom show={show} onAdmitted={setAdmission} />
+        ) : show.sale_starts_at && !opened ? (
+          <div className="card max-w-xl">
+            <h2 className="text-xl font-bold">Chưa mở bán</h2>
+            <p className="mt-3 leading-7">
+              Mở bán lúc {dateTime(show.sale_starts_at)}. Đến giờ, trang này tự chuyển sang chọn ghế.
+            </p>
+            <p className="mt-5 text-4xl">
+              <Countdown until={show.sale_starts_at} />
+            </p>
+          </div>
         ) : (
           <SeatPicker
             event={event.data}
@@ -120,6 +138,8 @@ const Unverified = ({ email, recheck }: { email: string; recheck: () => void }) 
 
 function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) {
   const { show, onAdmitted } = props
+  const opened = useIsPast(show.sale_starts_at)
+  const early = !!show.sale_starts_at && !opened
   // Joining again gives the same place, so a reloaded page simply joins.
   const place = useQuery({
     queryKey: ['queue-join', show.id],
@@ -129,12 +149,11 @@ function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) 
       ),
     staleTime: Infinity,
     gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
   })
   const token = place.data?.queue_token
   const poll = useQuery({
-    queryKey: ['queue', token],
+    // The token stays the same when someone joins again, but the old answer is no longer true.
+    queryKey: ['queue', token, place.dataUpdatedAt],
     queryFn: () =>
       body(
         api.GET('/api/v1/queue/{queue_token}', { params: { path: { queue_token: token! } } }),
@@ -147,7 +166,11 @@ function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) 
       return state.data?.status === 'WAITING' ? (state.data.poll_after_ms ?? 5000) : false
     },
     refetchIntervalInBackground: true, // people wait in another tab
-    refetchOnWindowFocus: false,
+    // A locked phone stops the interval, and someone's turn may have come meanwhile.
+    refetchOnWindowFocus: ({ state }) =>
+      state.data?.status === 'WAITING' &&
+      Date.now() - state.dataUpdatedAt > (state.data.poll_after_ms ?? 5000) &&
+      'always',
     refetchOnReconnect: false,
     staleTime: Infinity,
     gcTime: 0,
@@ -161,7 +184,7 @@ function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) 
   }, [status, onAdmitted])
 
   const again = (
-    <button className="btn btn-primary mt-6" onClick={() => place.refetch()}>
+    <button className="btn btn-primary mt-6" disabled={place.isFetching} onClick={() => place.refetch()}>
       Xếp hàng lại
     </button>
   )
@@ -186,7 +209,6 @@ function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) 
     )
 
   const position = status?.position
-  const early = !!show.sale_starts_at && Date.parse(show.sale_starts_at) > Date.now()
   // The server asks for the next poll at about half the expected wait, up to a minute.
   const pollMs = status?.poll_after_ms ?? 0
   const wait = pollMs >= 60_000 ? 'Hơn 2 phút' : `Khoảng ${Math.max(5, Math.ceil(pollMs / 500))} giây`
@@ -251,11 +273,11 @@ function SeatPicker(props: {
     enabled: !!map.data,
     staleTime: 0,
   })
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, openSection, closeSection] = useOpenSection()
   const [picked, setPicked] = useState<ReadonlyMap<string, PickedSeat>>(new Map())
   const [taken, setTaken] = useState('')
   const [picture, setPicture] = useState(false)
-  // One key per attempt, kept while the answer is unknown: a retry then gets the hold the first
+  // One key per attempt, kept while the answer is unknown: asking again then gets the hold the first
   // request may have made, instead of ACTIVE_HOLD_EXISTS.
   const attempt = useRef<{ seats: string; key: string } | null>(null)
 
@@ -271,7 +293,8 @@ function SeatPicker(props: {
     setTaken(`${gone.size} ghế bạn chọn vừa có người khác giữ, nên đã được bỏ ra.`)
   }, [])
   useEffect(() => {
-    if (map.data) drop(lost(map.data, status, picked.keys()))
+    // While a hold has no answer yet, whoever took these seats may well be this customer.
+    if (map.data && !attempt.current) drop(lost(map.data, status, picked.keys()))
   }, [map.data, status, picked, drop])
 
   const hold = useMutation({
@@ -292,6 +315,7 @@ function SeatPicker(props: {
         }),
       )
     },
+    retry,
     onSuccess: (h) => {
       attempt.current = null
       onHeld(h.id)
@@ -323,6 +347,9 @@ function SeatPicker(props: {
   const section = list.find((s) => s.name === open)
   const total = [...picked.values()].reduce((sum, s) => sum + s.price, 0)
   const full = picked.size >= MAX_SEATS
+  // More than the minute that asking too often costs: seats kept again and again without paying.
+  const benched =
+    hold.error instanceof ApiError && hold.error.code === 'RATE_LIMITED' ? hold.error.retryAfter : null
 
   return (
     <div className="pb-48">
@@ -334,7 +361,7 @@ function SeatPicker(props: {
               Thời gian chọn ghế còn{' '}
               <Countdown
                 until={admission.until}
-                onEnd={() => onExpelled('Đã hết 10 phút chọn ghế. Vui lòng xếp hàng lại.')}
+                onEnd={() => onExpelled('Đã hết 10 phút chọn ghế, nên bạn được xếp lại vào cuối hàng.')}
               />
             </p>
           )}
@@ -344,7 +371,7 @@ function SeatPicker(props: {
             </button>
           )}
           {section && (
-            <button type="button" className="btn btn-quiet min-h-11" onClick={() => setOpen(null)}>
+            <button type="button" className="btn btn-quiet min-h-11" onClick={closeSection}>
               Đổi khu
             </button>
           )}
@@ -376,7 +403,7 @@ function SeatPicker(props: {
                   type="button"
                   disabled={!s.free && !mine}
                   className="flex w-full items-center gap-4 rounded-2xl border border-line p-4 text-left enabled:hover:bg-wash disabled:text-muted"
-                  onClick={() => setOpen(s.name)}
+                  onClick={() => openSection(s.name)}
                 >
                   <span
                     aria-hidden
@@ -406,7 +433,18 @@ function SeatPicker(props: {
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white shadow-[0_-8px_24px_rgb(0_0_0/0.06)]">
         <div className="page space-y-3 py-4">
           {taken && <Notice tone="warn">{taken}</Notice>}
-          {!taken && hold.error && <Failure error={hold.error} />}
+          {!taken &&
+            (benched && benched > 60 ? (
+              <Notice tone="bad">
+                Bạn đã giữ ghế nhiều lần mà chưa thanh toán. Vui lòng thử lại sau{' '}
+                {Math.ceil(benched / 60)} phút.
+              </Notice>
+            ) : (
+              <Failure error={hold.error} />
+            ))}
+          {hold.isPending && hold.failureCount > 0 && (
+            <Notice tone="warn">Mạng hoặc hệ thống đang chậm, đang thử lại…</Notice>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0 flex-1 basis-64">
               {picked.size ? (
@@ -575,6 +613,7 @@ function Checkout(props: {
           body: { hold_id: holdId },
         }),
       ),
+    retry,
     onSuccess: (o) => onOrder(o.id),
     onError: (error) => {
       if (!(error instanceof ApiError)) return
@@ -598,7 +637,7 @@ function Checkout(props: {
     if (status === 'RELEASED' || missing) leave(null)
   }, [status, missing, isIdle, checkOut, leave])
 
-  if (hold.error && !missing) return <Failure error={hold.error} retry={hold.refetch} />
+  if (!hold.data && hold.error && !missing) return <Failure error={hold.error} retry={hold.refetch} />
   if (!hold.data || (status !== 'HELD' && !order.error)) return <Loading />
   return (
     <div className="card max-w-xl">

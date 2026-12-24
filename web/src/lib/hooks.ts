@@ -1,7 +1,9 @@
-import { queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, body } from '../api/client'
-import { useToken } from './session'
+import { serverNow } from './clock'
+import { inTab, setToken, useToken } from './session'
 
 /** The signed-in user. Keyed by token, so another account never sees the last one's answer. */
 export function useMe() {
@@ -11,6 +13,16 @@ export function useMe() {
     queryFn: () => body(api.GET('/api/v1/me')),
     enabled: !!token,
   })
+}
+
+/** Nothing of this account stays for whoever uses this browser next. */
+export function useSignOut() {
+  const client = useQueryClient()
+  return () => {
+    setToken(null)
+    inTab.clear()
+    client.clear()
+  }
 }
 
 /** What staging and production have different: the terms in force, and the key of the bot check. */
@@ -36,6 +48,21 @@ export function useEvent(eventId: string, cache?: RequestCache) {
   })
 }
 
+/**
+ * The section of a seat map that is open. In the address, so that "back" on a phone goes from the
+ * seats to the sections, and not off the page.
+ */
+export function useOpenSection() {
+  const [params, setParams] = useSearchParams()
+  const { state } = useLocation()
+  const navigate = useNavigate()
+  const open = (name: string) =>
+    setParams((p) => (p.set('section', name), p), { state: { fromList: true } })
+  const close = () =>
+    state?.fromList ? navigate(-1) : setParams((p) => (p.delete('section'), p), { replace: true })
+  return [params.get('section'), open, close] as const
+}
+
 type Page<T> = { items: T[]; next_cursor?: string | null }
 
 /** A list the server sends in pages, for the signed-in user. */
@@ -50,12 +77,18 @@ export function usePages<T>(key: string[], load: (cursor?: string) => Promise<Pa
   return { query, items: query.data?.pages.flatMap((p) => p.items) ?? [] }
 }
 
-/** The time now, read again every second. */
+const everySecond = (tick: () => void) => {
+  const id = setInterval(tick, 1000)
+  return () => clearInterval(id)
+}
+
+/** The server's time now, read again every second. */
 export function useNow() {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
+  const [now, setNow] = useState(serverNow)
+  useEffect(() => everySecond(() => setNow(serverNow())), [])
   return now
 }
+
+/** Whether a moment has passed. Unlike `useNow`, draws again only when it does. */
+export const useIsPast = (iso: string | null | undefined) =>
+  useSyncExternalStore(everySecond, () => !!iso && Date.parse(iso) <= serverNow())

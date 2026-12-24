@@ -13,6 +13,7 @@ import {
   Notice,
   Tabs,
 } from '../../components/ui'
+import { serverNow } from '../../lib/clock'
 import { date, dateTime, fromInput, GENRES, money, toInput } from '../../lib/format'
 import { useEvent, usePages } from '../../lib/hooks'
 import { Details, Picture, Section } from '../organizer/Event'
@@ -198,7 +199,7 @@ function Review({ event }: { event: Event }) {
       body(api.POST('/api/v1/admin/events/{event_id}/reject', { ...path, body: { reason } })),
     onSuccess,
   })
-  const over = event.shows.every((s) => Date.parse(s.starts_at) <= Date.now())
+  const over = event.shows.every((s) => Date.parse(s.starts_at) <= serverNow())
   const missing = [
     !event.poster_url && 'poster',
     !event.description.trim() && 'mô tả',

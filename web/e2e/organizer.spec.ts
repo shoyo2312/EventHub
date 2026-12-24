@@ -1,10 +1,6 @@
-import { expect, test, type Page } from './test'
+import { expect, signIn, test } from './test'
 import { approve, buy, call, newCustomer, newEmail, newEvent, newOrganizer, newVenue } from './world'
 
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
 const inDays = (d: number, time: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(Date.now() + d * 864e5) +
   `T${time}`
@@ -67,6 +63,31 @@ test('an organizer makes an event, sends it for review, and it goes on sale', as
   await expect(page.getByText('Dòng một')).toBeVisible()
 })
 
+test('what was typed and not saved is still there after leaving the page', async ({ page }) => {
+  const { token } = await newOrganizer()
+  await signIn(page, '/organizer', token)
+  await page.getByLabel('Tên sự kiện mới').fill('Viết dở')
+  await page.getByRole('button', { name: 'Tạo sự kiện' }).click()
+  const text = page.getByLabel('Mô tả')
+  await text.fill('Viết nửa chừng')
+  await page.getByRole('link', { name: '← Sự kiện của tôi' }).click()
+  await page.getByRole('link', { name: 'Viết dở' }).click() // made just now, and in the list
+  await expect(text).toHaveValue('Viết nửa chừng')
+  await expect(page.getByText('chưa lưu')).toBeVisible()
+  await page.getByRole('button', { name: 'Lưu nội dung' }).click()
+  await expect(page.getByText('Đã lưu.')).toBeVisible()
+  await expect(page.getByText('chưa lưu')).toHaveCount(0)
+  await text.fill('Viết thêm')
+  await expect(page.getByText('Đã lưu.')).toHaveCount(0)
+
+  await page.reload()
+  await expect(text).toHaveValue('Viết thêm')
+  await page.getByRole('button', { name: 'Dùng bản đã lưu' }).click()
+  await expect(text).toHaveValue('Viết nửa chừng')
+  await page.reload()
+  await expect(text).toHaveValue('Viết nửa chừng')
+})
+
 test('a rejected event says why, is corrected, and goes back for review', async ({ page }) => {
   const reason = 'Mô tả còn sơ sài'
   const event = await newEvent({ title: 'Bị trả lại', rejected: reason })
@@ -77,6 +98,7 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await page.goto(`/organizer/events/${event.id}/shows/${event.showId}?tab=settings`)
   await page.getByLabel('Giá (đồng)').first().fill('3000000')
   await page.getByRole('button', { name: 'Lưu', exact: true }).first().click()
+  await expect(page.getByRole('button', { name: 'Đã lưu' })).toBeVisible()
   await page.goto(`/organizer/events/${event.id}`)
   await expect(page.getByText('VIP 3.000.000')).toBeVisible()
 
@@ -100,9 +122,16 @@ test('a show is deleted only after a second click', async ({ page }) => {
   await page.getByRole('button', { name: 'Xoá suất diễn' }).click()
   await expect(page.getByText('Xoá rồi không lấy lại được.')).toBeVisible()
   expect(await shows()).toBe(2)
+  await page.evaluate(() =>
+    new MutationObserver(() => {
+      if (document.body.innerText.includes('Không tìm thấy')) document.body.dataset.lost = ''
+    }).observe(document.body, { childList: true, subtree: true }),
+  )
   await page.getByRole('button', { name: 'Xoá suất diễn' }).click()
   await expect(page).toHaveURL(new RegExp(`/organizer/events/${event.id}$`))
+  await expect(page.getByRole('link', { name: 'Quản lý' })).toHaveCount(1)
   expect(await shows()).toBe(1)
+  await expect(page.locator('[data-lost]')).toHaveCount(0) // not even for a moment
 })
 
 test('seats are blocked, a guest is invited and withdrawn, and sales are counted', async ({ page }) => {

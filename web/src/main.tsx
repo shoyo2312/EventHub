@@ -8,7 +8,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { ApiError } from './api/client'
+import { retry, retryDelay } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
 import { Loading } from './components/ui'
 import { Account } from './pages/Account'
@@ -25,14 +25,13 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 10_000,
-      retry: (count, error) => error instanceof ApiError && error.temporary && count < 3,
-      retryDelay: (count, error) =>
-        error instanceof ApiError && error.retryAfter
-          ? error.retryAfter * 1000
-          : 1000 * 2 ** count * (0.5 + Math.random()), // spread out: everyone failed at once
+      retry,
+      retryDelay,
+      // Without a network, say so at once. The default waits in silence until it is back.
+      networkMode: 'always',
+      refetchOnReconnect: true,
     },
-    // Without a network, say so at once. The default waits in silence until it is back.
-    mutations: { networkMode: 'always' },
+    mutations: { networkMode: 'always', retryDelay },
   },
 })
 

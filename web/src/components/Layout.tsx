@@ -12,9 +12,9 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, body, explain } from '../api/client'
-import { siteConfig, useMe } from '../lib/hooks'
+import { siteConfig, useMe, useSignOut } from '../lib/hooks'
 import { isOutdated, reload } from '../lib/outdated'
-import { setToken, useToken } from '../lib/session'
+import { useToken } from '../lib/session'
 import { Loading } from './ui'
 
 export function Layout() {
@@ -75,7 +75,7 @@ function Header() {
 function Menu() {
   const token = useToken()
   const { data: me } = useMe()
-  const client = useQueryClient()
+  const signOut = useSignOut()
   const { pathname } = useLocation()
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -124,14 +124,7 @@ function Menu() {
         <NavLink to="/account" className={item}>
           Tài khoản
         </NavLink>
-        <button
-          type="button"
-          className={item}
-          onClick={() => {
-            setToken(null)
-            client.clear() // nothing of this account stays for the next one
-          }}
-        >
+        <button type="button" className={item} onClick={signOut}>
           Đăng xuất
         </button>
       </nav>
