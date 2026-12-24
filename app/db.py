@@ -80,22 +80,23 @@ log = logging.getLogger("eventhub")
 # are not counted. Seat holds are always decided by PostgreSQL, so nothing can be double-sold.
 
 
-def _public(raw: bytes, stale_ok: int) -> Response:
+def _public(raw: bytes, stale_ok: int, max_age: int | None = None) -> Response:
     """JSON that looks the same to everyone, so Cloudflare may answer for us: for
-    CACHE_TTL_SECONDS, then `stale_ok` seconds more while it fetches a new copy, and ten times
-    that while the server is down. Not s-maxage: with it, Cloudflare ignores the stale-* parts."""
+    CACHE_TTL_SECONDS, or `max_age`, then `stale_ok` seconds more while it fetches a new copy, and
+    ten times that while the server is down. Not s-maxage: with it, Cloudflare ignores the
+    stale-* parts."""
     # Always here, because CORSMiddleware skips requests without an Origin, and Cloudflare would
     # then give that copy to browsers.
     headers = {"Access-Control-Allow-Origin": "*"}
     if settings.cache_ttl_seconds > 0:  # else RequestMiddleware says no-store
-        control = f"public, max-age={settings.cache_ttl_seconds}"
+        control = f"public, max-age={max_age or settings.cache_ttl_seconds}"
         if stale_ok:
             control += f", stale-while-revalidate={stale_ok}, stale-if-error={stale_ok * 10}"
         headers["Cache-Control"] = control
     return Response(raw, media_type="application/json", headers=headers)
 
 
-async def cache_get(key: str, stale_ok: int = 0) -> Response | None:
+async def cache_get(key: str, stale_ok: int = 0, max_age: int | None = None) -> Response | None:
     if settings.cache_ttl_seconds <= 0:
         return None
     try:
@@ -103,7 +104,7 @@ async def cache_get(key: str, stale_ok: int = 0) -> Response | None:
     except RedisError:
         log.warning("cache read failed", exc_info=True)
         return None
-    return None if raw is None else _public(raw, stale_ok)
+    return None if raw is None else _public(raw, stale_ok, max_age)
 
 
 async def cache_put(
@@ -133,13 +134,14 @@ async def cached(
     build: Callable[[], Awaitable[Any]],
     session: AsyncSession | None = None,
     stale_ok: int = 0,
+    max_age: int | None = None,
 ) -> Response:
     """The cached response, or build()'s result, shared by every request that misses meanwhile.
 
     Not for endpoints that query PostgreSQL first (get_optional_user does): the waiting requests
     could hold every pooled connection while build() needs one. `session`, the one build()
     reads with, is closed before the cache is written, as in cache_put."""
-    if hit := await cache_get(key, stale_ok):
+    if hit := await cache_get(key, stale_ok, max_age):
         return hit
     if (task := _building.get(key)) is None:
 
@@ -148,7 +150,7 @@ async def cached(
 
         task = _building[key] = asyncio.create_task(run())
         task.add_done_callback(lambda _: _building.pop(key))
-    return _public(await asyncio.shield(task), stale_ok)
+    return _public(await asyncio.shield(task), stale_ok, max_age)
 
 
 async def rate_limit(key: str, limit: int, window_seconds: int) -> str | None:

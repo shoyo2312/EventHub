@@ -1332,7 +1332,7 @@ def vietqr(bank_bin: str, account: str, amount: int, memo: str) -> str:
     return f"{body}{binascii.crc_hqx(body.encode(), 0xFFFF):04X}"  # thư viện chuẩn có sẵn đúng loại CRC này
 ```
 
-Biến mới `BANK_BIN`, mã 6 số của ngân hàng (MB là `970422`, BIDV là `970418`), phải cùng ngân hàng với `BANK_CODE`. Không có giá trị mặc định: để trống thì `qr_content` là `null`, còn điền sai thì tiền sang ngân hàng khác. Giữ `qr_url` cho tới khi frontend chuyển xong.
+Biến mới `BANK_BIN`, mã 6 số của ngân hàng (MB là `970422`, BIDV là `970418`), phải cùng ngân hàng với `BANK_CODE`. Không có giá trị mặc định: để trống thì `qr_content` là `null`, còn điền sai thì tiền sang ngân hàng khác. `qr_url` đã bỏ, vì frontend tự vẽ mã.
 
 **Kiểm tra.**
 - [x] Test CRC: chuỗi mẫu của NAPAS `00020101021238570010A00000072701270006970403011300110123456780208QRIBFTTA530370454061800005802VN62340107NPS68690819thanh toan don hang6304` phải cho CRC `2E2E`.
@@ -1593,7 +1593,7 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 1. **Tunnel.** Cloudflare → Networking → Tunnels → tạo một tunnel cho mỗi môi trường. Chép token vào `TUNNEL_TOKEN` trong `.env`. Thêm hai địa chỉ, đều trỏ về `http://nginx:80`: `api.<domain>` và `admin.<domain>`. Rồi `docker compose up -d --no-deps cloudflared`; thiếu `--no-deps` thì Compose kéo theo cả API và tìm image `unused` ghi trong `.env`. Tên miền phải bắt đầu bằng `api` và `admin` như ở [0.2](#02-tên-miền-và-ba-môi-trường), nếu không nginx sẽ từ chối.
 
 2. **Access cho admin.** Zero Trust → Access → tạo ứng dụng cho `admin.<domain>`, chỉ cho phép email của bạn, đăng nhập bằng mã gửi qua email. Gói miễn phí cho tối đa 50 người. Nhờ vậy, lộ mật khẩu admin thôi là chưa đủ để vào: đây là lớp xác thực thứ hai mà không phải viết code.
-   - Trang admin sau này **phải nằm cùng tên miền** `admin.<domain>`. Access nhận ra bạn bằng cookie; gọi từ tên miền khác thì trình duyệt không gửi cookie đó, và CORS `*` cũng không cho phép.
+   - Trang admin **phải nằm cùng tên miền** `admin.<domain>`. Access nhận ra bạn bằng cookie; gọi từ tên miền khác thì trình duyệt không gửi cookie đó, và CORS `*` cũng không cho phép. Vì vậy nginx lấy trang web từ `FRONTEND_URL` và hiện nó ở `admin.<domain>`: mở `https://admin.<domain>/admin`. Chỉ đọc, và không chuyển cookie hay header nào của bạn sang trang web. `FRONTEND_URL` ghi trong `.env`, giống `.env.app`; để trống thì tên miền này chỉ có API như trước. Đổi giá trị xong thì chạy `docker compose up -d --no-deps nginx`.
    - Gọi từ terminal: `cloudflared access curl https://admin.<domain>/api/v1/admin/orders -H "Authorization: Bearer ..."`.
    - Làm tương tự cho `api-staging.<domain>`, trừ hai đường dẫn webhook của SePay và Resend cùng `/health/live`: thêm chính sách Bypass cho ba đường dẫn này.
 
@@ -1658,7 +1658,8 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
 | Endpoint | `Cache-Control` | Lý do |
 | --- | --- | --- |
 | `GET /shows`, `GET /events/{id}` đã publish | `public, max-age=2, stale-while-revalidate=30, stale-if-error=300` | Cũ 30 giây không sao. Máy chủ sập thì khách vẫn xem được 5 phút |
-| `GET /shows/{id}/seats`, `GET /shows/{id}/seats/status` | `public, max-age=2` | `requirements.md` hứa chậm nhất 2 giây |
+| `GET /shows/{id}/seats/status` | `public, max-age=2` | `requirements.md` hứa chậm nhất 2 giây |
+| `GET /shows/{id}/seats` | `public, max-age=60` | Trang chỉ tải một lần, trạng thái ghế lấy từ `/seats/status` ([6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế)) |
 | Ảnh ở `media.<domain>` | `public, max-age=31536000, immutable` | Tên file không bao giờ dùng lại |
 | **Mọi thứ khác**, gồm cả lỗi và sự kiện chưa publish | `no-store` | Middleware ở [5.1](#51-log-có-cấu-trúc-và-mã-request) tự thêm nếu thiếu |
 
@@ -2492,7 +2493,7 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 - Cả chuỗi được ghép ngay trong Postgres (`string_agg` theo `seat_id`), nên chỉ trả về một dòng. Thứ tự đúng với `/seats` vì venue tạo mọi ghế trong một lệnh INSERT, theo thứ tự khai báo.
 - `max-age` lấy theo `CACHE_TTL_SECONDS` (mặc định 2), để khi tắt cache thì trình duyệt cũng không giữ.
 - Đã thử ngược: đảo thứ tự ghế, bỏ điều kiện show đã công bố, hoặc bỏ `Cache-Control`, thì test hỏng.
-- Bước 3, tăng `max-age` của `/seats` lên 60 giây, đợi frontend chuyển.
+- Bước 3 xong: `max-age` của `/seats` là 60 giây, vì trang mua vé chỉ tải nó một lần rồi hỏi `/seats/status`. Bản trong Redis vẫn sống 2 giây. Đổi giá vé thì sơ đồ có thể hiện giá cũ thêm khoảng một phút; lúc giữ ghế, khách thấy giá đúng.
 
 ### 6.5 Các điểm chưa tối ưu còn lại
 
@@ -2898,6 +2899,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `IMAGE_OWNER` | Tên tài khoản GitHub, viết thường |
 | `TAG` | `unused`. `deploy.sh` ghi đè bằng mã commit |
 | `TUNNEL_TOKEN` | 🔑 Cloudflare Tunnel |
+| `FRONTEND_URL` | Địa chỉ trang web, giống trong `.env.app`. nginx hiện trang admin của nó ở `admin.<domain>`. Trống: tên miền admin chỉ có API |
 | `MIGRATE_DATABASE_URL` | 🔑 `postgresql+asyncpg://eventhub:...@postgres:5432/eventhub`. User **chủ bảng**, chỉ dùng cho migration |
 | `REDIS_PASSWORD` | 🔑 `openssl rand -hex 32`. Trống thì Redis không có mật khẩu. Bật trên máy đang chạy: [4.9](#49-xoay-khoá) |
 | `PG_SHARED_BUFFERS`, `PG_CACHE_SIZE` | 25% và 60% RAM: `2GB` và `5GB` cho máy 8 GB |

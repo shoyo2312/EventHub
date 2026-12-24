@@ -160,6 +160,7 @@ Every error uses the same body:
 | POST | `/admin/venues` | Admin | US-03 |
 | DELETE | `/admin/venues/{venue_id}` | Admin | US-03 |
 | GET | `/admin/users` | Admin | US-06 |
+| GET | `/admin/users/{user_id}` | Admin | US-06 |
 | PATCH | `/admin/users/{user_id}` | Admin | US-06 |
 | GET | `/admin/outbox` | Admin | US-24 |
 | POST | `/admin/outbox/{event_id}/retry` | Admin | US-24 |
@@ -346,7 +347,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 
 Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Control: public, max-age=2, stale-while-revalidate=30, stale-if-error=300`, so in production the CDN answers most requests. `available_seats` may lag by a few seconds, by about 30 on a page nobody opened for a while, and by 5 minutes while the server is down. It is counted once per show in that time, whichever pages are asked for, so a page no cache has costs little. `GET /events/{event_id}` is cached the same way, published events only. A copy from the cache costs no database query, signed in or not: the token is read only for an event that is not published.
 
-`GET /shows/{show_id}/seats` and `GET /shows/{show_id}/seats/status` are sent with `public, max-age=2` only: at most 2 seconds old from Redis, plus 2 from the CDN. Seat holds always re-check PostgreSQL.
+`GET /shows/{show_id}/seats/status` is sent with `public, max-age=2` only: at most 2 seconds old from Redis, plus 2 from the CDN. `GET /shows/{show_id}/seats` is sent with `public, max-age=60`: a page loads it once, so the statuses and prices in it may be a minute old, and takes the statuses from `/seats/status`. Seat holds always re-check PostgreSQL.
 
 ### `GET /events/{event_id}` (US-02)
 
@@ -391,7 +392,7 @@ Only the seat statuses, for refreshing the map while a customer picks seats: loa
 { "status": "AAHSSAB...", "as_of": "2026-12-20T19:55:03+07:00" }
 ```
 
-One letter per seat, in the order of the seats in `/seats` (section by section, row by row): the first letter of its status there, so `A` available, `H` held, `S` sold, `B` blocked, `I` invitation. Cached like `/seats`. `404` unless the show's event is `PUBLISHED`.
+One letter per seat, in the order of the seats in `/seats` (section by section, row by row): the first letter of its status there, so `A` available, `H` held, `S` sold, `B` blocked, `I` invitation. At most a few seconds old. `404` unless the show's event is `PUBLISHED`.
 
 Status may be a few seconds old (see `GET /shows`). `POST /holds` always re-checks the database.
 
@@ -691,7 +692,6 @@ Header: `Idempotency-Key` (required).
     "account_name": "EVENTHUB",
     "transfer_content": "EVH7K2P9QX",
     "qr_content": "00020101021238540010A000000727...",
-    "qr_url": "https://...",
     "expires_at": "2026-12-20T19:12:00+07:00"
   },
   "tickets": []
@@ -707,7 +707,7 @@ Header: `Idempotency-Key` (required).
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response if `hold_id` matches, otherwise `422 VALIDATION_ERROR` |
 
-The customer transfers `amount` with exactly `transfer_content`. `qr_content` is the text of a VietQR code that fills both in: the frontend draws it as a QR image itself. It is `null` only where `BANK_BIN` is not set, which production does not allow. `qr_url` is the same code as an image from `vietqr.app`; it stays until the frontend uses `qr_content`, then goes.
+The customer transfers `amount` with exactly `transfer_content`. `qr_content` is the text of a VietQR code that fills both in: the frontend draws it as a QR image itself. It is `null` only where `BANK_BIN` is not set, which production does not allow.
 
 Transfers with the same reference add up. `amount` is what is still due: the total, or after a transfer that was too small, only the rest. Too little leaves the order `PENDING` until its usual deadline, so the customer can top up. Too much confirms the order and flags only the surplus for a refund (US-22).
 
@@ -807,6 +807,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `POST /admin/venues` | Creates a venue and its seat map. At most 100,000 seats in total, otherwise `422` |
 | `DELETE /admin/venues/{venue_id}` | Deletes a venue and its seats. A venue entered wrong is fixed by deleting it and creating it again. `204`; `409 INVALID_STATE` while a show uses it |
 | `GET /admin/users?email=` | The first 20 users whose email starts with this, case ignored. Each item has the same fields as `GET /me` |
+| `GET /admin/users/{user_id}` | One user, the same fields: who an `organizer_id` or an `admin_id` is |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
 | `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`, in which `<address>` stands for the customer's email address. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |

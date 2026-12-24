@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     # Empty: reconciliation cannot ask SePay, so overdue payments are only extended, then expired.
     sepay_api_token: str = ""
     sepay_api_url: str = "https://userapi.sepay.vn/v2"
-    # The bank account customers transfer to. bank_code is a vietqr.app bank code or short name.
+    # The bank account customers transfer to. bank_code is the bank's name, as they read it.
     bank_code: str = "MBBank"
     # The same bank's 6-digit NAPAS number, inside the QR we make: 970418 BIDV, 970422 MB.
     # No default: the wrong one sends money to another bank. Empty: orders carry no qr_content.

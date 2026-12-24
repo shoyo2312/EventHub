@@ -393,6 +393,9 @@ async def list_cities(session: AsyncSession = Depends(get_session)) -> list[str]
 
 # Browsing a page this many seconds old is fine; choosing seats on one is not.
 STALE_OK = 30
+# Browsers and Cloudflare keep the full seat map this long: a page loads it once, then takes what
+# changes from seats/status.
+SEAT_MAP_MAX_AGE = 60
 
 
 # Free seats by show, kept apart from the pages for CACHE_TTL_SECONDS. Anyone can ask for a page
@@ -586,9 +589,14 @@ async def seat_map(
     token: str | None = Depends(oauth2_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> Response | dict:
-    # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
+    # Its seats may be SEAT_MAP_MAX_AGE old; holds always re-check them in PostgreSQL.
     try:
-        return await cached(f"seats:{show_id}", lambda: _public_seat_map(session, show_id), session)
+        return await cached(
+            f"seats:{show_id}",
+            lambda: _public_seat_map(session, show_id),
+            session,
+            max_age=SEAT_MAP_MAX_AGE,
+        )
     except AppError:  # not published: only its organizer and admins see it, never from the cache
         # Asked only now: as a dependency, every customer's token would cost a query (see cached).
         user = await get_optional_user(token, session)
