@@ -189,7 +189,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
-- [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong, project Sentry đã tạo và staging đã cấu hình; còn thử ba mục ở staging
+- [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · ba mục kiểm tra đã đạt; còn xem email của một lỗi mới có tới trong 2 phút không
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · cả hai cảnh báo đã tới email ở staging; cảnh báo worker mất hơn 12 phút, đã rút ngắn, còn thử lại sau lần deploy tới
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
 - [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · cảnh báo API và worker đã kêu thật ở staging; còn gây thử "lỗi mới" và "dữ liệu bán vé sai"
@@ -1999,9 +1999,9 @@ Hai điểm đã kiểm chứng bằng cách chạy SDK 3.0.2 với bộ thu gi�
 Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng.
 
 **Kiểm tra trên staging.**
-- [ ] Đổi `SEPAY_API_TOKEN` thành giá trị sai và chờ 10 phút: có báo cáo từ worker.
-- [ ] Dừng Postgres 10 giây rồi gọi API: có báo cáo, đúng mã commit.
-- [ ] Mở từng báo cáo, xem mục Request và Stack: không có email, IP, token, mật khẩu.
+- [x] Đổi `SEPAY_API_TOKEN` thành giá trị sai và chờ 10 phút: có báo cáo từ worker. Ngày 21/12/2026: `HTTPStatusError`, SePay trả 401.
+- [x] Dừng Postgres 10 giây rồi gọi API: có báo cáo, đúng mã commit. Ngày 21/12/2026: `OperationalError` từ worker, `the database system is shutting down`.
+- [x] Mở từng báo cáo, xem mục Request và Stack: không có email, IP, token, mật khẩu. Ngày 24/12/2026: gây lại đúng hai lỗi trên ở máy dev với cấu hình thật của `start_sentry()`, rồi xem trọn gói tin mà SDK định gửi. Không có email, số điện thoại, mật khẩu, token hay IP của khách; không có mục Request, không có biến cục bộ. Địa chỉ gọi SePay có trong thông báo lỗi, chỉ gồm ngày và loại giao dịch.
 
 **Đạt khi** ba điều trên đúng, và báo cáo tới email hoặc điện thoại của bạn trong 2 phút.
 
@@ -2035,7 +2035,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
    Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 2 lần liên tiếp cũng thành cảnh báo. Sentry chỉ ghi một nhịp lỡ sau `checkin_margin` phút, nên worker ngừng thì 3 tới 5 phút sau mới đủ 2 nhịp lỡ, rồi email mất thêm tới 4 phút. Ban đầu đặt 3 phút và 3 nhịp, thành 8 tới 10 phút chưa kể email (sửa ngày 24/12/2026). Đừng rút thêm: khi SePay treo, một lượt đối soát chờ tới 2 phút (`SEPAY_PATIENCE`) mà worker vẫn khoẻ. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
 3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Worker bị treo thì tự bỏ lượt chạy đó hoặc tự thoát ([1.4](#14-worker-mỗi-việc-một-vòng-lặp)). Worker không khởi động nổi thì chỉ mục 2 báo cho bạn biết.
-4. **Cảnh báo:** Sentry → Monitors → Alerts, cho mọi issue của project, khi có issue mới **và** khi issue cũ tái phát (`A resolved issue regresses`). Sentry gộp mọi lần worker ngừng vào một issue, nên thiếu vế sau thì chỉ lần đầu có email. Luật mặc định của Sentry không có vế này.
+4. **Cảnh báo:** Sentry → Monitors → Alerts, cho mọi issue của project, khi có issue mới **và** khi issue cũ tái phát (`A resolved issue regresses`). Sentry gộp mọi lần worker ngừng vào một issue, nên thiếu vế sau thì chỉ lần đầu có email. Luật mặc định của Sentry không có vế này. Xử lý xong một lỗi thì bấm **Resolve**: issue còn mở mà lỗi quay lại thì không có email nào, vì nó không mới cũng không tái phát.
 
 **Kiểm tra trên staging.**
 - [ ] `docker compose stop worker`: có cảnh báo trong 10 phút (#143). Ngày 24/12/2026, với 3 phút và 3 nhịp như cũ: dừng lúc 11:18:21, Sentry nhận ra lúc 11:27:00, email tới lúc 11:31. Cảnh báo chạy nhưng chậm; đã rút ngắn như ở mục 2, thử lại sau lần deploy tới.
