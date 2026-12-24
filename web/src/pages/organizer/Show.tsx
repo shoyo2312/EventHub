@@ -14,6 +14,7 @@ import {
   Submit,
   Tabs,
 } from '../../components/ui'
+import { serverNow } from '../../lib/clock'
 import { clock, date, dateTime, duration, fromInput, money, seatName, toInput } from '../../lib/format'
 import { useEvent, usePages } from '../../lib/hooks'
 import { letters, sections, withStatus, type SeatMap } from '../../lib/seats'
@@ -617,7 +618,7 @@ function Settings({ event, show }: { event: Event; show: Show }) {
   const editable = event.status === 'DRAFT' || event.status === 'REJECTED'
   const onSale =
     event.status === 'PUBLISHED' &&
-    (!show.sale_starts_at || Date.parse(show.sale_starts_at) <= Date.now())
+    (!show.sale_starts_at || Date.parse(show.sale_starts_at) <= serverNow())
   const keep = useKeepShow(event.id)
   const save = useMutation({
     mutationFn: (f: FormData) => {

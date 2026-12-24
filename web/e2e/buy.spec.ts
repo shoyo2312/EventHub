@@ -1,16 +1,5 @@
-import { expect, test, type Page } from './test'
+import { expect, openSection, seat, signIn, test } from './test'
 import { holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
-
-const seat = (page: Page, name: string) => {
-  const [section, row, number] = name.split('-')
-  return page.getByRole('button', { name: `Khu ${section}, hàng ${row}, ghế ${number}`, exact: true })
-}
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
-const openSection = (page: Page, name: string) =>
-  page.getByRole('button', { name: new RegExp(`^Khu ${name} `) }).click()
 
 test('a new customer registers, verifies, picks seats, pays and gets tickets', async ({ page }) => {
   const event = await newEvent({ title: `Đêm nhạc ${newEmail('x').slice(2, 10)}` })

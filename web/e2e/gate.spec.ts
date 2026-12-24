@@ -1,13 +1,8 @@
-import { chromium, expect, test, type Page } from './test'
+import { chromium, expect, signIn, test, type Page } from './test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buy, call, newCustomer, newEvent } from './world'
-
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
 
 /** An event tonight, two sold tickets, and someone at its gate. */
 async function tonight() {

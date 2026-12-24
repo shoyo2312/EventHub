@@ -23,7 +23,7 @@ export function Home() {
     ...(isGenre(genre) && { genre }),
     // Left out from today on: the CDN keeps one copy per URL, and the server starts at now anyway.
     ...(from > today() && { from: `${from}T00:00:00+07:00` }),
-    ...(to && { to: `${to}T23:59:00+07:00` }),
+    ...(to > '2000' && { to: `${to}T23:59:00+07:00` }), // while a year is typed, it is 0002 at first
   }
   const shows = useInfiniteQuery({
     queryKey: ['shows', query],

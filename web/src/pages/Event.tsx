@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { ApiError, type Schemas } from '../api/client'
 import { NotFound } from '../components/Layout'
-import { Badge, Countdown, Failure, Loading, Poster, SeatMapPicture, type Tone } from '../components/ui'
+import {
+  Badge,
+  copy,
+  Countdown,
+  Failure,
+  Loading,
+  Poster,
+  SeatMapPicture,
+  type Tone,
+} from '../components/ui'
 import { clock, date, dateTime, GENRES, money } from '../lib/format'
 import { useEvent, useMe, useNow } from '../lib/hooks'
 
@@ -188,12 +197,10 @@ function ShareButton({ title }: { title: string }) {
     <button
       type="button"
       className="link ml-auto text-sm"
-      onClick={() => {
+      onClick={async () => {
         const url = location.href
-        const shared = navigator.share
-          ? navigator.share({ title, url })
-          : navigator.clipboard.writeText(url).then(() => setCopied(true))
-        shared.catch(() => {}) // the customer closed the share sheet
+        if (navigator.share) navigator.share({ title, url }).catch(() => {}) // closed again
+        else setCopied(await copy(url))
       }}
     >
       {copied ? 'Đã chép link' : 'Chia sẻ'}

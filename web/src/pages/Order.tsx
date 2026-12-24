@@ -39,11 +39,11 @@ export function OrderPage() {
   const order = useQuery({
     queryKey: ['order', orderId],
     queryFn: () => body(api.GET('/api/v1/orders/{order_id}', path)),
-    // Until the money arrives, then until the worker has made the tickets.
-    refetchInterval: ({ state: { data } }) =>
-      data && (data.status === 'PENDING' || (data.status === 'PAID' && !data.tickets.length))
-        ? 3000
-        : false,
+    refetchInterval: ({ state: { data } }) => {
+      // Until the money arrives, then until the worker has made the tickets.
+      if (data?.status === 'PENDING' || (data?.status === 'PAID' && !data.tickets.length)) return 3000
+      return data?.status === 'EXPIRED' && 10_000 // money on its way still counts
+    },
     staleTime: 0,
   })
   const cancel = useMutation({
@@ -84,6 +84,11 @@ export function OrderPage() {
         {order.error && <Notice tone="warn">Mất kết nối, đang thử lại…</Notice>}
         {o.cancelled_at && <Notice tone="bad">Suất diễn này đã bị huỷ.</Notice>}
         {status.note && <Notice tone={status.tone}>{status.note}</Notice>}
+        {o.status === 'EXPIRED' && !o.cancelled_at && (
+          <Link to={`/events/${o.event_id}/buy/${o.show_id}`} className="btn btn-primary">
+            Chọn ghế khác
+          </Link>
+        )}
 
         {o.payment && (
           <Payment
