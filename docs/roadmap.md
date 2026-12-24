@@ -2728,6 +2728,16 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 
 Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
 
+**Kết quả trên staging, 24 và 25/12/2026.** Có 50 tới 60 request mỗi giây trong lúc gây sự cố, và `check.sql` bằng 0 sau mỗi lần.
+- [x] Dòng 1. Một bản API bị `kill`, một bản khác chết giữa chừng: 1 request lỗi trên 11.252 (0,009%). Bản chết được bật lại thì khoẻ sau 5 tới 6 giây, nhưng nginx gọi địa chỉ cũ tới giây thứ 19. Sau khi có `resolver_timeout 2s` ở `ops/nginx/nginx.conf`, làm lại hai lần với 9.006 request: không request nào lỗi 5xx, nginx dùng lại bản đó sau 2 tới 3 giây kể từ lúc bật, kể cả khi nó đổi địa chỉ. Một khách bỏ giữ ghế đúng lúc bản API chết nhận `409 HOLD_NOT_ACTIVE`: nginx đã gửi lại yêu cầu cho bản khác, còn ghế thì đã nhả từ lần đầu.
+- [x] Thêm: một bản website bị `kill`, hai lần. Không trang nào lỗi, bản đó được dùng lại sau 1 tới 4 giây.
+- [x] Dòng 2. Worker chết ngay sau 2 đơn `PAID`, 3 đơn nữa trả tiền trong lúc nó chết. Bật lại sau 2 phút: 1,3 giây sau có đủ 10 vé cho 10 ghế, 5 email gửi đủ, không cái nào trùng. Cảnh báo không kịp tới trong 2 phút: Sentry cần 3 tới 5 phút để nhận ra worker đã ngừng, đã thử riêng ở [5.3](#53-kiểm-tra-từ-bên-ngoài).
+- [x] Dòng 3. Redis dừng 2 phút: hàng chờ trả 503 trong dưới 0,1 giây, sơ đồ ghế và giữ ghế vẫn chạy. Bật lại thì 300 số thứ tự còn nguyên, và 5 giây đầu không request nào lỗi.
+- [ ] Dòng 4. Chưa thử: chưa được phép khởi động lại PostgreSQL trên staging trong lúc đo.
+- [ ] Dòng 5, 6, 7. Chưa thử: phải sửa file `.env` trên máy chủ.
+- [x] Dòng 8. Bản hỏng của PR #20: tự quay về bản cũ sau 27 giây, 0 trên 4.302 request lỗi ([4.6](#46-deploy-tự-động-và-quay-lui)).
+- [ ] Dòng 9. Chưa thử.
+
 **Đạt khi** chín dòng đều đúng, và [Phụ lục D](#phụ-lục-d-sổ-tay-xử-lý-sự-cố) đã sửa theo những gì bạn học được.
 
 ### 7.5 Bán thử
