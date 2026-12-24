@@ -7,6 +7,7 @@ import hmac
 import itertools
 import json
 import re
+import socket
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -471,7 +472,7 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
 def sepay_api(monkeypatch, handler) -> None:
     """`handler` answers instead of SePay's transactions API."""
     real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(**kw | {"transport": mock}))
     monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
 
 
@@ -1033,6 +1034,37 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
         "per_page": "100",
         "page": "1",
     }
+
+
+async def test_a_slow_name_server_does_not_fail_a_call_to_sepay(monkeypatch):
+    """Seen on staging: the answer with the IPv4 address came too late, so the only address was an
+    IPv6 one, which containers cannot reach. The next question gets both."""
+
+    async def sepay(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n" + b'{"data":[]}')
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(sepay, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    real, asked = socket.getaddrinfo, []
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host not in ("sepay.test", b"sepay.test"):
+            return real(host, *args, **kwargs)
+        asked.append(host)
+        if len(asked) == 1:
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+    monkeypatch.setattr(payments.settings, "sepay_api_url", f"http://sepay.test:{port}")
+    async with server:
+        found = [page async for page in payments.find_transfers(datetime.now(UTC))]
+    assert found == [[]]
+    assert len(asked) == 2
 
 
 async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):

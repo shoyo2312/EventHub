@@ -694,7 +694,10 @@ async def find_transfers(since: datetime) -> AsyncIterator[list[Transfer]]:
     }
     headers = {"Authorization": f"Bearer {settings.sepay_api_token}"}
     page = 0
-    async with httpx.AsyncClient(timeout=10) as client:
+    # Retries only what never reached SePay. A name server slower than Docker's 4 seconds leaves an
+    # IPv6 address alone, which containers cannot reach; asked again, it has the answer.
+    connection = httpx.AsyncHTTPTransport(retries=2)
+    async with httpx.AsyncClient(timeout=10, transport=connection) as client:
         while True:
             page += 1
             async with _sepay_turn:
