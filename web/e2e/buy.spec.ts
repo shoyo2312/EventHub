@@ -1,6 +1,6 @@
 import type { Route } from '@playwright/test'
 import { expect, openSection, seat, signIn, test } from './test'
-import { call, holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
+import { admin, call, holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
 
 test('a new customer registers, verifies, picks seats, pays and gets tickets', async ({ page }) => {
   const event = await newEvent({ title: `Đêm nhạc ${newEmail('x').slice(2, 10)}` })
@@ -135,6 +135,33 @@ test('the waiting room is turned on, then off, in the middle of the sale', async
   await seat(page, 'A-2-1').click()
   await page.getByRole('button', { name: 'Giữ ghế' }).click()
   await expect(page.getByRole('heading', { name: 'Ghế đang giữ cho bạn' })).toBeVisible()
+})
+
+test('a show is cancelled while people look at it, pick seats and pay', async ({ page, browser }) => {
+  const event = await newEvent({ title: 'Ca sĩ ốm' })
+  const buying = `/events/${event.id}/buy/${event.showId}?section=A`
+  await signIn(page, buying, (await newCustomer()).token)
+  await seat(page, 'A-1-1').click()
+  await page.getByRole('button', { name: 'Giữ ghế' }).click()
+  await expect(page.getByRole('heading', { name: 'Ghế đang giữ cho bạn' })).toBeVisible()
+  const picking = await (await browser.newContext()).newPage()
+  await signIn(picking, buying, (await newCustomer()).token)
+  await seat(picking, 'A-2-1').click()
+  const looking = await (await browser.newContext()).newPage()
+  await looking.clock.install()
+  await looking.goto(`/events/${event.id}`)
+  await expect(looking.getByText('Đang mở bán')).toBeVisible()
+
+  const json = { reason: 'Ca sĩ ốm' }
+  await call('POST', `/admin/shows/${event.showId}/cancel`, { token: await admin(), json })
+  await page.waitForTimeout(2500) // the public copy of the event is up to 2 seconds old
+  for (const [at, button] of [[page, 'Thanh toán'], [picking, 'Giữ ghế']] as const) {
+    await at.getByRole('button', { name: button }).click()
+    await expect(at.getByRole('button', { name: button })).toBeHidden()
+    await expect(at.getByText('Suất diễn này đã bị huỷ.')).toBeVisible()
+  }
+  await looking.clock.fastForward(61_000)
+  await expect(looking.getByText('Đã huỷ').first()).toBeVisible()
 })
 
 test('the waiting room opens on time and lets the customer in', async ({ page }) => {

@@ -19,8 +19,9 @@ export function SeatPicker(props: {
   admission: Admission | null
   onHeld: (holdId: string, why?: string) => void
   onExpelled: (why: string) => void
+  recheck: () => void
 }) {
-  const { event, show, admission, onHeld, onExpelled } = props
+  const { event, show, admission, onHeld, onExpelled, recheck } = props
   const map = useQuery(seatMap(show.id))
   const live = useQuery({
     queryKey: ['seat-status', show.id],
@@ -90,6 +91,7 @@ export function SeatPicker(props: {
       if (error.code === 'ACTIVE_HOLD_EXISTS' && error.details.hold_id)
         onHeld(error.details.hold_id, 'Bạn đang giữ sẵn các ghế này. Thanh toán, hoặc bỏ giữ để chọn lại.')
       if (error.code === 'NOT_ADMITTED') onExpelled(explain(error))
+      if (error.code === 'SHOW_CANCELLED' || error.code === 'INVALID_STATE') recheck()
     },
   })
 

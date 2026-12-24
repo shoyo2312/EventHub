@@ -33,14 +33,21 @@ export const siteConfig = queryOptions({
  * minute old, which after saving looks as if nothing was saved.
  * ponytail: Cloudflare may still answer with its own old copy once; a path it does not cache
  * would end that.
+ *
+ * Customers keep these pages open until the sale starts, and a show may be moved or cancelled
+ * meanwhile: so they ask again every minute, and not the browser's copy.
  */
 export function useEvent(eventId: string, cache?: RequestCache) {
   return useQuery({
     queryKey: ['event', eventId],
-    queryFn: () =>
+    queryFn: ({ client, queryKey }) =>
       body(
-        api.GET('/api/v1/events/{event_id}', { params: { path: { event_id: eventId } }, cache }),
+        api.GET('/api/v1/events/{event_id}', {
+          params: { path: { event_id: eventId } },
+          cache: cache ?? (client.getQueryData(queryKey) ? 'no-cache' : 'default'),
+        }),
       ),
+    refetchInterval: cache !== 'no-store' && 60_000,
   })
 }
 
