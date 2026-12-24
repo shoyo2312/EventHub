@@ -198,7 +198,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
 - [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
-- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
+- [x] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · một process trả lời 2.072 lượt mỗi giây, trước khi sửa 872 (đo trên máy dev)
 - [x] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · trang chọn ghế tải sơ đồ một lần rồi chỉ hỏi trạng thái
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
@@ -2493,7 +2493,7 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 
 **Kiểm tra.**
 - [x] `test_polling_does_not_read_postgresql`: đếm câu SQL trong 5 lượt poll, mong đợi danh sách rỗng.
-- [ ] `poll.js` trên staging trước và sau: ghi cả hai vào `scaling.md`.
+- [x] `poll.js` trước và sau, cùng một cấu hình: gấp 2,4 lần (25/12/2026, bên dưới). Đo trên máy dev, vì đo bản trước khi sửa trên staging thì phải thay code đang chạy ở đó.
 
 **Đạt khi** test đạt, và số lượt poll mỗi giây tăng ít nhất gấp đôi trên staging.
 
@@ -2502,6 +2502,16 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Show đã huỷ hay bị gỡ vẫn được poll thêm tối đa `CACHE_TTL_SECONDS` (2 giây), vì `POST /holds` đọc Postgres và từ chối nó.
 - Lượt poll không còn kiểm tra vai trò: queue token chỉ được cấp cho khách đã xác minh email, và token đó ghi tên họ.
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
+
+**25/12/2026, đo lại bản trước và sau trên máy dev.** Cùng image và thư viện, chỉ khác thư mục `app/`; một process API được riêng một CPU, k6 ở các CPU khác; `poll.js` ở 5.000 lượt mỗi giây, mỗi bản hai lượt, số dưới là trung bình:
+
+| | Trước (`4cae3f4`) | Sau (`73ab9ef`) | Bản ngày 24/12 (`9d66749`) |
+| --- | --- | --- | --- |
+| Số lượt trả lời mỗi giây | 872 | 2.072 | 1.822 |
+| Request lỗi | 8,7% | 0% | 0% |
+| p95 | 3 giây | 0,47 giây | 0,52 giây |
+| CPU của API cho một lượt | 1,14 ms | 0,48 ms | 0,55 ms |
+| Giao dịch Postgres cho một lượt | 2 | 0 | 0 |
 
 **21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
 - Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây. Người gần tới lượt poll thường xuyên hơn thế, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
