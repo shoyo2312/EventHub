@@ -293,7 +293,7 @@ Events written in the same transaction as the data change, then processed by a w
 
 ### 3.15 `admin_actions`
 
-Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Written in the same transaction as the action it records.
+Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Written in the same transaction as the action it records. The app's database role may add rows and read them, not change or delete them.
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
