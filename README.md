@@ -25,7 +25,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 ---
 
 > [!NOTE]
-> **Status: built and tested, not deployed yet.**
+> **Status: built, tested and running on a staging server. Not in production yet.**
 > Seat holds, checkout, bank-transfer payments with reconciliation, the waiting room, QR tickets, gate scanning, emails and admin tools all work and are covered by tests.
 > The steps to production are in the [roadmap](docs/roadmap.md) (in Vietnamese).
 
