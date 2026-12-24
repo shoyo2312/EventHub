@@ -166,6 +166,8 @@ async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
 
 async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
     received = await _received(session, order.id)
+    if order.status == "PENDING" and received >= order.total:  # paid since the order was read
+        await session.refresh(order)
     payment = None
     if order.status == "PENDING":
         expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
