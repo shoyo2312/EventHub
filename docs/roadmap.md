@@ -156,7 +156,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
 - [ ] [2.2](#22-ci) CI 🔴 · CI trên `dev` đã xanh; còn thử một pull request có test hỏng
-- [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · `.gitignore` và `dependabot.yml` xong; còn ruleset cho `main` và Advanced Security trên GitHub
+- [x] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · ruleset cho `main`, Dependabot alerts, CodeQL và environment `production` đã bật ngày 24/12/2026
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
@@ -182,7 +182,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; 413 và gzip đạt ở staging; còn IP thật từ điện thoại
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
-- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
+- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
 - [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
@@ -818,10 +818,15 @@ updates:
 ```
 
 **Kiểm tra.**
-- [ ] `touch .env.postgres && git status --short` không hiện file đó.
-- [ ] `git push origin main` trực tiếp bị từ chối.
+- [x] `touch .env.postgres && git status --short` không hiện file đó.
+- [x] `git push origin main` trực tiếp bị từ chối.
 
 **Đạt khi** hai điều trên đúng.
+
+**Kết quả (24/12/2026).** Đọc lại qua API của GitHub, chưa thử push thật lên `main`: ruleset đang Active, chỉ áp vào `main`, bắt buộc pull request, bắt buộc `test` và `image` đạt, cấm force push và xoá nhánh, không ai được bỏ qua. Ba chỗ dễ sai khi tạo lại:
+- Nhánh mặc định của repo là `dev`, nên chọn nhánh bằng "Include by pattern" với `main`. "Include default branch" sẽ khoá nhầm `dev`.
+- Chọn check `test` và `image`. `ci / test` và `ci / image` chỉ chạy sau khi gộp vào `main`, nên bắt buộc chúng thì pull request chờ mãi.
+- Để trống "Require branches to be up to date before merging": `dev` không có các merge commit của `main`, nên pull request nào cũng sẽ bị chặn.
 
 ### 2.4 README
 
