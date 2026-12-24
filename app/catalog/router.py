@@ -486,9 +486,10 @@ async def _show_page(
     if city is not None:
         stmt = stmt.where(func.lower(Venue.city) == city)
     if q:
-        # ponytail: reads every upcoming show's title, and needs the accents typed. A few hundred
-        # shows are fine; add unaccent and a pg_trgm index beyond that.
-        stmt = stmt.where(func.lower(Event.title).contains(q, autoescape=True))
+        # ponytail: reads every upcoming show's title. A few hundred are fine; add a pg_trgm index
+        # beyond that.
+        title = func.unaccent(func.lower(Event.title))
+        stmt = stmt.where(*(func.strpos(title, func.unaccent(word)) > 0 for word in q.split()))
     if genre is not None:
         stmt = stmt.where(Event.genre == genre)
     if cursor is not None:

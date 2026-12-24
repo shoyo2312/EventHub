@@ -115,7 +115,7 @@ UNIQUE (`venue_id`, `section`, `row_label`, `number`).
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | |
 | `organizer_id` | `uuid` | NOT NULL, FK → `users` | Organizers edit only their own events (US-03) |
-| `title` | `text` | NOT NULL | |
+| `title` | `text` | NOT NULL | Searched without accents, with the extension `unaccent` |
 | `description` | `text` | NOT NULL, default `''` | |
 | `status` | `text` | NOT NULL, CHECK in (`DRAFT`, `PENDING_REVIEW`, `PUBLISHED`, `REJECTED`) | US-03, US-04 |
 | `reject_reason` | `text` | NULL | Required when `status = 'REJECTED'` |

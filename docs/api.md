@@ -335,7 +335,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 | Query | Type | Notes |
 | --- | --- | --- |
 | `city` | string | The venue city, any case (`hanoi` finds `Hanoi`), up to 100 characters. `GET /cities` lists every city with a venue |
-| `q` | string | Words in the event's title, any case, up to 100 characters. Accents must be typed: `nhac` does not find `nhạc` |
+| `q` | string | Words in the event's title, all of them, in any order and any case, with or without accents: `nhac trinh` finds `Đêm nhạc Trịnh Công Sơn`. Up to 100 characters |
 | `genre` | string | `MUSIC`, `FAN_MEETING`, `THEATER`, `SPORTS`, `COMMUNITY` or `OTHER` |
 | `from`, `to` | datetime | `starts_at` range, to the minute: seconds are dropped. `from` defaults to now. Leave it out rather than send the current time: the CDN keeps one copy per URL, so a URL that changes on every visit always reaches the server |
 | `limit`, `cursor` | | Pagination |

@@ -13,7 +13,6 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 | One card per show, not per event | It is what `GET /shows` returns | Group in `Home.tsx` |
 | The banner is the next events that have a poster | No admin tool chooses them | Needs a field in the backend |
 | Six genres: music, fan meeting, theater, sports, community, other | The categories cticket.vn has, less the ones EventHub is not for | `GENRES` in the backend and in `format.ts` |
-| Search needs Vietnamese accents | Plain title match in the database | `unaccent` in the backend |
 | The organizer's name is not shown | The API does not return it: today it is a person's name | A public name for organizers |
 | Vietnamese only | | |
 | Organizers and gate staff use the same site as customers | One login and one thing to host. The API decides who may do what, the pages only hide what would be refused | Separate address in `main.tsx` |
