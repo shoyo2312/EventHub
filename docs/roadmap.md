@@ -1779,7 +1779,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 **Luồng hoạt động:** merge vào `main` → CI → build hai image gắn mã commit, `eventhub:<commit>` cho API và `eventhub:web-<commit>` cho trang web → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 
-**Quay lui:** Actions → deploy → Run workflow → điền mã commit cũ. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
+**Quay lui:** Actions → deploy → Run workflow → chọn nhánh **`main`** (GitHub chọn sẵn `dev`, mà luật của môi trường chỉ cho `main`: để nguyên thì bị từ chối ngay) → điền mã commit cũ. Từ dòng lệnh: `gh workflow run deploy.yml --ref main -f sha=<mã commit>`. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
 
 **Kiểm tra trên staging.**
 - [x] Merge một thay đổi nhỏ: từ lúc merge tới lúc staging chạy bản mới dưới 10 phút, đúng mục tiêu trong `requirements.md`.
@@ -1862,6 +1862,7 @@ def upgrade() -> None:
 5. **Không deploy có migration** từ 24 giờ trước tới khi kết thúc một đợt mở bán.
 6. Ràng buộc mới trên bảng lớn: `ADD CONSTRAINT ... NOT VALID` trước, `VALIDATE CONSTRAINT` sau, trong `autocommit_block()` hoặc ở lần deploy sau. Alembic chạy mọi migration của một lần deploy trong cùng một transaction, nên khoá của bước đầu sẽ kéo dài sang bước sau.
 7. **Không bao giờ xoá một file migration đã deploy**, kể cả khi `git revert` ([4.6](#46-deploy-tự-động-và-quay-lui)).
+8. **API cũng thêm trước, xoá sau.** Trang web đã mở trên máy khách vẫn chạy code của bản cũ, có khi nhiều giờ. Một trường hay một endpoint mà trang web đang dùng thì bản này chỉ được thôi dùng, bản sau mới được xoá. Đổi nghĩa một trường thì thêm trường mới.
 
 **Chạy thử ngày 21/12/2026**, trên Postgres 18 ở máy dev:
 - Một transaction giữ khoá đọc trên `users`, rồi chạy `alembic downgrade -1` (cần `ALTER TABLE users`): migration bỏ cuộc sau 3 giây với `lock timeout`, DB vẫn ở `head`. Trước khi sửa, migration ở CI và production không có giới hạn này và sẽ chờ mãi; ở dev nó thừa hưởng 5 giây từ role `eventhub`.
@@ -2189,9 +2190,12 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
 | 🟡 | WAL không tới được kho sao lưu | Trong 10 phút. Worker báo qua Sentry, không cần Grafana | Chạy `pgbackrest check`, xem lại token R2. WAL nằm lại trên đĩa của máy chủ cho tới khi đầy |
+| 🟡 | Trang web không mở được | Trong 10 phút. Kiểm tra từ ngoài chỉ hỏi API, nên worker hỏi trang chủ qua nginx và báo qua Sentry | [D.11](#d11-trang-web-không-mở-được) |
 | 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc chưa có bản nào. Worker báo qua Sentry, không cần Grafana | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
 
 **Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, và chỉ báo một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
+
+**Đã làm ngày 25/12/2026: trang web không mở được.** Lượt deploy đầu tiên có trang web chạy bằng `deploy.sh` của bản trước, nên không bật `web_a` và `web_b`: mọi trang trả 503 trong khoảng một phút, API vẫn chạy và không cảnh báo nào kêu. Nay worker hỏi `http://nginx/` mỗi phút.
 
 **Đã làm ngày 25/12/2026: sao lưu cũ.** PostgreSQL giữ file lịch sử của bản sao lưu gần nhất (`*.backup`) trong `pg_wal` cho tới khi có bản sau, nên worker chỉ cần hỏi PostgreSQL giờ của file đó, không cần quyền gì trên máy chủ. Trên staging giờ này khớp `pgbackrest info` tới từng giây. Migration `9a4f0c6d21be` cho role của app gọi `pg_ls_waldir()`: hàm này chỉ liệt kê tên, cỡ và giờ của file, không đọc được nội dung.
 
@@ -3236,6 +3240,14 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 3. `SELECT * FROM admin_actions ORDER BY created_at DESC LIMIT 50`. Kiểm tra mọi user có role `admin`.
 4. Dựng lại trên VPS mới từ bản sao lưu. Không dùng lại máy cũ.
 5. Lộ dữ liệu cá nhân thì có nghĩa vụ thông báo. Gọi luật sư trong ngày; một số loại dữ liệu có hạn 72 giờ.
+
+### D.11 Trang web không mở được
+
+API vẫn chạy, nên không có cảnh báo từ bên ngoài. Vé đã mua vẫn nằm trong email của khách.
+
+1. `docker compose ps web_a web_b`. Không thấy hai container này: chạy lại lượt deploy của chính bản đang chạy ([4.6](#46-deploy-tự-động-và-quay-lui), phần quay lui).
+2. Có mà không khoẻ: `docker compose logs --tail 50 web_a`, rồi `docker compose up -d --no-deps --force-recreate web_a web_b`.
+3. Cả hai đều khoẻ: hỏi thẳng nginx bằng `docker compose exec nginx curl -sI localhost`. Được 200 ở đây mà khách vẫn không vào được thì lỗi ở Cloudflare: xem luật chặn và cấu hình Tunnel.
 
 ## Phụ lục E: Những thứ cố ý không làm
 

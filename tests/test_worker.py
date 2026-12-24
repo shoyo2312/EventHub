@@ -13,6 +13,7 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import func, select, text, update
 
 from app import worker
@@ -318,7 +319,7 @@ async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, mo
                 ),
                 {"archived": archived, "failed": failed},
             )
-            backup, _, _, redis = (await worker._running_out(session)).values()
+            backup, *_, redis = (await worker._running_out(session)).values()
             return [backup, redis]
 
     assert await seen() == [False, False]  # no backup set up, as in development
@@ -332,6 +333,27 @@ async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, mo
 
     monkeypatch.setattr(worker.redis_client, "info", info)
     assert await seen() == [False, True]
+
+
+async def test_a_website_that_does_not_open_is_noticed(monkeypatch):
+    """After the first release with a website every page was a 503, and nothing said so."""
+
+    def answers(answer):
+        def handler(request):
+            assert str(request.url) == "http://nginx/"
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer)
+
+        real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
+        return lambda **kw: real(**kw | {"transport": mock})
+
+    assert await worker._website_is_down() is False  # not asked in development
+    monkeypatch.setattr(worker.settings, "app_env", "production")
+    for answer, down in ((200, False), (503, True), (httpx.ConnectError("gone"), True)):
+        with monkeypatch.context() as m:
+            m.setattr(httpx, "AsyncClient", answers(answer))
+            assert await worker._website_is_down() is down
 
 
 async def test_a_backup_that_was_not_made_last_night_is_noticed():
