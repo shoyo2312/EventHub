@@ -7,13 +7,13 @@ cd "$(dirname "$0")/../.."
 set -a
 # shellcheck source=/dev/null
 source web/e2e/app.env
-DATABASE_URL=postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_web
-REDIS_URL=redis://localhost:6379/5
-FRONTEND_URL=http://localhost:3000
-SMTP_HOST=localhost
-S3_ENDPOINT_URL=http://localhost:9000
-MEDIA_BASE_URL=http://localhost:9000/eventhub-media
 set +a
+export DATABASE_URL=postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_web
+export REDIS_URL=redis://localhost:6379/5
+export FRONTEND_URL=http://localhost:3000
+export SMTP_HOST=localhost
+export S3_ENDPOINT_URL=http://localhost:9000
+export MEDIA_BASE_URL=http://localhost:9000/eventhub-media
 
 uv run python - <<'PY'
 import asyncio
