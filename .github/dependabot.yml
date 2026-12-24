@@ -8,6 +8,9 @@ updates:
     directory: /web
     schedule: { interval: weekly }
     groups: { website: { patterns: ["*"] } }
+    ignore: # openapi-typescript takes TypeScript 5 only
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
@@ -15,9 +18,13 @@ updates:
   - package-ecosystem: docker
     directories: [/, /ops/postgres, /web]
     schedule: { interval: weekly }
-    ignore: # a new major version cannot read the old data directory: upgrade by hand
+    ignore:
+      # A new major version cannot read the old data directory: upgrade by hand.
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
+      # Stay on nginx's stable branch, the even numbers: go to the next one by hand.
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
@@ -25,3 +32,5 @@ updates:
       - dependency-name: eventhub-postgres # built from ops/postgres, in no registry
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor"]
