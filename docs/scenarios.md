@@ -50,7 +50,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 28 | Gõ `city=hanoi` trong khi dữ liệu là `Hanoi` | ✅ So `lower(city)` qua index `ix_venues_city`; `GET /cities` cho frontend danh sách chọn | — |
 | 29 | Xem sự kiện chưa duyệt | ✅ 404 với người lạ. Chủ sự kiện và admin thì xem được | — |
 | 30 | Sơ đồ ghế của show chưa publish | ✅ 404 | — |
-| 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ Worker nhả ghế sau tối đa khoảng 10 giây | — |
+| 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ (đã sửa) Ghế hiện `AVAILABLE` và người khác giữ được ngay khi quá hạn, kể cả lúc worker dừng. Worker dọn lại sau tối đa khoảng 10 giây (`test_overdue_seats_sell_while_the_worker_is_down`) | — |
 | 32 | Nhiều người cùng mở sơ đồ ghế khi mở bán | ✅ Sơ đồ ghế, danh sách show và trang sự kiện đã publish được cache 2 giây trong Redis. Lúc cache hết hạn, những người mở cùng lúc dùng chung một lượt đọc DB ở mỗi process. Giữ ghế luôn kiểm tra lại trong DB | — |
 | 160 | Một máy gọi dồn `GET /shows`, mỗi lần một `from` khác để né cache | ✅ (đã sửa) Số ghế trống được đếm riêng, mỗi show một lần mỗi 2 giây ở mỗi process, nên trang không có trong cache cũng rẻ. `from` và `to` làm tròn về phút. nginx cho mỗi địa chỉ 50 trang công khai mỗi giây, quá thì 429. Trước khi sửa, 100 kết nối gọi dồn làm p95 của giữ ghế và webhook lên hơn 2 giây | Nhiều IP cùng gọi thì cần Cloudflare chặn |
 
@@ -192,7 +192,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 131 | Xem đơn `NEEDS_REVIEW` hoặc `NEEDS_REFUND`, kèm `amount_received` | ✅ (đã test thật). (đã sửa) Tìm được đơn ở mọi trạng thái theo mã `EVH…` hoặc email của khách: `GET /admin/orders?reference=&email=&status=`. Tìm user theo email: `GET /admin/users?email=` | — |
-| 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409. (đã sửa) Hoàn tiền thì khách nhận email `OrderRefunded`. Mọi thao tác của admin được ghi vào `admin_actions` kèm người làm, xem qua `GET /admin/actions?target_id=` | — |
+| 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409. (đã sửa) Hoàn tiền thì khách nhận email `OrderRefunded`. (đã sửa) Khách đã trả tiền xin huỷ vì mua hai lần hoặc nhầm ngày: `POST /admin/orders/{id}/cancel` xoá vé, mở bán lại ghế và chuyển đơn sang `NEEDS_REFUND`; đơn có vé đã quét thì 409. Mọi thao tác của admin được ghi vào `admin_actions` kèm người làm, xem qua `GET /admin/actions?target_id=` | — |
 | 133 | Xem và đóng giao dịch `UNMATCHED` hoặc `DUPLICATE_PAYMENT` | ✅ (đã test thật). (đã sửa) Chỉ giao dịch bị gắn cờ mới có `refund_amount`. Với `?flagged=false`, giao dịch bình thường mang `null` thay vì số tiền | — |
 | 134 | **Khách gõ sai mã, admin biết đơn nào là đúng** | ✅ (đã sửa) `POST /admin/payments/{id}/apply {order_id, note}` gắn giao dịch `UNMATCHED` vào đơn rồi xử lý như webhook: đủ tiền thì `PAID` và phát vé, dư thì `OVERPAID`, đơn đã hết hạn thì đi theo luồng chuyển muộn. Hai admin cùng gắn thì chỉ một người thành công. Ghi chú lúc gắn được giữ lại: khi đóng giao dịch sau đó, ghi chú mới được nối xuống dòng | — |
 | 135 | Khách chuyển thiếu 1.000 đ, admin muốn chấp nhận | ✅ `POST /admin/orders/{id}/accept` bán lại đúng ghế cũ và phát vé. Ghế đã mất, show đã diễn hoặc khách vượt 8 vé thì 409, đơn vẫn chờ hoàn tiền | — |
@@ -206,9 +206,9 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 138 | Worker sập giữa chừng khi phát vé | ✅ Chạy lại không tạo trùng vé | — |
 | 139 | SMTP lỗi | ✅ Thử lại sau 2, 4, … 2.048 giây, rồi mỗi giờ một lần: tổng 15 lần trong khoảng 4 giờ, đủ qua một sự cố dài của nhà cung cấp. Sau đó đánh dấu `failed_at` | — |
 | 140 | ⚠️ Email thất bại vĩnh viễn (`failed_at`) | Admin xem được ở `GET /admin/outbox` kèm `last_error` (đã bỏ địa chỉ email của khách), và gửi lại bằng `POST /admin/outbox/{id}/retry`. Khách tự bấm gửi lại vé được, và vẫn xem vé trong `/me/tickets`. Nhưng chưa có ai được báo | Thêm cảnh báo (roadmap 5.5) |
-| 141 | Worker sập sau khi gửi email nhưng trước khi lưu | ✅ (đã sửa) Email gửi lại mang cùng header `Resend-Idempotency-Key: outbox-<id sự kiện>`, nên Resend bỏ bản trùng trong 24 giờ. Email đặt lại mật khẩu dùng `outbox-<id>-<lần thử>` vì mỗi lần có token mới | Chưa kiểm chứng với Resend thật (bước 3.2, staging). Mailpit ở dev bỏ qua header này |
+| 141 | Worker sập sau khi gửi email nhưng trước khi lưu | ✅ (đã sửa) Email được gửi lại sau 5 phút, mang cùng header `Resend-Idempotency-Key: outbox-<id sự kiện>`, nên Resend bỏ bản trùng trong 24 giờ. Email đặt lại mật khẩu dùng `outbox-<id>-<lần thử>` vì mỗi lần có token mới | Chưa kiểm chứng với Resend thật (bước 3.2, staging). Mailpit ở dev bỏ qua header này |
 | 142 | Email bị trả về (sai địa chỉ, hộp thư đầy) | ✅ (đã sửa) Webhook `POST /webhooks/resend` (chữ ký Svix) ghi `users.email_undeliverable_at` khi gặp bounce `Permanent`, `email.complained` hoặc `email.suppressed`. `GET /me` trả `email_undeliverable: true` để frontend nhắc khách đổi email (`POST /me/email`, xác nhận xong thì cờ này được xoá) và xem vé trong ứng dụng. Hộp thư đầy (bounce `Temporary`) thì bỏ qua, vì lần sau có thể gửi được | Chưa kiểm chứng với Resend thật: gửi tới `bounced@resend.dev` ở staging |
-| 143 | ⚠️ **Worker không chạy** | Đơn `PAID` không có vé và không có email. Đơn `PAYING` không hết hạn. Ghế của khách khác không được nhả | Giám sát tiến trình worker (systemd hoặc Docker restart) và cảnh báo khi outbox tồn đọng. Đối soát đã gửi nhịp tim cho Sentry Cron Monitor mỗi lần chạy, và Sentry báo khi lỡ 3 nhịp ([roadmap 5.3](roadmap.md#53-kiểm-tra-từ-bên-ngoài)); còn ⚠️ tới khi cảnh báo được thử thật ở staging |
+| 143 | ⚠️ **Worker không chạy** | Đơn `PAID` không có vé và không có email. Đơn `PAYING` không hết hạn, nên ghế của chúng không được nhả. Ghế mới giữ mà chưa thanh toán thì vẫn bán lại được khi quá hạn (#31). Worker bị treo thì tự chạy lại: một lượt quá 5 phút (email và quét bù giao dịch: 1 giờ) bị bỏ, và nếu không việc nào chạy được trong 60 giây thì cả tiến trình thoát để Docker bật lại | Giám sát tiến trình worker (systemd hoặc Docker restart) và cảnh báo khi outbox tồn đọng. Đối soát đã gửi nhịp tim cho Sentry Cron Monitor mỗi lần chạy, và Sentry báo khi lỡ 3 nhịp ([roadmap 5.3](roadmap.md#53-kiểm-tra-từ-bên-ngoài)); còn ⚠️ tới khi cảnh báo được thử thật ở staging |
 
 ## 13. Xem đơn và vé của khách
 
@@ -222,8 +222,8 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
-| 147 | Quét vé hợp lệ | ✅ `valid: true` kèm ghế và hạng vé | — |
-| 148 | Quét lại vé đã vào | ✅ `valid: false`, `ALREADY_CHECKED_IN`, kèm giờ vào lần đầu | — |
+| 147 | Quét vé hợp lệ | ✅ `valid: true` kèm ghế và hạng vé. (đã sửa) Lưu cả người quét. Chỉ quét được từ 6 giờ trước tới 12 giờ sau giờ diễn: ngoài khoảng đó nhận `TOO_EARLY` hoặc `TOO_LATE` và vé vẫn chưa bị dùng, nên thử máy quét bằng vé thật trước ngày diễn không làm khách bị chặn ở cổng | — |
+| 148 | Quét lại vé đã vào | ✅ `valid: false`, `ALREADY_CHECKED_IN`, kèm giờ vào lần đầu. Quét nhầm thì organizer (không phải nhân viên cổng) hoàn tác bằng `POST /check-ins/undo`, có ghi lại ai hoàn tác và lượt quét nào | — |
 | 149 | Hai cổng quét cùng một vé cùng lúc | ✅ Chỉ một cổng nhận `valid: true` | — |
 | 150 | Mã vé không tồn tại | ✅ 404 | — |
 | 151 | Vé của sự kiện organizer khác | ✅ 403 | — |
@@ -237,7 +237,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 156 | Lỗi không lường trước | ✅ 500 `INTERNAL_ERROR`, không lộ chi tiết, traceback nằm trong log. (đã sửa) Có header CORS, nên frontend đọc được mã lỗi và mã request thay vì chỉ thấy lỗi mạng | — |
-| 157 | DB hoặc Redis sập | ✅ DB sập thì `/health/ready` trả 503. Redis sập thì trả 200 `degraded` (#158) | — |
+| 157 | DB hoặc Redis sập | ✅ DB sập thì `/health/ready` trả 503. (đã sửa) Request cần DB cũng nhận 503 kèm `Retry-After`, trước đó là 500; DB treo thì chờ tối đa khoảng 17 giây, trước đó không có giới hạn. Redis sập thì trả 200 `degraded` (#158) | — |
 | 158 | Redis sập | ✅ Cache và giới hạn tần suất bị bỏ qua, hàng chờ ảo trả 503. `/health/ready` vẫn trả 200 với `"status": "degraded"`, để bộ cân bằng tải không ngắt mọi bản API cùng lúc. (đã sửa) Redis treo thì mỗi lệnh chờ tối đa 1 giây, và giữ ghế, vào hàng chờ không giữ kết nối DB trong lúc chờ, nên webhook thanh toán vẫn có kết nối | — |
 | 159 | Thiếu `JWT_SECRET`, hoặc production thiếu cấu hình SePay | ✅ App không khởi động | — |
 

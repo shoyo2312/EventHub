@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Event, Order, Outbox, PaymentEvent, Seat, Show, User
+from app.models import Event, Order, Outbox, PaymentEvent, Seat, Show, Ticket, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map
@@ -395,7 +395,7 @@ def test_every_admin_write_is_audited():
     from app.admin.router import Audit, router
 
     writes = [r for r in router.routes if r.methods & {"POST", "PATCH", "PUT", "DELETE"}]
-    assert len(writes) == 16
+    assert len(writes) == 17
     for route in writes:
         assert any(d.call is Audit for d in route.dependant.dependencies), route.path
 
@@ -458,6 +458,16 @@ async def test_money_to_return_is_announced_once_per_flagged_amount(
         pytest.param(
             [2_400_000, "expire", 100_000, "accept", "cancel"], 2_400_000, 100_000, id="accepted"
         ),
+        pytest.param([2_501_000, "cancel order"], 2_500_000, 1_000, id="order-surplus"),
+        pytest.param(
+            [2_500_000, "cancel order", 2_500_000], 2_500_000, 2_500_000, id="paid-again-after"
+        ),
+        pytest.param(
+            [2_400_000, "expire", 100_000, "accept", "cancel order"],
+            2_400_000,
+            100_000,
+            id="order-accepted",
+        ),
     ],
 )
 async def test_every_dong_goes_back_exactly_once(
@@ -484,6 +494,8 @@ async def test_every_dong_goes_back_exactly_once(
             await admin(f"orders/{order['id']}/accept", note="bank fee")
         elif step == "cancel":
             await admin(f"shows/{show}/cancel", reason="The singer is ill")
+        elif step == "cancel order":
+            await admin(f"orders/{order['id']}/cancel", note="bought twice")
         else:
             await webhook(client, step, order["payment"]["reference"])
 
@@ -495,7 +507,8 @@ async def test_every_dong_goes_back_exactly_once(
     )
     assert on_order + on_transfers == sum(s for s in steps if isinstance(s, int))
 
-    reason = "SHOW_CANCELLED" if "cancel" in steps else "NEEDS_REFUND"
+    reasons = {"cancel": "SHOW_CANCELLED", "cancel order": "ORDER_CANCELLED"}
+    reason = next((reasons[s] for s in steps if s in reasons), "NEEDS_REFUND")
     assert (reason, on_order) in await money_to_return()
     await admin(f"orders/{order['id']}/refund", note="sent")
     refunded = select(Outbox.payload["amount"]).where(Outbox.event_type == "OrderRefunded")
@@ -705,6 +718,138 @@ async def test_resolving_an_order_closes_it_and_is_recorded(
     assert r.status_code == 404
     r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
     assert [a["action"] for a in r.json()["items"]] == ["resolve_order"]
+
+
+async def _checks() -> dict[str, int]:
+    """What the worker counts every minute, and ops/load/check.sql: all of them stay 0."""
+    async with SessionLocal() as session:
+        return {name: n for name, n in await session.execute(worker.CHECKS) if n}
+
+
+async def test_an_admin_cancels_one_paid_order(client, make_user, published, monkeypatch):
+    sent = capture_emails(monkeypatch)
+    show, admin_h, org_h = published["show_id"], published["admin"], published["organizer"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    (user, h), (_, other_h) = await make_user(), await make_user()
+    order = await checkout(client, h, show, seats[:2])
+    await pay(client, order)
+    other = await checkout(client, other_h, show, seats[2:3])
+    url, note = f"/admin/orders/{order['id']}/cancel", {"note": "Mua nhầm ngày"}
+    assert (await client.post(url, json=note, headers=h)).status_code == 403
+    # An order nobody has paid is its buyer's to cancel, and expires by itself.
+    r = await client.post(f"/admin/orders/{other['id']}/cancel", json=note, headers=admin_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    r = await client.post(f"/admin/orders/{uuid.uuid4()}/cancel", json=note, headers=admin_h)
+    assert r.status_code == 404
+    await pay(client, other)
+    await ticketing.process_outbox()
+    codes = [t["code"] for t in (await client.get("/me/tickets", headers=h)).json()["items"]]
+    assert len(codes) == 2
+    sent.clear()
+
+    r = await client.post(url, json=note, headers=admin_h)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["status"], out["resolution_note"]) == ("NEEDS_REFUND", note["note"])
+    assert out["amount_received"] == order["total"]
+    assert (await client.post(url, json=note, headers=admin_h)).status_code == 409  # once
+
+    # Its tickets are gone, and its seats are on sale. The order next to it is untouched.
+    assert (await client.get("/me/tickets", headers=h)).json()["items"] == []
+    await start_show(show)
+    for code in codes:
+        body = {"code": code, "show_id": show}
+        assert (await client.post("/check-ins", json=body, headers=org_h)).status_code == 404
+    assert [s["status"] for s in await seat_map(client, show)][:3] == ["AVAILABLE"] * 2 + ["SOLD"]
+    assert len((await client.get("/me/tickets", headers=other_h)).json()["items"]) == 1
+
+    await ticketing.process_outbox()
+    [(to, mail, *_)] = sent
+    assert to == user.email
+    assert "5.000.000đ" in mail.text and "đơn đã được huỷ" in mail.text
+    r = await client.post(f"/admin/orders/{order['id']}/refund", json=note, headers=admin_h)
+    assert (r.status_code, r.json()["status"]) == (200, "REFUNDED"), r.text
+    r = await client.get("/admin/actions", params={"target_id": order["id"]}, headers=admin_h)
+    assert [(a["action"], a["details"]) for a in r.json()["items"]] == [
+        ("refund_order", note),
+        ("cancel_order", note | {"amount": order["total"]}),
+    ]
+    assert await _checks() == {}
+
+
+async def test_the_seats_of_a_cancelled_order_sell_again(client, make_user, published, monkeypatch):
+    capture_emails(monkeypatch)
+    show, admin_h = published["show_id"], published["admin"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    _, h = await make_user()
+    order = await checkout(client, h, show, seats[:8])  # as many as one customer may have
+    await pay(client, order)
+    await ticketing.process_outbox()
+    url = f"/admin/orders/{order['id']}/cancel"
+    assert (await client.post(url, json={"note": "x"}, headers=admin_h)).status_code == 200
+
+    # Free to this customer too: the cancelled order no longer counts towards their 8 tickets.
+    again = await checkout(client, h, show, seats[:8])
+    await pay(client, again)
+    await ticketing.process_outbox()
+    tickets = (await client.get("/me/tickets", headers=h)).json()["items"]
+    assert [t["order_id"] for t in tickets] == [again["id"]] * 8
+    assert await _checks() == {}
+
+
+async def test_an_order_used_at_the_gate_is_not_cancelled(
+    client, make_user, published, monkeypatch
+):
+    capture_emails(monkeypatch)
+    show, admin_h, org_h = published["show_id"], published["admin"], published["organizer"]
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    _, h = await make_user()
+    order = await checkout(client, h, show, seats[:2])
+    await pay(client, order)
+    await ticketing.process_outbox()
+    code = (await client.get("/me/tickets", headers=h)).json()["items"][0]["code"]
+    await start_show(show)
+    r = await client.post("/check-ins", json={"code": code, "show_id": show}, headers=org_h)
+    assert r.json()["valid"]
+
+    url, note = f"/admin/orders/{order['id']}/cancel", {"note": "Không tới xem"}
+    r = await client.post(url, json=note, headers=admin_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+    assert await order_status(order) == "PAID"
+    assert len((await client.get("/me/tickets", headers=h)).json()["items"]) == 2  # neither is gone
+    # Scanned by mistake: once the organizer has undone it, the order can be cancelled.
+    r = await client.post("/check-ins/undo", json={"code": code}, headers=org_h)
+    assert r.status_code == 204
+    assert (await client.post(url, json=note, headers=admin_h)).status_code == 200
+
+
+@pytest.mark.parametrize("first", ["worker", "cancel"])
+async def test_a_cancelled_order_never_keeps_tickets_issued_at_that_moment(
+    client, make_user, published, first
+):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await pay(client, order)  # the worker has not issued its ticket yet
+    url = f"/admin/orders/{order['id']}/cancel"
+    steps = {
+        "worker": worker.issue_tickets,
+        "cancel": lambda: client.post(url, json={"note": "x"}, headers=admin_h),
+    }
+    tasks = {}
+    # Each writes to the outbox last. The first stops there, before its commit; then the second
+    # goes as far as it can.
+    async with stalled("LOCK TABLE outbox IN SHARE MODE"):
+        for n, name in enumerate(sorted(steps, key=lambda name: name != first), 1):
+            tasks[name] = asyncio.ensure_future(steps[name]())
+            await blocked_or_done(tasks[name], n)
+    assert (await tasks["cancel"]).status_code == 200
+    assert await tasks["worker"] == 1
+    # Done, with or without tickets to issue: not an event that fails until it is given up on.
+    paid = select(Outbox.processed_at).where(Outbox.event_type == "OrderPaid")
+    assert await db(paid) is not None
+    assert await db(select(func.count()).select_from(Ticket)) == 0
+    assert await _checks() == {}
 
 
 async def test_no_invitation_slips_out_while_the_show_is_being_cancelled(client, published):

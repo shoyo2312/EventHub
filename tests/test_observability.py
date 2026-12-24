@@ -157,7 +157,7 @@ async def test_reconciliation_checks_in_with_sentry_every_run(sentry_transport):
     # A worker that died or hangs cannot report it: Sentry notices the missing check-ins.
     from app import worker
 
-    [job] = [job for job, _ in worker.JOBS if job.__name__ == "reconcile_payments"]
+    [job] = [job for job, *_ in worker.JOBS if job.__name__ == "reconcile_payments"]
     await job()
     sentry_sdk.flush()
     assert [(c["monitor_slug"], c["status"]) for c in sentry_transport.check_ins] == [

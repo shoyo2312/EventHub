@@ -107,7 +107,7 @@ As a customer, I want to cancel my hold so that I can pick different seats.
 **US-13: Release expired holds automatically**
 As the system, I want expired holds released automatically so that unpaid seats return to sale.
 - A hold still `HELD` after its expiry becomes `EXPIRED`, and its seats become `AVAILABLE`.
-- Seats are released within 60 seconds of expiry.
+- Seats are released within 60 seconds of expiry. The seat map shows them as free, and another customer can hold them, from the moment of expiry, even while the worker is down.
 - Holds in `PAYING` are never released by this job (see US-23).
 
 ### Phase D: Payment (core feature 2)
@@ -140,6 +140,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - A transfer that names an order but went into another account, or that has the bank reference and amount of another order's transfer, is stored and flagged for review too, not applied.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
+- An admin can cancel one paid order, with a note, for a customer who bought twice or for the wrong day. Its tickets stop opening the gate, its seats go back on sale, and the order becomes `NEEDS_REFUND`. An order with a ticket already scanned cannot be cancelled.
 - An admin who identifies the order of an unmatched payment (a mistyped reference) can apply it to that order. It is then processed as if the reference had matched.
 - When money has to go back to a customer, they are emailed the amount and asked to reply with their bank account. They are emailed again when an admin marks the order refunded.
 - Every admin action is recorded with the admin who did it, and can be listed per order, payment, user, event or venue.
@@ -167,10 +168,12 @@ As a customer, I want to see all my tickets so that I can show them at the gate 
 
 **US-26: Check in at the gate**
 As an organizer, I want to scan a ticket's QR code so that only valid tickets get in.
-- A valid, unused ticket returns `valid: true` with seat and category, and records the check-in time.
+- A valid, unused ticket returns `valid: true` with seat and category, and records the check-in time and who scanned it.
 - A ticket already scanned returns `valid: false` with the first check-in time.
 - The gate sends the show it admits. A ticket for another show, even of the same event, returns `valid: false` with `WRONG_SHOW` and stays unused.
+- A ticket can be scanned from 6 hours before the show starts to 12 hours after. Outside that window it returns `valid: false` with `TOO_EARLY` or `TOO_LATE` and stays unused, so that trying out the scanner on a real ticket does not use it up.
 - When the same ticket is scanned at two gates at the same time, exactly one scan succeeds.
+- The event's organizer, but not its gate staff, can undo a scan made by mistake. The ticket then opens the gate again, and who undid which scan is recorded.
 - Organizers can scan only tickets for their own events. They can list other accounts as gate staff of an event: those scan its tickets too, see how many people are in, and see nothing else.
 
 ### Phase F: Flash-sale traffic (core feature 3)

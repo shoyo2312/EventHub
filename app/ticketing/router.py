@@ -7,6 +7,7 @@ import secrets
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import segno
 from fastapi import APIRouter, Depends, Query, Response
@@ -21,11 +22,12 @@ from app.auth.router import (
     email_password_reset,
     email_verification,
 )
-from app.auth.security import get_current_user
+from app.auth.security import get_current_user, require_role
 from app.db import SessionLocal, get_session, rate_limit
 from app.errors import forbidden, invalid_state, not_found
 from app.mailer import render, send_email
 from app.models import (
+    AdminAction,
     Event,
     EventStaff,
     HoldSeat,
@@ -46,6 +48,9 @@ from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 MAX_ATTEMPTS = 15
 RESEND_WINDOW = 60 * 60
 RESENDS_PER_ORDER = 3
+# A scan uses the ticket up, so it counts only from this long before the show to this long after its
+# start: trying the scanner out on a real ticket the day before must not keep its customer out.
+GATE_OPENS, GATE_CLOSES = timedelta(hours=6), timedelta(hours=12)
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ticketing"])
@@ -94,8 +99,11 @@ class MyOrderOut(ShowRef):
     paid_at: LocalDatetime | None
 
 
-class CheckInIn(BaseModel):
+class TicketCodeIn(BaseModel):
     code: str = Field(min_length=1, max_length=100)
+
+
+class CheckInIn(TicketCodeIn):
     show_id: uuid.UUID  # the show this gate admits; a ticket for another show is refused
 
 
@@ -156,11 +164,13 @@ async def order_tickets(session: AsyncSession, order_id: uuid.UUID) -> list[Tick
 
 
 async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
-    payload = event.payload
-    order = await session.get(Order, uuid.UUID(payload["order_id"]))
+    order_id = uuid.UUID(event.payload["order_id"])
+    # Locked against an admin cancelling the order (admin.cancel_order), which deletes its tickets:
+    # issued before that, or not at all.
+    order = await session.get(Order, order_id, with_for_update={"read": True})
     # Issued even if its show was cancelled before the worker got here, and the order now waits
     # for a refund: its seats were sold to it, so they have tickets, shown as cancelled. The
-    # email goes only to a PAID order (_email_tickets).
+    # email goes only to a PAID order (_email_tickets). A cancelled order has no seats left.
     seats = (
         await session.execute(
             select(HoldSeat.show_id, HoldSeat.seat_id, HoldSeat.price, ShowSeat.category_id)
@@ -168,9 +178,11 @@ async def _issue_tickets(session: AsyncSession, event: Outbox) -> None:
                 ShowSeat,
                 and_(ShowSeat.show_id == HoldSeat.show_id, ShowSeat.seat_id == HoldSeat.seat_id),
             )
-            .where(HoldSeat.hold_id == order.hold_id)
+            .where(HoldSeat.hold_id == order.hold_id, ShowSeat.hold_id == order.hold_id)
         )
     ).all()
+    if not seats:
+        return
     # UNIQUE (show_id, seat_id): rerunning after a crash inserts nothing twice.
     await session.execute(
         pg_insert(Ticket)
@@ -217,7 +229,7 @@ def _qr_png(code: str) -> bytes:
     return buf.getvalue()
 
 
-async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
+async def _email_tickets(session: AsyncSession, event: Outbox) -> partial | None:
     order_id = uuid.UUID(event.payload["order_id"])
     email, name, show_id, status = (
         await session.execute(
@@ -227,12 +239,12 @@ async def _email_tickets(session: AsyncSession, event: Outbox) -> None:
         )
     ).one()
     if status != "PAID":
-        return
+        return None
     tickets = await order_tickets(session, order_id)
-    await _send_tickets(session, event, email, name, show_id, tickets)
+    return await _tickets_email(session, event, email, name, show_id, tickets)
 
 
-async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
+async def _email_invitation(session: AsyncSession, event: Outbox) -> partial | None:
     ticket_id = uuid.UUID(event.payload["ticket_id"])
     row = (
         await session.execute(
@@ -242,22 +254,22 @@ async def _email_invitation(session: AsyncSession, event: Outbox) -> None:
         )
     ).first()
     if row is None:  # withdrawn, or the show cancelled, before this email went out
-        return
+        return None
     ticket, seat, category = row
     tickets = [TicketOut(**_ticket_fields(ticket, seat, category))]
-    await _send_tickets(
+    return await _tickets_email(
         session, event, ticket.guest_email, ticket.guest_name, ticket.show_id, tickets
     )
 
 
-async def _send_tickets(
+async def _tickets_email(
     session: AsyncSession,
     event: Outbox,
     email: str,
     name: str,
     show_id: uuid.UUID,
     tickets: list[TicketOut],
-) -> None:
+) -> partial:
     title, starts_at, venue = await _show_brief(session, show_id)
     tickets = [
         {
@@ -273,7 +285,7 @@ async def _send_tickets(
         "tickets_issued", name=name, title=title, starts_at=starts_at, venue=venue, tickets=tickets
     )
     images = [(t["file"], _qr_png(t["code"])) for t in tickets]
-    await asyncio.to_thread(send_email, email, mail, images, idempotency_key=_key(event))
+    return partial(send_email, email, mail, images, idempotency_key=_key(event))
 
 
 async def show_ref(session: AsyncSession, show_id: uuid.UUID) -> dict:
@@ -305,7 +317,7 @@ async def _show_brief(session: AsyncSession, show_id: uuid.UUID):
     return row.one()
 
 
-async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
+async def _email_show_changed(session: AsyncSession, event: Outbox) -> partial | None:
     """To a buyer (`order_id`) or an invited guest (`ticket_id`) of a show an admin moved."""
     payload = event.payload
     if "order_id" in payload:
@@ -316,7 +328,7 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
         who = who.where(Ticket.id == uuid.UUID(payload["ticket_id"]))
     person = (await session.execute(who)).first()
     if person is None:  # an invitation withdrawn meanwhile
-        return
+        return None
     email, name = person
     title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
     before = datetime.fromisoformat(payload["before"])
@@ -331,33 +343,33 @@ async def _email_show_changed(session: AsyncSession, event: Outbox) -> None:
         after=starts_at,
         unpaid=unpaid,
     )
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
-async def _email_show_cancelled(session: AsyncSession, event: Outbox) -> None:
+async def _email_show_cancelled(session: AsyncSession, event: Outbox) -> partial | None:
     """To an invited guest. Buyers hear it with their money, in MoneyToReturn."""
     ticket = await session.get(Ticket, uuid.UUID(event.payload["ticket_id"]))
     if ticket is None:
-        return
-    await _tell_guest(
+        return None
+    return await _tell_guest(
         session, event, "show_cancelled", ticket.guest_email, ticket.guest_name, ticket.show_id
     )
 
 
-async def _email_invitation_cancelled(session: AsyncSession, event: Outbox) -> None:
+async def _email_invitation_cancelled(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     show_id = uuid.UUID(payload["show_id"])
-    await _tell_guest(
+    return await _tell_guest(
         session, event, "invitation_cancelled", payload["email"], payload["name"], show_id
     )
 
 
 async def _tell_guest(
     session: AsyncSession, event: Outbox, template: str, email: str, name: str, show_id: uuid.UUID
-) -> None:
+) -> partial:
     title, starts_at, venue = await _show_brief(session, show_id)
     mail = render(template, name=name, title=title, venue=venue, starts_at=starts_at)
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
 # Why money of a customer goes back, as the MoneyToReturn email says it after "vì" (3.8).
@@ -369,6 +381,7 @@ MONEY_REASONS = {
     "DUPLICATE_PAYMENT": "đơn này đã được thanh toán hoặc đã đóng trước đó",
     "OVERPAID": "số tiền nhiều hơn tổng tiền của đơn. Vé của bạn vẫn giữ nguyên",
     "SHOW_CANCELLED": "suất diễn đã bị huỷ",
+    "ORDER_CANCELLED": "đơn đã được huỷ. Vé của đơn không còn dùng được",
 }
 
 
@@ -387,21 +400,23 @@ async def _order_contact(session: AsyncSession, order_id: uuid.UUID) -> tuple[st
     return email, {"name": name, "title": title, "reference": reference}
 
 
-async def _email_money_to_return(session: AsyncSession, event: Outbox) -> None:
+async def _email_money_to_return(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     reason = MONEY_REASONS[payload["reason"]]
     mail = render("money_to_return", **order, amount=payload["amount"], reason=reason)
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
-async def _email_refunded(session: AsyncSession, event: Outbox) -> None:
+async def _email_refunded(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     email, order = await _order_contact(session, uuid.UUID(payload["order_id"]))
     mail = render("order_refunded", **order, amount=payload["amount"])
-    await asyncio.to_thread(send_email, email, mail, idempotency_key=_key(event))
+    return partial(send_email, email, mail, idempotency_key=_key(event))
 
 
+# Each does its work in the transaction that marks the event processed, or returns the email that
+# process_outbox sends once that transaction is over.
 HANDLERS = {
     "OrderPaid": _issue_tickets,
     "TicketsIssued": _email_tickets,
@@ -418,8 +433,13 @@ HANDLERS = {
 }
 
 
+# How long no other sender takes an email being sent, and so how long one waits whose worker died
+# meanwhile. More than a slow mail server needs, at 10 seconds for each of its dozen answers.
+SENDING = timedelta(minutes=5)
+
+
 async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HANDLERS) -> int:
-    """Handles due outbox events of the given types, one per transaction. Safe to run in several
+    """Handles due outbox events of the given types, one at a time. Safe to run in several
     workers at once."""
     handled = 0
     while handled < max_events:
@@ -440,7 +460,12 @@ async def process_outbox(max_events: int = 100, event_types: Iterable[str] = HAN
                 return handled
             event_id, event_type, attempts = event.id, event.event_type, event.attempts + 1
             try:
-                await HANDLERS[event_type](session, event)
+                send = await HANDLERS[event_type](session, event)
+                if send is not None:
+                    # Committed first: no transaction or connection waits for the mail server.
+                    event.next_attempt_at = func.now() + SENDING
+                    await session.commit()
+                    await asyncio.to_thread(send)
                 event.processed_at = datetime.now(UTC)
                 await session.commit()
             except Exception as exc:
@@ -588,7 +613,7 @@ async def gate_shows(
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
         .where(
-            Show.starts_at.between(now - timedelta(hours=12), now + timedelta(hours=24)),
+            Show.starts_at.between(now - GATE_CLOSES, now + timedelta(hours=24)),
             Event.status == "PUBLISHED",
             Show.cancelled_at.is_(None),
             _works_gate(user),
@@ -637,7 +662,13 @@ async def check_in(
 ) -> CheckInOut:
     found = (
         await session.execute(
-            select(Ticket.id, Ticket.show_id, Show.cancelled_at, _works_gate(user).label("allowed"))
+            select(
+                Ticket.id,
+                Ticket.show_id,
+                Show.cancelled_at,
+                Show.starts_at,
+                _works_gate(user).label("allowed"),
+            )
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
@@ -652,11 +683,16 @@ async def check_in(
         return CheckInOut(valid=False, reason="WRONG_SHOW")
     if found.cancelled_at is not None:
         return CheckInOut(valid=False, reason="SHOW_CANCELLED")
+    now = datetime.now(UTC)
+    if now < found.starts_at - GATE_OPENS:
+        return CheckInOut(valid=False, reason="TOO_EARLY")
+    if now > found.starts_at + GATE_CLOSES:
+        return CheckInOut(valid=False, reason="TOO_LATE")
     # Two gates scanning at once: only one UPDATE finds checked_in_at still NULL.
     checked_in_at = await session.scalar(
         update(Ticket)
         .where(Ticket.id == found.id, Ticket.checked_in_at.is_(None))
-        .values(checked_in_at=func.now())
+        .values(checked_in_at=func.now(), checked_in_by=user.id)
         .returning(Ticket.checked_in_at)
         .execution_options(synchronize_session=False)
     )
@@ -667,3 +703,39 @@ async def check_in(
     _, seat, category = (await session.execute(_tickets().where(Ticket.id == found.id))).one()
     seat_label = SeatLabel(section=seat.section, row_label=seat.row_label, number=seat.number)
     return CheckInOut(valid=True, checked_in_at=checked_in_at, seat=seat_label, category=category)
+
+
+@router.post("/check-ins/undo", status_code=204)
+async def undo_check_in(
+    body: TicketCodeIn,
+    user: User = Depends(require_role("organizer")),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """For a ticket scanned by mistake: it opens the gate again. For the event's organizer alone,
+    since whoever can do this can let two people in with one ticket, and always recorded."""
+    found = (
+        await session.execute(
+            select(Ticket, Event.organizer_id)
+            .join(Show, Show.id == Ticket.show_id)
+            .join(Event, Event.id == Show.event_id)
+            .where(Ticket.code == body.code)
+            .with_for_update(of=Ticket)
+        )
+    ).first()
+    if found is None:
+        raise not_found("Ticket")
+    ticket, organizer_id = found
+    if organizer_id != user.id:
+        raise forbidden()
+    if ticket.checked_in_at is None:
+        raise invalid_state("This ticket has not been scanned.")
+    scan = {
+        "checked_in_at": ticket.checked_in_at.isoformat(),
+        "checked_in_by": ticket.checked_in_by and str(ticket.checked_in_by),
+    }
+    session.add(
+        AdminAction(admin_id=user.id, action="undo_check_in", target_id=ticket.id, details=scan)
+    )
+    ticket.checked_in_at = ticket.checked_in_by = None
+    await session.commit()
+    return Response(status_code=204)

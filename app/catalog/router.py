@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import (
     Text,
     and_,
+    case,
     cast,
     delete,
     exists,
@@ -42,6 +43,7 @@ from app.errors import (
 from app.models import (
     Event,
     EventStaff,
+    Hold,
     Order,
     Outbox,
     Seat,
@@ -545,6 +547,15 @@ class SeatMapOut(BaseModel):
     as_of: datetime
 
 
+# Seats of an overdue hold go to whoever asks for them (expire_holds), so they show as free before
+# the worker has released them. 'HELD' written into the SQL, for ix_holds_held_expiry: see
+# show_revenue.
+_overdue = select(Hold.id).where(
+    Hold.status == literal("HELD", literal_execute=True), Hold.expires_at <= func.now()
+)
+_seat_state = case((ShowSeat.hold_id.in_(_overdue), "AVAILABLE"), else_=ShowSeat.status)
+
+
 # Documented only: the handler still returns its cached dict, unvalidated, so it stays fast.
 @router.get("/shows/{show_id}/seats", response_model=None, responses={200: {"model": SeatMapOut}})
 async def seat_map(
@@ -586,7 +597,7 @@ async def _seat_map(session: AsyncSession, show_id: uuid.UUID) -> dict:
             Seat.row_label,
             Seat.number,
             ShowSeat.category_id,
-            ShowSeat.status,
+            _seat_state,
         )
         .join(ShowSeat, ShowSeat.seat_id == Seat.id)
         .where(ShowSeat.show_id == show_id)
@@ -630,7 +641,7 @@ async def seat_status(show_id: uuid.UUID, session: AsyncSession = Depends(get_se
 
 async def _seat_status(session: AsyncSession, show_id: uuid.UUID) -> dict:
     # Seat ids follow the order the venue declared its seats in, which /seats keeps.
-    letters = func.left(ShowSeat.status, 1)
+    letters = func.left(_seat_state, 1)
     status = await session.scalar(
         select(func.string_agg(letters, aggregate_order_by(literal(""), ShowSeat.seat_id)))
         .join(Show, Show.id == ShowSeat.show_id)
@@ -1256,8 +1267,6 @@ async def show_revenue(
 
 
 # How one show sells, from what the sale itself recorded: no tracking of customers' clicks.
-# ponytail: scans every hold, since holds.show_id has no index of its own to slow down holding
-# seats. Add one if this takes more than ~100 ms.
 _FUNNEL = text("""
 WITH h AS (
   SELECT h.user_id, h.created_at, o.id AS order_id, o.status AS order_status,

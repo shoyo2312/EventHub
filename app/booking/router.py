@@ -70,31 +70,41 @@ class HoldOut(BaseModel):
 
 # Expires HELD holds past their deadline and returns their seats to sale, in one statement.
 # PAYING holds are never touched: the customer may already have paid (US-23 handles them).
+# Arrays, because for IN (SELECT ... LIMIT 1000) PostgreSQL expects 1,000 rows and reads the whole
+# table: 6 ms of every hold request with 100,000 holds, against 0.1.
 _EXPIRE = text(f"""
 WITH expired AS (
     UPDATE holds SET status = 'EXPIRED', updated_at = now()
-    WHERE id IN (
+    WHERE id = ANY(ARRAY(
         SELECT id FROM holds
         WHERE status = 'HELD' AND expires_at <= now()
-          AND (CAST(:user_id AS uuid) IS NULL OR (user_id = :user_id AND show_id = :show_id))
+          AND (CAST(:user_id AS uuid) IS NULL OR (user_id = :user_id AND show_id = :show_id)
+               OR id IN (SELECT hold_id FROM show_seats
+                         WHERE show_id = :show_id AND seat_id = ANY(CAST(:seat_ids AS uuid[]))))
         ORDER BY expires_at
         LIMIT {EXPIRE_BATCH}
         FOR UPDATE SKIP LOCKED
-    )
+    ))
     RETURNING id
 ), released AS (
     UPDATE show_seats SET status = 'AVAILABLE', hold_id = NULL, updated_at = now()
-    WHERE hold_id IN (SELECT id FROM expired) AND status = 'HELD'
+    WHERE hold_id = ANY(ARRAY(SELECT id FROM expired)) AND status = 'HELD'
 )
 SELECT count(*) FROM expired
 """)
 
 
 async def expire_holds(
-    session: AsyncSession, user_id: uuid.UUID | None = None, show_id: uuid.UUID | None = None
+    session: AsyncSession,
+    user_id: uuid.UUID | None = None,
+    show_id: uuid.UUID | None = None,
+    seat_ids: list[uuid.UUID] | None = None,
 ) -> int:
-    """Expires up to EXPIRE_BATCH overdue holds, all of them or one customer's for one show."""
-    return await session.scalar(_EXPIRE, {"user_id": user_id, "show_id": show_id})
+    """Expires up to EXPIRE_BATCH overdue holds: all of them, or for one show the customer's own
+    and those on the seats they ask for. Never waits: one being expired by someone else is left."""
+    return await session.scalar(
+        _EXPIRE, {"user_id": user_id, "show_id": show_id, "seat_ids": seat_ids}
+    )
 
 
 async def lock_customer_show(session: AsyncSession, user_id: uuid.UUID, show_id: uuid.UUID):
@@ -246,8 +256,8 @@ async def create_hold(
     if show.queue_enabled:
         check_admission(admission_token, user.id, show.id)
 
-    # The customer's own expired hold may not have been cleaned up yet.
-    await expire_holds(session, user.id, show.id)
+    # The worker may not have released them yet, or be down.
+    await expire_holds(session, user.id, show.id, body.seat_ids)
     active = await session.scalar(
         select(Hold.id).where(
             Hold.user_id == user.id, Hold.show_id == show.id, Hold.status.in_(("HELD", "PAYING"))

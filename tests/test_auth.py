@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import threading
@@ -15,7 +16,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import func, select, text, update
+from sqlalchemy import event, func, select, text, update
 
 from app import health, worker
 from app.auth import router as auth_router
@@ -24,6 +25,7 @@ from app.db import SessionLocal, engine, get_session, redis_client
 from app.main import app
 from app.models import Outbox, PasswordResetToken, User
 from tests.conftest import PASSWORD
+from tests.test_admin import blocked_or_done
 
 TERMS = {"terms_version": "dev"}  # what conftest.py sets TERMS_VERSION to
 
@@ -167,40 +169,36 @@ async def test_password_reset_does_not_reveal_unknown_email(client):
 
 
 async def test_reset_email_survives_a_mail_server_failure(client, make_user, monkeypatch):
-    """#15: the email goes through the outbox, so an SMTP error is retried, not lost."""
+    """#15: the email goes through the outbox, so an SMTP error is retried, not lost. An error may
+    also hide that the email arrived, so its link must work too."""
     sent = capture_reset_links(monkeypatch)
     capture = auth_router.send_email
-    calls = []
 
     def flaky(*args, **kwargs):
-        calls.append(args)
-        if len(calls) == 1:
-            raise OSError("SMTP down")
         capture(*args, **kwargs)
+        if len(sent) == 1:
+            raise OSError("SMTP down")
 
     monkeypatch.setattr(auth_router, "send_email", flaky)
     user, _ = await make_user()
     await client.post("/auth/password-reset/request", json={"email": user.email})
 
     assert await worker.send_emails() == 1
-    assert sent == []
     async with SessionLocal() as session:
         await session.execute(update(Outbox).values(next_attempt_at=func.now()))
         await session.commit()
     assert await worker.send_emails() == 1
-    [token] = sent
-    r = await client.post(
-        "/auth/password-reset/confirm",
-        json={"token": token, "new_password": "a brand new password"},
-    )
-    assert r.status_code == 204
-    # The outbox holds only who asked; each attempt made its own token, and only the sent one
-    # was kept.
+    assert len(set(sent)) == 2  # each attempt made its own token
+    # The outbox holds only who asked.
     assert await _outbox_resets() == [{"user_id": str(user.id)}]
     async with SessionLocal() as session:
         outbox = (await session.execute(text("SELECT o::text FROM outbox o"))).scalars().all()
-        assert outbox and not any(token in row for row in outbox)
-        assert await session.scalar(select(func.count()).select_from(PasswordResetToken)) == 1
+        assert outbox and not any(token in row for token in sent for row in outbox)
+    # The first link works, and using it ends the other.
+    for token, status in zip(sent, (204, 422), strict=True):
+        body = {"token": token, "new_password": "a brand new password"}
+        r = await client.post("/auth/password-reset/confirm", json=body)
+        assert r.status_code == status, r.text
 
 
 async def test_expired_reset_token_is_rejected(client, make_user, monkeypatch):
@@ -303,6 +301,125 @@ async def test_statement_timeout_is_a_503(client, make_user):
     finally:
         app.dependency_overrides.pop(get_session)
     _assert_busy(r)
+
+
+@contextlib.asynccontextmanager
+async def _connecting(**changed):
+    """Connections made from here on use these settings instead of the engine's."""
+
+    def change(dialect, record, args, params):
+        # PostgreSQL's own limit of 10 seconds comes first, and nginx's of 30 last.
+        assert params["timeout"] < 10 < params["command_timeout"] < 30
+        params.update(changed)
+
+    event.listen(engine.sync_engine, "do_connect", change)
+    await engine.dispose()
+    try:
+        yield
+    finally:
+        event.remove(engine.sync_engine, "do_connect", change)
+        await engine.dispose()
+
+
+def _fatal(code: str, message: str) -> bytes:
+    """How PostgreSQL refuses a connection."""
+    fields = f"SFATAL\0C{code}\0M{message}\0\0".encode()
+    return b"E" + (len(fields) + 4).to_bytes(4, "big") + fields
+
+
+@pytest.mark.parametrize("while_", ["gone", "stopped", "stopping", "starting", "hanging"])
+async def test_no_connection_to_the_database_is_a_503(client, make_user, caplog, while_):
+    """What a restart of PostgreSQL looks like from here, one after the other. Each was a 500, and
+    a server that accepts but never answers kept requests waiting for a minute."""
+    _, h = await make_user()
+
+    async def answer(reader, writer):
+        if while_ != "stopping":
+            await reader.read(8)  # asks whether it speaks TLS
+            writer.write(b"N")
+            await reader.read(1000)
+        if while_ == "starting":
+            writer.write(_fatal("57P03", "the database system is starting up"))
+        if while_ != "hanging":
+            writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    if while_ == "stopped":
+        server.close()
+    # A socket that does not exist fails like a host that does not: not a ConnectionError.
+    host = "/nonexistent" if while_ == "gone" else "127.0.0.1"
+    try:
+        async with _connecting(host=host, port=port, timeout=0.3):
+            _assert_busy(await client.get("/me", headers=h))
+    finally:
+        server.close()
+    assert "PostgreSQL is busy or away" in caplog.text  # instead of the traceback of a 500
+    assert (await client.get("/me", headers=h)).status_code == 200
+
+
+async def test_a_query_cut_off_by_a_restart_is_a_503(client, make_user):
+    _, h = await make_user()
+    async with engine.connect() as admin:
+        await admin.execute(text("LOCK TABLE users IN ACCESS EXCLUSIVE MODE"))
+        me = asyncio.ensure_future(client.get("/me", headers=h))
+        await blocked_or_done(me, 1)
+        await admin.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+        _assert_busy(await me)
+    assert (await client.get("/me", headers=h)).status_code == 200
+
+
+async def test_a_connection_lost_between_two_queries_is_a_503(client, make_user):
+    _, h = await make_user()
+
+    async def cut_off_session():
+        async with SessionLocal() as session:
+            pid = await session.scalar(text("SELECT pg_backend_pid()"))
+            raw = await (await session.connection()).get_raw_connection()
+            closed = asyncio.Event()
+            raw.driver_connection.add_termination_listener(lambda _: closed.set())
+            async with engine.connect() as admin:
+                await admin.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
+            await closed.wait()
+            yield session
+
+    app.dependency_overrides[get_session] = cut_off_session
+    try:
+        _assert_busy(await client.get("/me", headers=h))
+    finally:
+        app.dependency_overrides.pop(get_session)
+    assert (await client.get("/me", headers=h)).status_code == 200
+
+
+async def test_a_database_that_stops_answering_is_a_503(client, make_user):
+    """statement_timeout is PostgreSQL's own, so nothing ended a query when PostgreSQL itself hung,
+    or the network to it: the request waited, and kept its connection, as long as that lasted."""
+    _, h = await make_user()
+    async with engine.connect() as blocker:
+        await blocker.execute(text("LOCK TABLE users IN ACCESS EXCLUSIVE MODE"))
+        async with _connecting(command_timeout=0.3):
+            _assert_busy(await client.get("/me", headers=h))
+            assert engine.pool.checkedout() == 0
+    assert (await client.get("/me", headers=h)).status_code == 200
+
+
+async def test_a_bug_is_still_a_500(client, monkeypatch):
+    """A file that is missing is an OSError too, like a connection that is refused."""
+
+    async def broken():
+        raise FileNotFoundError(2, "No such file or directory")
+        yield
+
+    app.dependency_overrides[get_session] = broken
+    try:
+        assert (await client.get("/venues")).status_code == 500
+    finally:
+        app.dependency_overrides.pop(get_session)
 
 
 def test_env_example_lists_every_setting():

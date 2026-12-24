@@ -39,6 +39,7 @@ from app.models import (
     Seat,
     Show,
     ShowSeat,
+    Ticket,
     TicketCategory,
     User,
     Venue,
@@ -50,7 +51,13 @@ from app.payments.router import (
     money_to_return,
 )
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
-from app.ticketing.router import SeatLabel, TicketOut, email_tickets_again, order_tickets
+from app.ticketing.router import (
+    SeatLabel,
+    TicketOut,
+    _ticket_fields,
+    _tickets,
+    email_tickets_again,
+)
 
 # One object, so an endpoint that also asks for the admin reuses the router's check.
 admin_only = require_role("admin")
@@ -616,13 +623,17 @@ class OutboxOut(BaseModel):
     created_at: LocalDatetime
 
 
+class AdminTicketOut(TicketOut):
+    checked_in_by: str | None  # the email of whoever scanned it
+
+
 class AdminOrderDetailOut(AdminOrderOut):
     pay_by: LocalDatetime | None  # only while PENDING
     event_title: str
     starts_at: LocalDatetime
     customer: UserOut
     seats: list[OrderSeatOut]
-    tickets: list[TicketOut]
+    tickets: list[AdminTicketOut]
     payments: list[AdminPaymentOut]  # every transfer, oldest first
     events: list[OutboxOut]  # issuing tickets and sending emails, oldest first
 
@@ -662,6 +673,13 @@ async def order_detail(
         .where(HoldSeat.hold_id == order.hold_id)
         .order_by(Seat.id)
     )
+    tickets = await session.execute(
+        _tickets()
+        .add_columns(User.email)
+        .outerjoin(User, User.id == Ticket.checked_in_by)
+        .where(Ticket.order_id == order_id)
+        .order_by(Seat.id)
+    )
     payments = await session.scalars(
         select(PaymentEvent)
         .where(PaymentEvent.order_id == order_id)
@@ -678,7 +696,10 @@ async def order_detail(
         starts_at=starts_at,
         customer=UserOut.model_validate(customer),
         seats=[OrderSeatOut(**row) for row in seats.mappings()],
-        tickets=await order_tickets(session, order_id),
+        tickets=[
+            AdminTicketOut(**_ticket_fields(*row), checked_in_by=scanner)
+            for *row, scanner in tickets
+        ],
         payments=await _payments_out(session, list(payments)),
         events=[OutboxOut.model_validate(e) for e in events],
     )
@@ -720,6 +741,50 @@ async def _close_order(
     if to == "REFUNDED":  # the customer hears that the money was sent (roadmap 3.8)
         payload = {"order_id": str(order_id), "amount": out.amount_received}
         session.add(Outbox(event_type="OrderRefunded", aggregate_id=order_id, payload=payload))
+    await session.commit()
+    return out
+
+
+@router.post("/orders/{order_id}/cancel", response_model=AdminOrderOut)
+async def cancel_order(
+    order_id: uuid.UUID,
+    body: NoteIn,
+    audit: Audit = Depends(),
+    session: AsyncSession = Depends(get_session),
+) -> AdminOrderOut:
+    """Takes one PAID order back, such as one bought for the wrong day: its tickets open no gate,
+    its seats go on sale again, and its money waits for POST .../refund."""
+    order = await _lock_order(session, order_id)
+    if order is None:
+        raise not_found("Order")
+    if order.status != "PAID":
+        raise invalid_state("Only PAID orders can be cancelled.")
+    # Deleted, as a withdrawn invitation is: a seat has one ticket, and these are sold again. A gate
+    # scanning one at this moment is before or after it.
+    scans = await session.scalars(
+        delete(Ticket)
+        .where(Ticket.order_id == order_id)
+        .returning(Ticket.checked_in_at)
+        .execution_options(synchronize_session=False)
+    )
+    if any(scans):
+        raise invalid_state("A ticket of this order has been scanned at the gate.")
+    await session.execute(
+        update(ShowSeat)
+        .where(ShowSeat.hold_id == order.hold_id, ShowSeat.status == "SOLD")
+        .values(status="AVAILABLE", hold_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(Hold)
+        .where(Hold.id == order.hold_id, Hold.status == "CONFIRMED")
+        .values(status="RELEASED")
+        .execution_options(synchronize_session=False)
+    )
+    order.status, order.resolution_note = "NEEDS_REFUND", body.note
+    [out] = await _orders_out(session, [order])
+    money_to_return(session, order_id, out.amount_received, "ORDER_CANCELLED")
+    audit("cancel_order", order_id, note=body.note, amount=out.amount_received)
     await session.commit()
     return out
 

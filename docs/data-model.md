@@ -45,10 +45,11 @@ erDiagram
     show_seats ||--o{ hold_seats : "requested in"
     holds ||--o| orders : "checked out as"
     orders ||--o{ tickets : issues
+    users |o--o{ tickets : scans
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category or an outbox row.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category, an outbox row or a ticket.
 
 ---
 
@@ -264,7 +265,8 @@ Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that l
 | `category_id` | `uuid` | NOT NULL, FK → `ticket_categories` | Category at the time of purchase |
 | `price` | `bigint` | NOT NULL | Price paid, copied at checkout; 0 for an invitation. Revenue (US-08) sums this column, so later price changes do not rewrite history |
 | `code` | `text` | NOT NULL, UNIQUE | Random 128-bit value encoded in the QR code (US-24) |
-| `checked_in_at` | `timestamptz` | NULL | Set once at the gate (US-26) |
+| `checked_in_at` | `timestamptz` | NULL | Set by the one scan that lets the ticket in (US-26). Undoing the scan clears it |
+| `checked_in_by` | `uuid` | NULL, FK → `users` | Who made that scan. NULL too for scans from before 24/12/2026. No index: users are never deleted, and nothing looks tickets up by it |
 | `guest_email`, `guest_name` | `text` | NULL | Who an invitation was given to. The guest needs no account |
 | `created_at` | `timestamptz` | NOT NULL | |
 
@@ -283,7 +285,7 @@ Events written in the same transaction as the data change, then processed by a w
 | `aggregate_id` | `uuid` | NOT NULL | For example the order ID |
 | `payload` | `jsonb` | NOT NULL | |
 | `attempts` | `int` | NOT NULL, default 0 | |
-| `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries |
+| `next_attempt_at` | `timestamptz` | NOT NULL, default `now()` | Exponential backoff between retries. 5 minutes ahead while its email is being sent |
 | `last_error` | `text` | NULL | Without the customer's email address |
 | `processed_at` | `timestamptz` | NULL | Set when done |
 | `failed_at` | `timestamptz` | NULL | Set after too many attempts. These rows are the dead-letter queue: `GET /admin/outbox` lists them, and a retry sets this back to NULL |
@@ -291,15 +293,15 @@ Events written in the same transaction as the data change, then processed by a w
 
 ### 3.15 `admin_actions`
 
-Who did what under `/admin` (roadmap 1.8). Written in the same transaction as the action it records.
+Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Written in the same transaction as the action it records.
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK | UUIDv7 |
-| `admin_id` | `uuid` | NOT NULL, FK → `users` | |
-| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `create_venue`, `delete_venue`, `set_role`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment` |
-| `target_id` | `uuid` | NOT NULL | The order, payment, user, event or venue acted on |
-| `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, or the venue name |
+| `admin_id` | `uuid` | NOT NULL, FK → `users` | The organizer for `undo_check_in` |
+| `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `edit_event`, `edit_category`, `cancel_show`, `reschedule_show`, `create_venue`, `delete_venue`, `set_role`, `resend_tickets`, `accept_order`, `cancel_order`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `retry_event`, `undo_check_in` |
+| `target_id` | `uuid` | NOT NULL | The order, payment, user, event, venue or ticket acted on |
+| `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, the venue name, or the scan undone |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 
 ### 3.16 `event_staff`
@@ -328,8 +330,9 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON users (lower(email) text_pattern_ops)` | Admin finds users by the start of their email. The unique index above sorts by the database's collation, so it cannot serve `LIKE 'lan%'`. The query sorts with `USING ~<~`, this index's own order | US-06 |
 | `UNIQUE ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` | At most one active hold per customer per show. A second one returns 409 `ACTIVE_HOLD_EXISTS` | US-10, Decision 2 |
 | `ON holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING', 'CONFIRMED')` | Counting seats toward the 8-ticket limit | US-11 |
-| `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job finds expired holds | US-13 |
+| `ON holds (expires_at) WHERE status = 'HELD'` | Cleanup job, hold requests and seat maps find expired holds | US-13 |
 | `ON holds (expires_at) WHERE status = 'PAYING'` | Reconciliation finds overdue payments | US-23 |
+| `ON holds (show_id)` | How a show sells, step by step, and the foreign key check when a show is deleted | US-08 |
 | `ON show_seats (show_id) WHERE status = 'AVAILABLE'` | Counting available seats per show | US-02 |
 | `ON show_seats (hold_id)` | Releasing or selling all seats of a hold | US-12, US-13, US-21 |
 | `ON hold_seats (show_id, seat_id)` | Foreign key check when a show is deleted. It runs once per seat, and without the index each check scans the whole table | US-03 |
@@ -342,6 +345,7 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON orders (user_id, created_at, id)` | A customer's orders and tickets, newest first, with cursor `(created_at, id)` | US-25 |
 | `ON orders (status) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders | US-22 |
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show | US-08 |
+| `ON orders (show_id)` | The orders of a show that is cancelled, moved or deleted, whatever their status | US-03, 3.12 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
 | `ON payment_events (order_id)` | Payment history of an order | US-22 |
 | `ON payment_events (received_at, id)` | Admin list of all payments, oldest first, with cursor `(received_at, id)` | US-22 |
@@ -364,6 +368,7 @@ These are the constraints and locks that make the core features correct. Each on
 | A late transfer is confirmed while the same customer creates a new hold, together exceeding 8 tickets | Both paths take `pg_advisory_xact_lock(hashtextextended(user_id::text \|\| ':' \|\| show_id::text, 0))` before counting | US-11, US-22 |
 | A late transfer re-sells seats that someone else just took | `confirm_payment` reads the seats from `hold_seats`, then runs `UPDATE show_seats SET status = 'SOLD' ... WHERE status = 'AVAILABLE'`. Fewer rows than seats means rollback and `NEEDS_REFUND` | US-22 |
 | The cleanup job expires a hold at the moment the customer checks out | Both use `UPDATE holds ... WHERE status = 'HELD'`. Only one changes the row, the other sees 0 rows | US-13, US-20 |
+| Many customers ask for a seat of the same overdue hold, or the cleanup job runs at that moment | Each expires the hold with `FOR UPDATE SKIP LOCKED`: one gets it and the seat, the others find the seat taken and get 409. Nobody waits | US-10, US-13 |
 | A webhook is delivered twice at the same time | `UNIQUE (provider, provider_transaction_id)` on `payment_events`. The second insert does nothing | US-21 |
 | The webhook and reconciliation record the same transfer under different SePay IDs | Unique index on `(provider, bank_reference, amount)`. The second insert does nothing | US-21, US-23 |
 | An admin cancels a show while a customer checks out or a transfer arrives | The cancel updates the show row first, and checkout and `confirm_payment` take `FOR SHARE` on it, so one waits for the other. No order is left `PENDING` or `PAID` on a cancelled show | US-20, US-21, 3.12 |
@@ -457,7 +462,7 @@ Use the `postgres:18` image in Docker Compose. `uuidv7()` does not exist in earl
            op.execute("SET lock_timeout = '3s'")
    ```
 
-   With the 3-second limit, the build fails whenever a transaction older than it is still open, such as the worker's while it sends an email (measured on 21/12/2026). A build that fails leaves an `INVALID` index, and the next run stops on its name. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, remove it with `DROP INDEX CONCURRENTLY`, and deploy again. Do not pass `if_not_exists=True`: it would skip the broken index and leave the table without a working one. `downgrade()` drops indexes the same way.
+   With the 3-second limit, the build fails whenever a transaction older than it is still open, such as a backup's or a long report's (measured on 21/12/2026 with the worker's, which stayed open while it sent an email until 24/12/2026). A build that fails leaves an `INVALID` index, and the next run stops on its name. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid`, remove it with `DROP INDEX CONCURRENTLY`, and deploy again. Do not pass `if_not_exists=True`: it would skip the broken index and leave the table without a working one. `downgrade()` drops indexes the same way.
 5. **New constraints on large tables take two steps.** `ADD CONSTRAINT ... NOT VALID` is instant: it checks new rows only. `VALIDATE CONSTRAINT` then reads the whole table but blocks no writes. Run it inside an `autocommit_block()` or in a later release: Alembic runs all pending migrations of a deploy in one transaction, so the first step's exclusive lock would last through the second. For `SET NOT NULL`, which reads the whole table under an exclusive lock, add and validate `CHECK (column IS NOT NULL) NOT VALID` first; PostgreSQL then trusts it and skips the read.
 6. **No release with a migration from 24 hours before a sale until it ends.** A release without one can still go out.
 7. **A deployed migration file is never deleted or edited**, even when its commit is reverted. The database records its revision, and Alembic refuses to run without that file. Undo it with a new migration.

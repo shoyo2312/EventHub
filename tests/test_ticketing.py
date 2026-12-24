@@ -1,5 +1,6 @@
 """My orders and my tickets (US-25), and who may work the gate (US-26, roadmap 3.11)."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,7 +11,7 @@ from app.db import SessionLocal
 from app.models import Event, Order, Outbox, Show, ShowSeat, Ticket, User
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map
-from tests.test_payments import capture_emails, checkout, db, pay
+from tests.test_payments import capture_emails, checkout, db, pay, start_show
 
 
 async def all_pages(client, path, headers, limit=2) -> list[str]:
@@ -112,6 +113,106 @@ async def _event_of(client, show) -> str:
     return event_id
 
 
+async def _starts_in(show, hours: float) -> None:
+    async with SessionLocal() as session:
+        at = datetime.now(UTC) + timedelta(hours=hours)
+        await session.execute(update(Show).where(Show.id == show).values(starts_at=at))
+        await session.commit()
+
+
+async def test_the_gate_scans_from_6_hours_before_the_show_to_12_hours_after(
+    client, make_user, published, monkeypatch
+):
+    """Trying the scanner out on a real ticket the day before used it up, and its customer was
+    turned away at the gate."""
+    capture_emails(monkeypatch)
+    show, org_h = published["show_id"], published["organizer"]
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    await pay(client, await checkout(client, h, show, seats[:2]))
+    await ticketing.process_outbox()
+    early, late = (await client.get("/me/tickets", headers=h)).json()["items"]
+
+    async def scan(ticket) -> dict:
+        body = {"code": ticket["code"], "show_id": show}
+        r = await client.post("/check-ins", json=body, headers=org_h)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    await _starts_in(show, 6.1)
+    assert await scan(early) == {"valid": False, "reason": "TOO_EARLY"}
+    await _starts_in(show, -12.1)
+    assert await scan(late) == {"valid": False, "reason": "TOO_LATE"}
+    # Neither was used up.
+    await _starts_in(show, 5.9)
+    assert (await scan(early))["valid"] is True
+    await _starts_in(show, -11.9)
+    assert (await scan(late))["valid"] is True
+
+
+async def test_a_scan_records_who_made_it_and_the_organizer_can_undo_it(
+    client, make_user, published, monkeypatch
+):
+    capture_emails(monkeypatch)
+    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+    _, buyer_h = await make_user()
+    order = await checkout(client, buyer_h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await pay(client, order)
+    await ticketing.process_outbox()
+    [ticket] = (await client.get("/me/tickets", headers=buyer_h)).json()["items"]
+    staff, staff_h = await make_user(email="gate.one@example.com")
+    url = f"/events/{await _event_of(client, show)}/staff"
+    assert (await client.post(url, json={"email": staff.email}, headers=org_h)).is_success
+    await start_show(show)
+    code = {"code": ticket["code"]}
+
+    async def undo(headers, body=code) -> int:
+        return (await client.post("/check-ins/undo", json=body, headers=headers)).status_code
+
+    async def scan(headers) -> str:
+        r = await client.post("/check-ins", json=code | {"show_id": show}, headers=headers)
+        assert r.json()["valid"], r.text
+        return r.json()["checked_in_at"]
+
+    async def seen_by_admin() -> tuple:
+        r = await client.get(f"/admin/orders/{order['id']}", headers=admin_h)
+        [t] = r.json()["tickets"]
+        return t["checked_in_at"], t["checked_in_by"]
+
+    assert await undo(org_h) == 409  # not scanned yet
+    first = await scan(staff_h)
+    assert await seen_by_admin() == (first, "gate.one@example.com")
+    mine = (await client.get("/me/tickets", headers=buyer_h)).json()["items"][0]
+    assert "checked_in_by" not in mine  # not the customer's to know
+
+    _, other_org_h = await make_user("organizer")
+    for headers in (staff_h, buyer_h, other_org_h, admin_h):
+        assert await undo(headers) == 403
+    assert await undo(org_h, {"code": "no-such-code"}) == 404
+    assert await undo(org_h) == 204
+    assert await seen_by_admin() == (None, None)
+    organizer = (await client.get("/me", headers=org_h)).json()
+    again = await scan(org_h)  # it opens the gate again
+    assert await seen_by_admin() == (again, organizer["email"])
+
+    # Asked twice at once: the second waits for the first, and finds nothing left to undo. Else it
+    # would also wipe out a scan made in between.
+    async with SessionLocal() as session:
+        await session.execute(update(Ticket).values(checked_in_at=None, checked_in_by=None))
+        second = asyncio.create_task(undo(org_h))
+        await asyncio.sleep(0.2)
+        await session.commit()
+    assert await second == 409
+
+    r = await client.get("/admin/actions", params={"target_id": ticket["id"]}, headers=admin_h)
+    [action] = r.json()["items"]
+    assert (action["action"], action["admin_id"]) == ("undo_check_in", organizer["id"])
+    assert action["details"]["checked_in_by"] == str(staff.id)
+    assert datetime.fromisoformat(action["details"]["checked_in_at"]) == datetime.fromisoformat(
+        first
+    )
+
+
 async def test_gate_staff_scan_only_their_event_and_only_while_listed(
     client, make_user, published, monkeypatch
 ):
@@ -123,6 +224,7 @@ async def test_gate_staff_scan_only_their_event_and_only_while_listed(
     await pay(client, await checkout(client, buyer_h, show, seats[:2]))
     await ticketing.process_outbox()
     codes = [t["code"] for t in (await client.get("/me/tickets", headers=buyer_h)).json()["items"]]
+    await start_show(show)
 
     staff, staff_h = await make_user(email="Gate.One@example.com")  # an ordinary account
     scan = {"code": codes[0], "show_id": show}
@@ -176,6 +278,8 @@ async def test_demoted_organizer_cannot_work_the_gate(client, make_user, publish
     assert (await client.get(url, headers=org_h)).status_code == 200
     await client.patch(f"/admin/users/{me['id']}", json={"role": "customer"}, headers=admin_h)
     assert (await client.get(url, headers=org_h)).status_code == 404
+    undo = await client.post("/check-ins/undo", json={"code": "any"}, headers=org_h)
+    assert undo.status_code == 403
 
 
 async def test_gate_shows_and_how_many_are_in(client, make_user, published, monkeypatch):
@@ -194,11 +298,8 @@ async def test_gate_shows_and_how_many_are_in(client, make_user, published, monk
     async def gate_shows(headers) -> list[str]:
         return [s["show_id"] for s in (await client.get("/me/gate-shows", headers=headers)).json()]
 
-    for hours, listed in [(30 * 24, []), (6, [show]), (-3, [show]), (-13, [])]:
-        async with SessionLocal() as session:
-            at = datetime.now(UTC) + timedelta(hours=hours)
-            await session.execute(update(Show).where(Show.id == show).values(starts_at=at))
-            await session.commit()
+    for hours, listed in [(30 * 24, []), (-13, []), (6, [show]), (-3, [show])]:
+        await _starts_in(show, hours)
         assert await gate_shows(staff_h) == await gate_shows(org_h) == listed, hours
         assert await gate_shows(stranger_h) == []
 
@@ -283,6 +384,7 @@ async def test_invitation_is_issued_from_a_blocked_seat_and_scans_at_the_gate(
     assert sent[-1][0] == "guest@example.com"
     assert invitation["code"] in sent[-1][1].text and "vé mời" in sent[-1][1].text
 
+    await start_show(show)
     scan = {"code": invitation["code"], "show_id": show}
     assert (await client.post("/check-ins", json=scan, headers=org_h)).json()["valid"]
 

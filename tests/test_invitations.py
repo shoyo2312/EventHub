@@ -12,7 +12,7 @@ from app.db import SessionLocal
 from app.models import Outbox, ShowSeat, Ticket
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map
-from tests.test_payments import capture_emails, checkout, db, pay
+from tests.test_payments import capture_emails, checkout, db, pay, start_show
 
 
 @pytest.fixture
@@ -55,6 +55,7 @@ async def test_the_guest_list_says_who_sits_where_and_who_is_in(
     show, org_h = published["show_id"], published["organizer"]
     lan, minh, hoa = await guests("Lan", "Minh", "Hoa")
     await _sold_ticket(client, make_user, show)  # a buyer is not a guest
+    await start_show(show)
     scan = {"code": minh["code"], "show_id": show}
     assert (await client.post("/check-ins", json=scan, headers=org_h)).json()["valid"]
 
@@ -129,6 +130,7 @@ async def test_a_withdrawn_invitation_opens_no_gate_and_frees_its_seat(
 async def test_a_guest_who_is_inside_keeps_the_ticket(client, published, guests):
     show, org_h = published["show_id"], published["organizer"]
     [lan] = await guests("Lan")
+    await start_show(show)
     scan = {"code": lan["code"], "show_id": show}
     assert (await client.post("/check-ins", json=scan, headers=org_h)).json()["valid"]
     r = await client.delete(f"/shows/{show}/invitations/{lan['id']}", headers=org_h)

@@ -2,15 +2,19 @@
 
 import asyncio
 import contextlib
+import faulthandler
 import logging
+import subprocess
+import sys
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app import worker
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models import Hold, Outbox, Ticket
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -46,6 +50,41 @@ async def test_a_failing_job_keeps_running():
     assert len(runs) >= 3
 
 
+async def test_a_job_that_hangs_is_given_up_on_and_runs_again():
+    """A server that takes a query and never answers it: no error, and before, no later run."""
+    runs = []
+
+    async def hangs():
+        runs.append(1)
+        async with SessionLocal() as session:
+            await session.execute(text("SELECT pg_sleep(60)"))
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.run_every(hangs, 0, 0.05), 1)
+    assert len(runs) >= 3
+    assert engine.pool.checkedout() == 0  # or a few hung runs would leave none for the others
+
+
+def test_a_blocked_event_loop_ends_the_worker():
+    """No timeout can fire then. Docker restarts a process that ended, never an unhealthy one."""
+    code = """
+import asyncio, time
+from app import worker
+
+async def job():
+    await asyncio.sleep(2)  # waiting blocks nothing
+    print("waited", flush=True)
+    time.sleep(60)
+
+worker.BLOCKED_SECONDS = 1
+worker.JOBS = [(job, 1)]
+asyncio.run(worker.main())
+"""
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert (r.returncode, r.stdout) == (1, "waited\n"), r.stderr
+    assert "in job" in r.stderr  # says what blocked it
+
+
 async def test_parallel_outbox_runs_issue_and_email_each_order_once(
     client, make_user, show, monkeypatch
 ):
@@ -65,6 +104,41 @@ async def test_parallel_outbox_runs_issue_and_email_each_order_once(
     assert await db(select(func.count()).select_from(Ticket)) == 4
     assert len(sent) == 4
     assert len({to for to, *_ in sent}) == 4  # one email per customer
+
+
+async def test_an_email_whose_worker_died_while_sending_is_sent_again(
+    client, make_user, show, monkeypatch
+):
+    _, h = await make_user()
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    await pay(client, await checkout(client, h, show, [seat]))
+    await worker.issue_tickets()
+    keys, sending, answer = [], threading.Event(), threading.Event()
+
+    def no_answer_yet(*args, idempotency_key):
+        keys.append(idempotency_key)
+        sending.set()
+        answer.wait(10)
+
+    monkeypatch.setattr(ticketing, "send_email", no_answer_yet)
+    dies = asyncio.create_task(worker.send_emails())
+    try:
+        assert await asyncio.to_thread(sending.wait, 5)
+        assert await worker.send_emails() == 0  # no other sender takes it meanwhile
+        dies.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await dies
+    finally:
+        answer.set()
+
+    async with SessionLocal() as session:
+        email = await session.scalar(select(Outbox).where(Outbox.event_type == "TicketsIssued"))
+        assert email.processed_at is None
+        assert email.next_attempt_at < datetime.now(UTC) + timedelta(minutes=10)
+        email.next_attempt_at = datetime.now(UTC)  # those minutes later
+        await session.commit()
+    assert await worker.send_emails() == 1
+    assert len(keys) == 2 and len(set(keys)) == 1  # Resend drops the copy
 
 
 async def test_a_burst_of_payments_gets_tickets_in_one_run(client, monkeypatch):
@@ -115,6 +189,7 @@ async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, 
 
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(worker.main(), 0.8)
+    faulthandler.cancel_dump_traceback_later()  # or it ends the tests: see _end_if_blocked
     assert (await statuses(client, show))[1] == "AVAILABLE"
     tickets = select(func.count()).where(Ticket.order_id == uuid.UUID(paid["id"]))
     assert await db(tickets) == 1

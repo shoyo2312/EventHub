@@ -1,6 +1,7 @@
 """US-01 browse, US-02 seat map, US-03 create, US-04 review, US-05 poster, US-08 revenue."""
 
 import asyncio
+import re
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -129,19 +130,18 @@ BEGIN RETURN QUERY EXECUTE 'EXPLAIN (GENERIC_PLAN, COSTS OFF) ' || query; END $$
 """
 
 
-async def test_reports_read_the_tickets_and_orders_of_their_show_only(client, published):
-    """Both are kept for ever, so a report that reads them all gets slower for ever."""
+async def _plans(request, *tables: str) -> list[str]:
+    """The plan of each query on one of these tables that `request` makes."""
     queries, plans = [], []
 
     def record(conn, cursor, statement, *_):
-        if "JOIN tickets" in statement:
+        if any(re.search(rf"\b(FROM|JOIN|UPDATE) {table}\b", statement) for table in tables):
             queries.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
-        for report in ("revenue", "check-ins/summary"):
-            url = f"/shows/{published['show_id']}/{report}"
-            assert (await client.get(url, headers=published["organizer"])).status_code == 200
+        r = await request
+        assert r.status_code == 200, r.text
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", record)
 
@@ -153,9 +153,30 @@ async def test_reports_read_the_tickets_and_orders_of_their_show_only(client, pu
             rows = await conn.scalars(text("SELECT pg_temp.generic_plan(:query)"), {"query": query})
             plans.append("\n".join(rows))
         await conn.rollback()
-    revenue, summary = plans
-    assert "uq_tickets_show_id_seat_id" in revenue and "uq_tickets_show_id_seat_id" in summary
-    assert "ix_orders_paid_by_show" in revenue
+    return plans
+
+
+async def test_reports_read_the_tickets_and_orders_of_their_show_only(client, published):
+    """Both are kept for ever, so a report that reads them all gets slower for ever."""
+
+    async def report(name, table) -> str:
+        url = f"/shows/{published['show_id']}/{name}"
+        [plan] = await _plans(client.get(url, headers=published["organizer"]), table)
+        return plan
+
+    revenue = await report("revenue", "tickets")
+    assert "uq_tickets_show_id_seat_id" in revenue and "ix_orders_paid_by_show" in revenue
+    assert "uq_tickets_show_id_seat_id" in await report("check-ins/summary", "tickets")
+    assert "ix_holds_show_id" in await report("funnel", "holds")
+
+
+async def test_cancelling_a_show_reads_its_own_orders_and_holds_only(client, published):
+    url, body = f"/admin/shows/{published['show_id']}/cancel", {"reason": "Ca sĩ ốm"}
+    cancel = client.post(url, json=body, headers=published["admin"])
+    plans = await _plans(cancel, "orders", "holds")
+    # Refunds those paid, expires the rest, and then the holds.
+    assert len(plans) == 3
+    assert all("ix_orders_show_id" in p or "ix_holds_show_id" in p for p in plans), plans
 
 
 async def test_submit_needs_a_show_and_only_admins_review(client, make_user):

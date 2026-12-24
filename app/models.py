@@ -247,7 +247,7 @@ class Hold(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
-    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"))
+    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"), index=True)
     status: Mapped[str] = mapped_column(Text)
     qty: Mapped[int] = mapped_column(SmallInteger)
     expires_at: Mapped[datetime] = _ts()
@@ -306,7 +306,7 @@ class Order(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(_fk("users.id"))
-    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"))
+    show_id: Mapped[uuid.UUID] = mapped_column(_fk("shows.id"), index=True)
     hold_id: Mapped[uuid.UUID] = mapped_column(_fk("holds.id"), unique=True)
     status: Mapped[str] = mapped_column(Text)
     total: Mapped[int] = mapped_column(BigInteger)
@@ -384,6 +384,7 @@ class Ticket(Base):
     price: Mapped[int] = mapped_column(BigInteger)
     code: Mapped[str] = mapped_column(Text, unique=True)
     checked_in_at: Mapped[datetime | None] = _ts(nullable=True)
+    checked_in_by: Mapped[uuid.UUID | None] = mapped_column(_fk("users.id"))  # who scanned it
     # An invitation (3.15) has no order: who it was given to is kept on the ticket itself.
     guest_email: Mapped[str | None] = mapped_column(Text)
     guest_name: Mapped[str | None] = mapped_column(Text)

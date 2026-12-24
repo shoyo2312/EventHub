@@ -160,7 +160,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
-- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, đã thử bucket staging; còn upload qua API trên staging
+- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, upload qua API trên staging đạt; còn nối lại tên miền ảnh của staging, vì bản ghi DNS không còn
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10, webhook tới staging đạt (204); còn `GET /me` với tài khoản có địa chỉ bị trả về, cần frontend
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo; còn thử ở staging, cần frontend
@@ -171,24 +171,24 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · code và test xong; còn diễn thử với người đóng vai khách
 - [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
-- [ ] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · code và test xong; còn đo huỷ 5.000 đơn trên staging
+- [x] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · huỷ 10.000 đơn trên staging mất 0,33 giây
 - [x] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
 - [x] [3.14](#314-các-luật-nghiệp-vụ-nhỏ) Các luật nghiệp vụ nhỏ 🟡
 - [x] [3.15](#315-khoá-ghế-không-bán-và-vé-mời) Khoá ghế không bán và vé mời 🟡
 
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴 · staging chạy trên máy ở nhà, cạnh Coolify: user `deploy`, sysctl, tự chạy lại sau khi khởi động lại máy; còn tường lửa, và VPS cho production
-- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging chạy đủ 7 dịch vụ, 5 trên 7 mục kiểm tra đạt, tự chạy lại sau khi khởi động lại máy; còn hai mục kiểm tra và production
-- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; còn IP thật từ điện thoại, 413 và gzip ở staging
+- [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging đạt cả 7 mục kiểm tra, tự chạy lại sau khi khởi động lại máy; còn production
+- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; 413 và gzip đạt ở staging; còn IP thật từ điện thoại
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
-- [ ] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; còn đo k6 trong lúc thêm index ở staging
+- [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
-- [ ] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · code và test xong; còn thử ở staging
+- [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong, project Sentry đã tạo và staging đã cấu hình; còn thử ba mục ở staging
 - [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · nhịp tim của đối soát xong (code và test); còn tạo Uptime Monitor và thử hai cảnh báo ở staging
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt trên 4 nhân thật (một lượt, còn hai lượt), chưa đạt trên 2 nhân; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -226,7 +226,7 @@ Giá tra ngày 13/12/2026, hãy kiểm tra lại trước khi đăng ký. Nguồ
 
 | Khoản | Khi ra mắt | Ghi chú |
 | --- | --- | --- |
-| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc cần 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
+| VPS production, 4 vCPU / 8 GB (đủ cho 1.000 khách; 10.000 khách cùng lúc nên có 4 nhân thật, xem [6.2](#62-đo-mốc-1000-khách-trên-staging)) | 48 USD (DigitalOcean) hoặc 49,49 EUR chưa VAT (Hetzner Singapore) | Nhà cung cấp trong nước cũng được, và giảm bớt vấn đề chuyển dữ liệu ra nước ngoài ([7.2](#72-pháp-lý-và-kế-toán)) |
 | VPS staging, 2 vCPU / 4 GB | 24 USD hoặc 26,99 EUR | Tắt khi không dùng để tiết kiệm |
 | Cloudflare (DNS, Tunnel, WAF, cache, Turnstile) | 0 | Gói Free: 10 luật cache, 5 luật WAF, 1 luật giới hạn tần suất |
 | Cloudflare R2 | Khoảng 0 | Miễn phí 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng, không tính phí tải ra |
@@ -514,6 +514,11 @@ async def main() -> None:
 
 **Đạt khi** test trên đạt và `uv run python -m app.worker` chạy bình thường ở máy dev.
 
+**Cập nhật (24/12/2026): worker treo hay dừng không còn giữ ghế lại.** Trước đó một việc chờ mãi một máy chủ không trả lời thì không báo lỗi và không chạy lần nào nữa, còn file `/tmp/worker-alive` vẫn mới vì các việc khác cũng chạm vào nó.
+- Mỗi lượt chạy có hạn trong `run_every`: 5 phút, riêng gửi email và quét bù giao dịch là 1 giờ vì có thể chạy lâu thật. Quá hạn thì lượt đó bị bỏ và ghi lỗi, lượt sau chạy lại từ đầu. Đã thử với một kết nối Postgres chết ngầm (không gói tin nào đi qua, không báo ngắt): việc đó chạy lại được sau 3,4 giây với hạn 1 giây.
+- Có gì đó chặn cả tiến trình thì không hạn nào ở trên chạy được. Khi đó `faulthandler` in ra chỗ đang kẹt và cho worker thoát sau 60 giây, rồi Docker bật lại.
+- Ghế của lượt giữ quá hạn không đợi worker nữa: sơ đồ ghế hiện là còn trống, và `POST /holds` tự nhả các ghế được hỏi. Đo trên show 20.000 ghế: câu nhả ghế vẫn dưới 0,1 ms khi không có gì quá hạn, 0,5 ms khi 5.000 lượt giữ quá hạn; đọc trạng thái ghế từ 2,5 thành 2,8 ms. Viết kiểu `IN (SELECT ... LIMIT 1000)` thì Postgres đọc cả bảng `holds`, 6 ms mỗi lần giữ ghế.
+
 ### 1.5 Gửi mail an toàn
 
 🔴 🧪 · 0,25 ngày
@@ -572,6 +577,7 @@ Sửa ở `mailer.py` chứ không ở chỗ nhập tiêu đề, vì mọi email
 | --- | --- |
 | `sqlstate` bắt đầu bằng `22` (giá trị Postgres không lưu được) | 422 `VALIDATION_ERROR` |
 | Hết kết nối trong pool; `55P03` chờ khoá quá lâu; `57014` query quá lâu; `53300` Postgres hết kết nối | 503 `SERVICE_UNAVAILABLE`, kèm `Retry-After: 2` |
+| Từ 24/12/2026: Postgres đang tắt hoặc đang khởi động (`57P..`), không nối được hoặc mất kết nối (`08...`), không trả lời trong 15 giây | Cũng 503. Mỗi lỗi 503 của bảng này để lại một dòng `PostgreSQL is busy or away` kèm lý do trong log |
 | Còn lại | `raise exc`, để thành 500 và có traceback |
 
 3. `app/schemas.py`: `decode_cursor` bắt thêm `AttributeError`.
@@ -584,7 +590,7 @@ ALTER ROLE eventhub SET lock_timeout = '5s';
 ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 ```
 
-   60 giây ở dòng cuối là vì worker giữ transaction trong lúc gửi email. Migration cần lâu hơn thì tự đặt `SET statement_timeout = 0` trong file migration.
+   60 giây ở dòng cuối là vì worker giữ transaction trong lúc gửi email (từ 24/12/2026 không còn giữ, xem [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại)). Migration cần lâu hơn thì tự đặt `SET statement_timeout = 0` trong file migration.
 
 **Kiểm tra.**
 - [x] `test_bad_input_is_a_422_not_a_500`, với `city="\x00"` và với cursor có `i` là số.
@@ -593,6 +599,16 @@ ALTER ROLE eventhub SET idle_in_transaction_session_timeout = '60s';
 - [x] Ở dev: `docker compose exec postgres psql -U eventhub -c "SHOW statement_timeout"` trả `10s`.
 
 **Đạt khi** các test đạt, và `docs/api.md` mục 1.1 ghi 503 kèm `Retry-After`.
+
+**24/12/2026:** Postgres khởi động lại thì mọi request cần DB nhận 500, vì asyncpg báo lỗi mất kết nối theo bốn kiểu khác nhau và `app/errors.py` không biết kiểu nào. `statement_timeout` lại do chính Postgres tính, nên Postgres (hoặc mạng tới nó) **treo** thì không ai dừng câu query: request chờ, và giữ kết nối, cho tới khi hết treo. Nay `app/db.py` cho 5 giây để kết nối và 15 giây cho một câu query, lớn hơn 10 giây của Postgres và nhỏ hơn 30 giây của nginx. Đo ở máy dev, một process, mỗi bài một lượt (số request lỗi khác nhau vì Postgres mất 0,9 và 1,9 giây để khởi động lại):
+
+| | Trước | Sau |
+| --- | --- | --- |
+| Khởi động lại Postgres trong lúc có tải: request lỗi | 272, toàn bộ là 500 | 72, toàn bộ là 503 |
+| Postgres đứng hình 45 giây: request chờ lâu nhất | 45,5 giây (nginx cắt ở giây 30) | 17,5 giây |
+| Request tốt đầu tiên sau khi hết đứng hình | 1,0 giây | 0,5 giây |
+
+Test: `test_no_connection_to_the_database_is_a_503`, `test_a_query_cut_off_by_a_restart_is_a_503`, `test_a_connection_lost_between_two_queries_is_a_503`, `test_a_database_that_stops_answering_is_a_503`.
 
 ### 1.8 Nhật ký thao tác của admin
 
@@ -899,6 +915,7 @@ curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cac
 ```
 
    Lần hai phải có `cf-cache-status: HIT`.
+  - 24/12/2026: upload qua API trên staging và khởi động lại cả bốn API đạt, ảnh còn nguyên trong bucket. Chưa xem được từ ngoài: `media-staging.<domain>` không còn bản ghi DNS.
   - 19/12/2026: chưa có máy chủ staging, nên chạy `save_public` từ máy dev với token và bucket staging. Ảnh xem được qua tên miền riêng, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`; `delete_public` xoá được. Token staging nhận `AccessDenied` ở bucket production. Còn upload qua API khi có máy chủ.
 
 **Đạt khi** poster hiện đúng ở staging sau khi khởi động lại cả hai container API.
@@ -1164,6 +1181,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 | `GET /admin/orders/{id}` | **Đã làm.** Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
 | `POST /admin/orders/{id}/resend-tickets` | **Đã làm.** Tạo lại sự kiện `TicketsIssued`. Vé chưa phát xong thì 409, nếu không email sẽ không có vé nào |
 | `POST /orders/{id}/resend-tickets` | **Đã làm.** Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ cho mỗi đơn |
+| `POST /admin/orders/{id}/cancel` | **Đã làm (24/12/2026).** Huỷ một đơn `PAID` kèm ghi chú: xoá vé, mở bán lại ghế, đơn sang `NEEDS_REFUND` và khách nhận email số tiền được hoàn. Trước đó phải sửa thẳng trong database, hoặc huỷ cả show. Đơn có vé đã quét thì 409 |
 | `GET /admin/outbox?failed=true` | **Đã làm.** Sự kiện đã bỏ cuộc, kèm `last_error`. Luôn chỉ trả sự kiện đã bỏ cuộc, nên không cần truyền `failed` |
 | `POST /admin/outbox/{id}/retry` | **Đã làm.** Đặt lại `attempts = 0`, `failed_at = NULL` |
 
@@ -1172,6 +1190,7 @@ Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo ph
 **Kiểm tra.**
 - [x] Test từng endpoint: đúng kết quả, khách thường nhận 403. Hai endpoint tìm kiếm đã có test trong `tests/test_admin.py`.
 - [x] `EXPLAIN` câu tìm user dùng `ix_users_email_prefix`.
+- [x] Huỷ một đơn `PAID`: vé cũ quét ra 404, ghế bán lại được cho cả chính khách đó, số tiền hoàn đúng khi khách chuyển dư, chuyển hai lần hoặc được chấp nhận thiếu. Huỷ đúng lúc worker đang phát vé cho đơn đó thì không vé nào còn lại, ai tới trước cũng vậy (`test_a_cancelled_order_never_keeps_tickets_issued_at_that_moment`).
 - [ ] Diễn thử: cho một người khác đóng vai khách gọi tới, chỉ đọc mã `EVH...`. Bạn trả lời được "đơn đang ở đâu" trong 30 giây mà không mở `psql`.
 
 **Đạt khi** phép diễn thử đạt. #140 thành ✅ khi có thêm cảnh báo ([5.5](#55-cảnh-báo)).
@@ -1240,6 +1259,12 @@ app.add_middleware(
 
 **Đạt khi** test đạt, và hai điện thoại soát cùng lúc ở staging cho kết quả đúng.
 
+**Cập nhật (24/12/2026): khung giờ, người quét, hoàn tác.** Trước đó vé quét được ngay từ lúc mua, nên thử máy quét bằng vé thật là khách bị chặn ở cổng, và không biết ai đã quét.
+- Chỉ quét được từ 6 giờ trước tới 12 giờ sau giờ diễn. Ngoài khoảng đó: `valid: false` với `TOO_EARLY` hoặc `TOO_LATE`, vé vẫn chưa bị dùng. **Muốn thử máy quét trước ngày diễn** thì dùng một show thử có giờ diễn trong ngày.
+- Cột mới `tickets.checked_in_by`. Admin thấy email người quét ở `GET /admin/orders/{id}`. Migration thêm cột và khoá ngoại trong một câu lệnh, nên Postgres không đọc bảng `tickets`: 0,9 ms với 500.000 vé, so với 32 ms khi tách làm hai.
+- `POST /check-ins/undo` `{code}` cho chủ sự kiện. Nhân viên cổng không được dùng, vì ai hoàn tác được thì cho được hai người vào bằng một vé. Mỗi lần hoàn tác để lại một dòng trong `admin_actions` (`undo_check_in`).
+- Test: `test_the_gate_scans_from_6_hours_before_the_show_to_12_hours_after`, `test_a_scan_records_who_made_it_and_the_organizer_can_undo_it`.
+
 ### 3.12 Huỷ show và đổi giờ diễn
 
 🟡 · 3 ngày · sau 3.2, 3.8
@@ -1271,12 +1296,13 @@ app.add_middleware(
 **Kiểm tra.**
 - [x] Test huỷ show có đủ bốn loại đơn: mỗi đơn về đúng trạng thái, số email bằng số đơn cần hoàn.
 - [x] Test thanh toán tới đúng lúc đang huỷ: không có đơn nào kết thúc ở `PAID`. Bỏ khoá `FOR SHARE` trên show thì test hỏng 2/8 lần; có khoá, đạt 20/20.
-- [ ] Đo: huỷ show 5.000 đơn trên staging dưới 10 giây, không chạm `statement_timeout`.
-  - 18/12/2026, máy dev: 5.000 đơn `PAID` mất 93 ms cho cả transaction (đã rollback). Còn đo lại trên staging.
+- [x] Đo: huỷ show 5.000 đơn trên staging dưới 10 giây, không chạm `statement_timeout`.
+  - 18/12/2026, máy dev: 5.000 đơn `PAID` mất 93 ms cho cả transaction (đã rollback).
+  - 24/12/2026, staging: huỷ qua API một show của bài đo tải có 10.000 đơn `PAID` mất 0,33 giây, cả 10.000 đơn thành `NEEDS_REFUND`, `check.sql` toàn số 0.
 
 **Đạt khi** test đạt, `flows.md` và `requirements.md` (Quyết định 1) đã cập nhật.
 
-**Kết quả (18/12/2026).** Code, test và tài liệu xong; còn đo trên staging. Khác kế hoạch hai chỗ:
+**Kết quả (18/12/2026).** Code, test và tài liệu xong. Khác kế hoạch hai chỗ:
 - Email báo huỷ dùng lại sự kiện `MoneyToReturn` với lý do `SHOW_CANCELLED`, thay vì một sự kiện `ShowCancelled` mới: nội dung là "chúng tôi sẽ hoàn X đồng vì suất diễn đã bị huỷ", đúng như email đó đã nói. Số tiền là số khách đã chuyển, tối đa bằng tổng đơn, vì phần dư đã được báo riêng lúc đến (`OVERPAID`).
 - Để huỷ show và tiền tới không chen nhau, mọi đường thanh toán (`_lock_order`) khoá `FOR SHARE` dòng show trước khi khoá đơn. Thứ tự khoá luôn là show rồi đơn, nên không deadlock.
 
@@ -1501,8 +1527,8 @@ echo "$TAG" > .release
 **Kiểm tra.**
 - [x] `docker compose ps`: mọi dịch vụ `healthy` hoặc `running`.
 - [x] `docker compose exec nginx curl -s -H 'Host: api.<domain>' http://127.0.0.1/health/ready` trả `"status":"ok"`.
-- [ ] `time docker compose stop worker` dưới 2 giây.
-- [ ] `docker compose restart redis`, rồi poll hàng chờ: vị trí không mất.
+- [x] `time docker compose stop worker` dưới 2 giây.
+- [x] `docker compose restart redis`, rồi poll hàng chờ: vị trí không mất.
 - [x] `docker compose exec api_a touch /srv/x` báo lỗi "Read-only file system".
 - [x] `docker compose exec api_a printenv | grep -c TUNNEL` trả `0`.
 - [x] `docker compose exec postgres psql -U eventhub -Atc "SELECT usename, usesuper FROM pg_user"`: `eventhub_app` là `f`.
@@ -1515,7 +1541,7 @@ echo "$TAG" > .release
 - Sửa so với bản mẫu: healthcheck của Postgres hỏi qua TCP (`-h 127.0.0.1`), vì lúc tạo dữ liệu lần đầu, một Postgres tạm trả "sẵn sàng" qua socket rồi tắt đi. Image Alloy ghim `v1.22.1`, bản đã `validate`.
 - CI kiểm tra cú pháp `compose.prod.yml`. Dependabot theo dõi cả các image trong hai file compose và `ops/postgres`, trừ phiên bản lớn của Postgres: bản mới không đọc được dữ liệu của bản cũ.
 
-**Kết quả trên staging (21/12/2026).** Dựng bằng đúng các lệnh trên, cả 7 dịch vụ. Năm mục đã đánh dấu là đạt; còn đo thời gian dừng worker và thử khởi động lại Redis. Khởi động lại máy: cả cụm tự chạy lại trong khoảng một phút, `pgbackrest check` vẫn đạt.
+**Kết quả trên staging (21/12/2026).** Dựng bằng đúng các lệnh trên, cả 7 dịch vụ. Năm mục đã đánh dấu là đạt; hai mục còn lại đạt ngày 24/12/2026: worker dừng trong 0,2 giây (ba lần), Redis khởi động lại mất 0,7 giây và khách vẫn giữ số 600, chỉ một lượt poll nhận 503. Khởi động lại máy: cả cụm tự chạy lại trong khoảng một phút, `pgbackrest check` vẫn đạt.
 - Chạy `docker compose run --rm --no-deps api_a python -c "import app.config"` trước khi dựng: lệnh này báo ngay biến nào còn thiếu trong `.env.app`, chưa cần tới DB.
 - `.env` có `TAG=unused`, nên mọi lệnh `docker compose` gõ tay phải chạy sau `export TAG=$(cat .release)`. Thiếu dòng đó thì `docker compose up -d nginx` cố dựng lại API bằng image `:unused` và báo lỗi.
 - Thêm `COMPOSE_FILE=compose.prod.yml` vào `.env` để khỏi phải `export COMPOSE_FILE` mỗi lần.
@@ -1548,11 +1574,11 @@ n admin.<domain> /api/v1/admin/events    # 401
 n api.<domain> /metrics                  # 404
 ```
 
-Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Còn ba mục dưới đây.
+Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Trong ba mục dưới đây còn mục đầu.
 
 - [ ] Đăng nhập sai từ điện thoại dùng 4G, rồi `docker compose exec redis redis-cli --scan --pattern 'rl:login:ip*'`: thấy đúng IP công cộng của điện thoại, không phải `172.30.*`.
-- [ ] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
-- [ ] Sơ đồ ghế có `Content-Encoding: gzip` khi gửi `Accept-Encoding: gzip`. Bản thử: 138 KB còn 18 KB với 1.000 ghế.
+- [x] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
+- [x] Sơ đồ ghế có `Content-Encoding: gzip` khi gửi `Accept-Encoding: gzip`. Bản thử: 138 KB còn 18 KB với 1.000 ghế. Staging (24/12/2026): 3,43 MB còn 447 KB với 25.000 ghế.
 
 **Đạt khi** mọi điều trên đúng.
 
@@ -1782,7 +1808,8 @@ def upgrade() -> None:
 **Kiểm tra.**
 - [x] CI lùi toàn bộ migration về `base` rồi tiến lại (đã có ở 2.2).
 - [x] `test_migrations_give_up_on_a_lock_after_3_seconds`: mọi kết nối của migration có `lock_timeout = 3s`.
-- [ ] Trên staging, chạy bài k6 trong lúc migration thêm một index vào `orders`: p95 của `POST /orders` không đổi.
+- [x] Trên staging, chạy bài k6 trong lúc thêm một index vào `orders`: p95 của `POST /orders` không đổi.
+  - 24/12/2026: 98.000 đơn, 1.000 khách mỗi lượt. p95 là 14,5 ms trước, 14,4 ms trong, 14,5 ms sau. Chạy thẳng câu `CREATE INDEX CONCURRENTLY` thay vì qua Alembic; mỗi lần tạo mất 0,2 giây, 17 đơn tạo đúng lúc đó chậm nhất 12 ms.
 
 **Đạt khi** quy tắc đã ghi vào `data-model.md`, và hai migration index hiện có được ghi chú là chỉ an toàn khi bảng còn nhỏ.
 
@@ -1869,6 +1896,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 - Sau khi chắc chắn, xoá volume dự phòng của buổi diễn tập: `docker volume rm eventhub-prod_postgres_before_restore`.
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
+- **Cron tự chạy đêm 24/12/2026: đạt.** Bản `diff` lúc 02:00 mất 17 giây, DB 716 MB sau các loạt đo tải, thêm 152 MB trên R2. WAL: 167 file đã gửi, 0 lỗi. Đêm 22 và 23 không có bản nào, vì 02:00 máy đang tắt và cron không chạy bù. VPS chạy liên tục nên không gặp chuyện này.
 - Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Cần một cảnh báo khi bản sao lưu cũ quá một ngày ([5.5](#55-cảnh-báo)).
 
 ### 4.9 Xoay khoá
@@ -1920,8 +1948,9 @@ Mục đích: khi có sự cố, bạn biết **trước** khách, và tìm ra n
 
 **Kiểm tra.**
 - [x] `test_request_id_is_in_the_response_and_the_log`.
-- [ ] Trên staging: gọi một API, lấy `X-Request-ID`, tìm thấy đúng dòng đó ở cả log nginx lẫn log app.
-- [ ] `docker compose logs --since 1h | grep -iE '@gmail|eyJ'` không ra gì.
+- [x] Trên staging: gọi một API, lấy `X-Request-ID`, tìm thấy đúng dòng đó ở cả log nginx lẫn log app.
+- [x] `docker compose logs --since 1h | grep -iE '@gmail|eyJ'` không ra gì.
+  - Staging, 24/12/2026: tìm mọi địa chỉ email và token trong khoảng 395.000 dòng log của chín container, gồm cả loạt đo tải và năm request cố tình mang email, token: 0 dòng. Chưa gồm đăng ký thật, vì CAPTCHA chặn script.
 
 **Đạt khi** ba điều trên đúng.
 
@@ -1999,7 +2028,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 
    Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
-3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Vì vậy vẫn cần mục 2.
+3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Worker bị treo thì tự bỏ lượt chạy đó hoặc tự thoát ([1.4](#14-worker-mỗi-việc-một-vòng-lặp)). Worker không khởi động nổi thì chỉ mục 2 báo cho bạn biết.
 
 **Kiểm tra trên staging.**
 - [ ] `docker compose stop worker`: có cảnh báo trong 10 phút (#143).
@@ -2099,6 +2128,18 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 - `queue_joined` đếm cả người vào trước giờ mở bán, khi họ chưa có số. Test kiểm tra lúc phát số, mỗi người chỉ được đếm một lần. Số này còn tới khi khoá Redis của hàng chờ hết hạn, một ngày sau giờ diễn.
 - `daily_money.sql` giữ nguyên như phụ lục: tám outcome thanh toán hiện có đều nằm ở cột `for_orders` hoặc `to_look_at`. Đã chạy trên DB dev: mỗi ngày, hai cột cộng lại bằng `received`.
 - Đã thử ngược: bỏ kiểm tra chủ show, hoặc bỏ một trong hai tập người chờ trong Redis, thì test hỏng.
+
+**24/12/2026:** thêm index `holds (show_id)` và `orders (show_id)`. Trước đó phễu bán vé, huỷ show, đổi giờ show và xoá show nháp đều đọc mọi lượt giữ hoặc mọi đơn của mọi show, nên chậm dần mãi. Đo trên máy dev với 1,3 triệu lượt giữ và 0,9 triệu đơn, một show có 5.000 lượt giữ và 3.000 đơn:
+
+| Việc | Trước | Sau |
+| --- | --- | --- |
+| Phễu bán vé | 25 ms | 10 ms |
+| Huỷ show: chuyển đơn sang chờ hoàn tiền | 126 ms | 40 ms |
+| Tìm khách cần báo khi đổi giờ | 19 ms | 4 ms |
+| Organizer hỏi show đã có người mua chưa (show chưa bán) | 34 ms | 0,03 ms |
+| Xoá show nháp: hai lượt kiểm tra khoá ngoại | 64 ms | 0,06 ms |
+
+Giá phải trả: 16 khách mua liên tục cùng một show, mỗi lượt giữ, đặt và trả tiền tốn 1,74–1,76 ms trước và 1,78–1,86 ms sau. Migration tạo index bằng `CONCURRENTLY` mất 2,5 giây trong lúc vẫn đang bán, lượt mua chậm nhất lúc đó là 9 ms (`test_cancelling_a_show_reads_its_own_orders_and_holds_only`).
 
 ### Cổng 5
 
@@ -2279,7 +2320,14 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 - **Danh sách show** đếm lại 198.000 ghế của 22 show, có câu mất 1,2 giây, và chiếm hết kết nối DB: 470 lượt vào hàng nhận 503 trong một giây. Đã sửa (`9033f1b`); trên máy dev với 2 CPU, lỗi giảm từ 0,82% xuống 0,01%. Chưa đo trên staging.
 - **`uvloop` chỉ nhận một kết nối mới mỗi vòng lặp.** Khi API bận, kết nối nằm chờ trong kernel: 876 request chờ đủ 30 giây mà Python chưa thấy. Vẫn giữ `uvloop`: đổi sang vòng lặp chuẩn thì hết treo, nhưng lỗi trên 2 CPU tăng từ 0,05% lên 3,43%, và từ 0,01% lên 2,34% khi đã sửa `GET /shows`.
 - **100.000 người** là bài toán của lượt poll. `poll_after_ms` tối đa 10 giây, nên họ tạo 10.000 lượt mỗi giây, gấp bốn lần trần. Bốn API chạy hết CPU từ khi mới có khoảng 25.000 người vào. Sau đó k6 cũng dùng hết tám luồng của nó, nên số giây chờ ở bài này không chính xác; muốn đo đúng phải có máy riêng cho k6.
-- Còn lại: hai lượt nữa của bài 10.000 khách và đo lại bài 100.000 người với bản có đủ các sửa đổi; chỗ nghẽn 6, 7 và 8.
+- Còn lại: chỗ nghẽn 6, 7 và 8.
+
+**Đo lại trên staging, đêm 24/12/2026**, commit `305b7a4` (đủ các bản sửa), bốn API trên 8 luồng (4 nhân thật):
+- **10.000 khách tới trong 5 giây: đạt cả ba lượt.** Mỗi lượt 10.000 người có vé, 0 lỗi trên khoảng 203.000 request. Lượt tệ nhất: p95 giữ ghế 122 ms, tạo đơn 66 ms, webhook 73 ms, poll 154 ms, sơ đồ ghế 166 ms.
+- **Cùng bài đó trên 4 luồng (2 nhân thật): đạt, nhưng sát ngưỡng** (một lượt). 10.000 người có vé, 0 lỗi, p95 giữ ghế 407 ms, poll 496 ms; trước các bản sửa là 9.084 người và 2,2 giây. Vài khách vẫn chờ tới 20 giây.
+- **100.000 người chờ, thêm 2.000 người mua show khác: chưa đạt** (một lượt). Lỗi 0,69% (trước là 13,3%), 98,4% vào được hàng (trước là 86%), p95 poll trước giờ mở bán 4 ms, trong 30 giây đầu 4 giây. Nhóm mua: 1.616 người có vé, 1,36% lỗi, p95 giữ ghế 1,9 giây. Lần này k6 còn dư CPU.
+- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nghi do mỗi process chỉ được mở 1.024 file; chưa chứng minh.
+- `check.sql` toàn số 0, không container nào khởi động lại ở cả năm lượt.
 
 **Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
 - Người ở xa poll mỗi 60 giây thay vì 10 giây. Người gần tới lượt vẫn poll thường xuyên như cũ, vì nhịp là một nửa thời gian còn phải chờ. Đổi lại, người ở xa thấy vị trí của mình cập nhật chậm hơn.
@@ -2385,7 +2433,7 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | Điểm | Ở đâu | Khi nào làm, làm gì |
 | --- | --- | --- |
 | Mỗi email mở một kết nối SMTP mới | `app/mailer.py` | Khi `outbox_pending` không giảm kịp. Giữ kết nối và gửi nhiều email |
-| Worker giữ transaction trong lúc gửi mail | `process_outbox` | Khi thấy nhiều kết nối `idle in transaction`. Đánh dấu "đang gửi", commit, gửi, rồi đánh dấu xong |
+| ~~Worker giữ transaction trong lúc gửi mail~~ | `process_outbox` | **Đã làm 24/12/2026.** Lùi `next_attempt_at` 5 phút, commit, gửi, rồi đánh dấu xong. Worker chết giữa lúc gửi thì email được gửi lại sau 5 phút, cùng mã chống trùng (`test_no_email_is_sent_inside_a_transaction`, `test_an_email_whose_worker_died_while_sending_is_sent_again`) |
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
 | ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
@@ -2947,7 +2995,7 @@ print(asyncio.run(sweep_transfers(hours=48)), 'transfers recorded')"
 
 ### D.2 Worker ngừng chạy
 
-Hậu quả tăng dần: vé không được phát, ghế hết hạn không được nhả, đơn không được đối soát. Tiền vẫn được webhook ghi nhận bình thường.
+Hậu quả tăng dần: vé không được phát, đơn quá hạn không được đối soát nên ghế của chúng không được nhả. Ghế mới giữ mà chưa thanh toán vẫn bán lại được, và tiền vẫn được webhook ghi nhận bình thường.
 
 1. `docker compose logs --tail 100 worker`, rồi `docker compose restart worker`.
 2. Xem tồn đọng: `SELECT event_type, count(*), min(created_at) FROM outbox WHERE processed_at IS NULL GROUP BY 1`.
@@ -3034,6 +3082,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | `PENDING`, `amount_received` nhỏ hơn `total` | Còn thiếu. Nhờ khách chuyển nốt, cùng nội dung |
 | `PENDING`, chưa nhận gì | Ngân hàng chậm, hoặc webhook lỗi. Chờ đối soát, tối đa khoảng 12 phút |
 | `NEEDS_REFUND`, `NEEDS_REVIEW` | Giải thích lý do, xin tài khoản nhận hoàn tiền |
+| `PAID`, khách xin huỷ và bạn đồng ý | `POST /admin/orders/{id}/cancel`, chuyển khoản lại, rồi `refund`. Ghế mở bán lại ngay |
 | `EXPIRED`, chưa nhận gì | Tìm trong `GET /admin/payments`: có giao dịch `UNMATCHED` cùng số tiền không? Có thì `apply` vào đơn |
 
 2. Không tìm thấy ở đâu: xin ảnh chụp giao dịch, so **số tài khoản nhận**. Khách có thể đã chuyển nhầm nơi khác.
