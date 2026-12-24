@@ -7,7 +7,8 @@
 <body style="margin:0;padding:0;background:#f4f4f5">
 <div style="max-width:480px;margin:0 auto;padding:24px 16px;background:#ffffff;color:#18181b;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line-height:1.5">
 <p style="margin:0 0 24px;font-size:20px;font-weight:bold">EventHub</p>
-<p style="margin:0 0 16px">Chào {{ name }},</p>
+{# No name in mail to an address nobody has confirmed: whoever typed the address typed the name. #}
+<p style="margin:0 0 16px">Chào {{ name | default("bạn") }},</p>
 {% block body %}{% endblock %}
 </div>
 </body>

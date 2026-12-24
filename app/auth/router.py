@@ -33,6 +33,7 @@ from app.db import get_session, rate_limit, rate_limit_undo
 from app.errors import AppError, validation_error
 from app.mailer import render, send_email
 from app.models import Outbox, PasswordResetToken, User
+from app.schemas import PersonName
 
 router = APIRouter(tags=["auth"])
 
@@ -65,11 +66,11 @@ class TermsIn(BaseModel):
 class RegisterIn(TermsIn):
     email: EmailStr
     password: str = Password
-    full_name: str = Field(min_length=1, max_length=200)
+    full_name: PersonName
 
 
 class ProfileIn(BaseModel):
-    full_name: str = Field(min_length=1, max_length=200)
+    full_name: PersonName
 
 
 class UserOut(BaseModel):
@@ -223,7 +224,7 @@ async def email_verification(session: AsyncSession, event: Outbox) -> partial | 
     if user.email_verified_at is not None:
         return None
     link = f"{settings.frontend_url}/verify-email?token={verification_token(user.id, user.email)}"
-    mail = render("verify_email", name=user.full_name, link=link)
+    mail = render("verify_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, user.email, mail, idempotency_key=key)
@@ -330,7 +331,7 @@ async def email_password_reset(session: AsyncSession, event: Outbox) -> partial:
         )
     )
     link = f"{settings.frontend_url}/reset-password?token={token}"
-    mail = render("password_reset", name=user.full_name, link=link)
+    mail = render("password_reset", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, user.email, mail, idempotency_key=key)
@@ -508,7 +509,7 @@ async def email_change_link(session: AsyncSession, event: Outbox) -> partial:
     user = await session.get(User, uuid.UUID(payload["user_id"]))
     token = change_email_token(user.id, payload["old"], payload["new"], payload["asked"])
     link = f"{settings.frontend_url}/change-email?token={token}"
-    mail = render("change_email", name=user.full_name, link=link)
+    mail = render("change_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, payload["new"], mail, idempotency_key=key)

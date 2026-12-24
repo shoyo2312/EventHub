@@ -56,7 +56,7 @@ from app.models import (
     Venue,
 )
 from app.queue.router import queue_joined
-from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.schemas import LocalDatetime, Page, PersonName, decode_cursor, encode_cursor
 from app.storage import delete_public, save_public
 from app.ticketing.router import (
     RESEND_WINDOW,
@@ -235,7 +235,7 @@ class SeatIdsIn(BaseModel):
 class InvitationIn(BaseModel):
     seat_id: uuid.UUID
     email: EmailStr
-    full_name: str = Field(min_length=1, max_length=200)
+    full_name: PersonName
 
 
 class InvitationOut(TicketOut):

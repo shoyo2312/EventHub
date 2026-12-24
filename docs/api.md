@@ -267,7 +267,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "full_name": "Nguyễn Thị Lan" }
 ```
 
-`200` with the user, as `GET /me` returns it. Only the name can be changed here; the email has its own steps, below.
+`200` with the user, as `GET /me` returns it. Only the name can be changed here; the email has its own steps, below. A name, here, at registration and on an invitation, is one line of up to 200 characters: spaces and line breaks in a row become one space, and a link or a control character is `422 VALIDATION_ERROR`.
 
 ### `POST /me/email`
 

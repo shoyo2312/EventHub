@@ -848,6 +848,64 @@ async def test_users_correct_their_own_name(client, make_user):
     assert (await client.patch("/me", json={"full_name": "Lan"})).status_code == 401
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bạn trúng thưởng, mở https://evil.example/x",
+        "Xem www.evil.example",
+        "Lan evil.com/qua-tang",
+        "Lan\x00",
+        "Lan \u202egnp.exe",  # turns the text after it around
+        " \n ",
+    ],
+)
+async def test_a_name_is_not_a_message(client, make_user, name):
+    _, h = await make_user()
+    r = await client.patch("/me", json={"full_name": name}, headers=h)
+    assert r.status_code == 422
+    assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", "full_name"]
+    body = {"email": "x@example.com", "password": PASSWORD, "full_name": name} | TERMS
+    assert (await client.post("/auth/register", json=body)).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("  Nguyễn\r\n\tThị\u00a0 Lan ", "Nguyễn Thị Lan"),
+        ("TS.BS.Trần Văn A", "TS.BS.Trần Văn A"),
+        ("J.R.R. O'Neil-Smith", "J.R.R. O'Neil-Smith"),
+        ("Nguye\u0302\u0303n Lan", "Nguye\u0302\u0303n Lan"),  # accents as macOS types them
+    ],
+)
+async def test_real_names_are_kept_on_one_line(client, make_user, typed, kept):
+    _, h = await make_user()
+    r = await client.patch("/me", json={"full_name": typed}, headers=h)
+    assert (r.status_code, r.json().get("full_name")) == (200, kept)
+
+
+async def test_mail_to_an_unconfirmed_address_carries_nothing_the_sender_wrote(
+    client, make_user, monkeypatch
+):
+    """Anyone can register with, or change to, a stranger's address: the mail that goes there must
+    not be a way to send that stranger a text of one's own from our domain."""
+    sent = []
+    monkeypatch.setattr(auth_router, "send_email", lambda to, mail, **_: sent.append(mail))
+    text = "GỌI NGAY 0900 000 000"
+    body = {"email": "stranger@example.com", "password": PASSWORD, "full_name": text} | TERMS
+    assert (await client.post("/auth/register", json=body)).status_code == 201
+    r = await _login(client, "stranger@example.com", PASSWORD)
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    change = {"email": "another@example.com", "current_password": PASSWORD}
+    assert (await client.post("/me/email", json=change, headers=h)).status_code == 202
+    reset = {"email": "stranger@example.com"}
+    assert (await client.post("/auth/password-reset/request", json=reset)).status_code == 202
+
+    assert await worker.send_emails() == 3
+    assert len({mail.subject for mail in sent}) == 3
+    for mail in sent:
+        assert text not in mail.text + mail.html, mail.subject
+
+
 # ---------- consent to the terms (3.6) ----------
 
 
