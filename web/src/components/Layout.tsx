@@ -12,10 +12,10 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, body, explain } from '../api/client'
-import { useMe } from '../lib/hooks'
+import { siteConfig, useMe } from '../lib/hooks'
+import { isOutdated, reload } from '../lib/outdated'
 import { setToken, useToken } from '../lib/session'
-
-export const TERMS_VERSION: string = import.meta.env.VITE_TERMS_VERSION ?? 'dev'
+import { Loading } from './ui'
 
 export function Layout() {
   return (
@@ -150,7 +150,10 @@ function AccountNotices() {
     onSuccess: () => setSent(true),
   })
   const accept = useMutation({
-    mutationFn: () => body(api.POST('/api/v1/me/terms', { body: { terms_version: TERMS_VERSION } })),
+    mutationFn: async () => {
+      const { terms_version } = await client.fetchQuery(siteConfig)
+      return body(api.POST('/api/v1/me/terms', { body: { terms_version } }))
+    },
     onSuccess: refresh,
   })
   if (!me) return null
@@ -244,9 +247,16 @@ export const NotFound = () => (
 )
 
 export function Crashed() {
-  console.error(useRouteError())
+  const error = useRouteError()
+  const [outdated] = useState(isOutdated)
+  useEffect(() => {
+    if (outdated) reload()
+    else console.error(error)
+  }, [outdated, error])
+  if (outdated) return <Loading label="Đang tải bản mới của trang…" />
   return (
     <div className="page py-24 text-center">
+      <title>Trang gặp lỗi | EventHub</title>
       <h1 className="text-3xl font-bold">Trang gặp lỗi</h1>
       <p className="mt-3 text-muted">Đơn hàng và vé của bạn không bị ảnh hưởng.</p>
       <button className="btn btn-primary mt-8" onClick={() => location.reload()}>

@@ -23,6 +23,8 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 | A refused ticket stays on the screen until someone taps "Quét vé tiếp"; a valid one makes way for the next | Staff must not miss a refusal while the queue moves | `Gate.tsx` |
 | Without a network nobody is let in: the gate shows "Chưa kiểm tra được" | Two gates that cannot reach the server would both accept the same ticket | Needs an offline list of tickets in the backend |
 | Only organizers see "Hoàn tác lượt quét" | It lets a second person in with the same ticket, and the backend allows only them | |
+| The site has no settings of its own. It calls the API at its own address and asks it for the terms version and the bot check's key | One build for staging and production, no CORS, and what is tested is what gets deployed | `siteConfig` in `hooks.ts` |
+| A page opened before a deploy reloads itself once when it needs a part that is gone | The files of the old version are no longer on the server | `outdated.ts` |
 | Admin pages are part of this site, and open only at the `admin.` address | One thing to build and host. The API for admins stays hidden from the customers' address | `src/pages/admin/` |
 | Marking an order as refunded sends no money. The admin sends it at the bank first, ticks a box and writes the bank's transaction number | The backend cannot send money, and the customer is told it is on its way | `Orders.tsx` |
 | What cannot be undone (cancelling a show or an order) needs a reason and a ticked box; the rest needs a second tap or a note | A slip there costs customers their tickets | `NoteAction` in `parts.tsx` |
@@ -38,4 +40,4 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
 - The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
   Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
-- Hosting, a Content-Security-Policy, error reports, and browser tests in CI.
+- Error reports, and browser tests in CI.

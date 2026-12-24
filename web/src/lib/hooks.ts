@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, body } from '../api/client'
 import { useToken } from './session'
@@ -12,6 +12,13 @@ export function useMe() {
     enabled: !!token,
   })
 }
+
+/** What staging and production have different: the terms in force, and the key of the bot check. */
+export const siteConfig = queryOptions({
+  queryKey: ['config'],
+  queryFn: () => body(api.GET('/api/v1/config')),
+  staleTime: 60_000,
+})
 
 /**
  * `cache: 'no-store'` is for the organizer's pages: browsers may show customers a copy up to half a

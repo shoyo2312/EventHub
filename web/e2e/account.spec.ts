@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { call, mailedLink, newCustomer, newEmail, PASSWORD } from './world'
+import { expect, test } from './test'
+import { call, mailedLink, newCustomer, newEmail, newOrganizer, PASSWORD } from './world'
 
 test('a forgotten password is reset from the emailed link', async ({ page }) => {
   const { email } = await newCustomer()
@@ -71,4 +71,42 @@ test('an expired session goes to the login page and comes back', async ({ page }
   await page.getByRole('button', { name: 'Đăng nhập' }).click()
   await expect(page).toHaveURL(/\/orders$/)
   await expect(page.getByText('Bạn chưa có đơn hàng nào')).toBeVisible()
+})
+
+test('the bot check runs under the content policy, and the form waits for it', async ({ page }) => {
+  // Cloudflare's own key for tests, which always passes. This backend does not check the answer.
+  await page.route('**/api/v1/config', (r) =>
+    r.fulfill({ json: { terms_version: 'dev', turnstile_site_key: '1x00000000000000000000AA' } }),
+  )
+  const submit = page.getByRole('button', { name: 'Tạo tài khoản' })
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', async (r) => {
+    await held
+    await r.continue()
+  })
+  await page.goto('/register')
+  await expect(submit).toBeDisabled()
+  release()
+  await expect(submit).toBeEnabled({ timeout: 20_000 })
+})
+
+test('a page opened before a deploy reloads itself once when a part of it is gone', async ({ page }) => {
+  const { token } = await newOrganizer()
+  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
+  await page.goto('/')
+  const open = async () => {
+    await page.getByRole('button', { name: 'Ban tổ chức' }).or(page.locator('summary')).first().click()
+    await page.getByRole('link', { name: 'Ban tổ chức' }).click()
+  }
+  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }), { times: 1 })
+  await open()
+  await expect(page.getByRole('heading', { name: 'Sự kiện của tôi' })).toBeVisible()
+  await expect(page).toHaveURL(/\/organizer$/)
+
+  // Gone for good: says so, and does not reload for ever.
+  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }))
+  await page.goto('/')
+  await open()
+  await expect(page.getByRole('heading', { name: 'Trang gặp lỗi' })).toBeVisible()
 })

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './test'
 import { approve, buy, call, newCustomer, newEmail, newEvent, newOrganizer, newVenue } from './world'
 
 const signIn = async (page: Page, path: string, token: string) => {

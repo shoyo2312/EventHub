@@ -1385,6 +1385,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site Config
+         * @description The settings the website's registration page needs. None of them is a secret.
+         */
+        get: operations["site_config_api_v1_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -2465,6 +2485,13 @@ export interface components {
             queue_enabled?: boolean | null;
             /** Sale Starts At */
             sale_starts_at?: string | null;
+        };
+        /** SiteConfig */
+        SiteConfig: {
+            /** Terms Version */
+            terms_version: string;
+            /** Turnstile Site Key */
+            turnstile_site_key: string | null;
         };
         /** StaffIn */
         StaffIn: {
@@ -5214,6 +5241,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    site_config_api_v1_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteConfig"];
                 };
             };
         };

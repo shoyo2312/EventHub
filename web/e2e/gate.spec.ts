@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type Page } from './test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -75,24 +75,28 @@ async function film(page: Page, buyer: string, file: string) {
     Buffer.concat([Buffer.from('FRAME\n'), luma, Buffer.alloc((W * H) / 2, 128)])
   const nothing = frame(Buffer.alloc(W * H, 90))
   const frames: Buffer[] = []
+  const lab = await page.context().newPage() // blank: the site's policy allows no `data:` picture
   for (const i of [0, 1]) {
     await page.getByRole('button', { name: 'Hiện mã QR' }).nth(i).click()
-    const pixels = await page.getByRole('dialog').getByRole('img').evaluate(
-      async (svg, [w, h]) => {
+    const qr = await page.getByRole('dialog').getByRole('img').evaluate((svg) => {
+      const copy = svg.cloneNode(true) as SVGElement
+      copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+      return copy.outerHTML
+    })
+    const pixels = await lab.evaluate(
+      async ([svg, w, h]) => {
         const image = new Image()
-        const source = svg.cloneNode(true) as SVGElement
-        source.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-        image.src = `data:image/svg+xml,${encodeURIComponent(source.outerHTML)}`
+        image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`
         await image.decode()
-        const canvas = new OffscreenCanvas(w!, h!)
+        const canvas = new OffscreenCanvas(w, h)
         const context = canvas.getContext('2d')!
         context.fillStyle = '#777'
-        context.fillRect(0, 0, w!, h!)
+        context.fillRect(0, 0, w, h)
         context.drawImage(image, 80, 80, 320, 320)
-        const { data } = context.getImageData(0, 0, w!, h!)
-        return Array.from({ length: w! * h! }, (_, p) => data[p * 4]!)
+        const { data } = context.getImageData(0, 0, w, h)
+        return Array.from({ length: w * h }, (_, p) => data[p * 4]!)
       },
-      [W, H],
+      [qr, W, H] as const,
     )
     await page.keyboard.press('Escape')
     frames.push(...Array(20).fill(frame(Buffer.from(pixels))), ...Array(40).fill(nothing))
