@@ -130,6 +130,9 @@ services:
     command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
     volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/eventhub/templates
+      FRONTEND_URL: ${FRONTEND_URL:-} # the website, whose admin pages the admin host shows
     networks: [app]
     depends_on: [api_a, api_b, api_c, api_d]
 

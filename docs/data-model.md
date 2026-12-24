@@ -120,6 +120,8 @@ UNIQUE (`venue_id`, `section`, `row_label`, `number`).
 | `status` | `text` | NOT NULL, CHECK in (`DRAFT`, `PENDING_REVIEW`, `PUBLISHED`, `REJECTED`) | US-03, US-04 |
 | `reject_reason` | `text` | NULL | Required when `status = 'REJECTED'` |
 | `poster_url` | `text` | NULL | Object storage URL, the file itself is not in the database (US-05) |
+| `seat_map_url` | `text` | NULL | The organizer's picture of the stage and its sections, stored like the poster |
+| `genre` | `text` | NOT NULL, default `'OTHER'`, CHECK in (`MUSIC`, `FAN_MEETING`, `THEATER`, `SPORTS`, `COMMUNITY`, `OTHER`) | The tabs of the website's home page |
 | `published_at` | `timestamptz` | NULL | |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 

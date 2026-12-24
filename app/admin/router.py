@@ -226,7 +226,7 @@ async def edit_event(
         raise invalid_state("The organizer can still edit this event.")
     after = body.model_dump(exclude_none=True)
     if not after:
-        raise validation_error("Give a title or a description.")
+        raise validation_error("Give a title, a description or a genre.")
     audit("edit_event", event_id, before={f: getattr(event, f) for f in after}, after=after)
     for field, value in after.items():
         setattr(event, field, value)
@@ -475,6 +475,15 @@ async def find_users(
     # other email index and test every user.
     by_email = text("lower(users.email) USING ~<~")
     return list(await session.scalars(select(User).where(starts).order_by(by_email).limit(20)))
+
+
+@router.get("/users/{user_id}", response_model=UserOut)
+async def user_detail(user_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> User:
+    """Who an `organizer_id` or an `admin_id` is."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise not_found("User")
+    return user
 
 
 # ---------- flagged orders and payments (US-22) ----------

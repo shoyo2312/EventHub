@@ -17,7 +17,6 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
-from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Request
@@ -67,9 +66,7 @@ class PaymentOut(BaseModel):
     account_number: str
     account_name: str
     transfer_content: str
-    # The text of the QR; the frontend draws it. Unlike qr_url, no other service is involved.
-    qr_content: str | None
-    qr_url: str
+    qr_content: str | None  # the text of the QR; the frontend draws it
     expires_at: LocalDatetime
 
 
@@ -174,12 +171,6 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
         expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
         account = settings.bank_account_number
         due = order.total - received  # after a partial transfer, only the rest is asked for
-        qr = {
-            "acc": account,
-            "bank": settings.bank_code,
-            "amount": due,
-            "des": order.payment_reference,
-        }
         payment = PaymentOut(
             reference=order.payment_reference,
             amount=due,
@@ -190,7 +181,6 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
             qr_content=vietqr(settings.bank_bin, account, due, order.payment_reference)
             if settings.bank_bin
             else None,
-            qr_url=f"https://vietqr.app/img?{urlencode(qr)}",
             expires_at=expires_at,
         )
     return OrderOut(

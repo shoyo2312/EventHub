@@ -1,0 +1,6 @@
+# Filled in from FRONTEND_URL when the container starts, then included by nginx.conf. Empty, or not
+# an address: the admin host shows no pages.
+map "${FRONTEND_URL}" $website {
+    default "";
+    "~^(?<site>https?://[^/]+)/?$" $site;
+}
