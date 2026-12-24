@@ -44,7 +44,10 @@ secret here. See `.env.example`.
 |---|---|
 | `VITE_API_URL` | Address of the backend, without `/api/v1` |
 | `VITE_TERMS_VERSION` | Must equal the backend's `TERMS_VERSION`, or nobody can register |
-| `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile. Empty: no bot check, for development only |
+| `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile, in `.env.staging` and `.env.production`. Empty: no bot check, for development only |
+
+`npm run build` makes the production site, `npm run build -- --mode staging` the staging one. The
+Turnstile widget must list the site's host name in Cloudflare, or nobody can register (error 110200).
 
 The backend must list this site's address in `CORS_ORIGINS` and `FRONTEND_URL`.
 

@@ -4,5 +4,7 @@ dist
 .env.*
 !.env.example
 !.env.development
+!.env.staging
+!.env.production
 test-results
 playwright-report
