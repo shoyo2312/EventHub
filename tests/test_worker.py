@@ -318,7 +318,7 @@ async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, mo
                 ),
                 {"archived": archived, "failed": failed},
             )
-            backup, _, redis = (await worker._running_out(session)).values()
+            backup, _, _, redis = (await worker._running_out(session)).values()
             return [backup, redis]
 
     assert await seen() == [False, False]  # no backup set up, as in development
@@ -332,6 +332,21 @@ async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, mo
 
     monkeypatch.setattr(worker.redis_client, "info", info)
     assert await seen() == [False, True]
+
+
+async def test_a_backup_that_was_not_made_last_night_is_noticed():
+    ask = str(worker._BACKUP_IS_OLD)
+    # This server archives nothing: turned around, it answers as one that does.
+    archiving = ask.replace("= 'on'", "= 'off'")
+    made = "(SELECT now() - interval '%d hours' AS modification, 'x.backup' AS name) AS files"
+    cases = {
+        ask: False,  # no backup to wait for, as in development
+        archiving: True,  # there has never been one
+        archiving.replace("pg_ls_waldir()", made % 25): False,
+        archiving.replace("pg_ls_waldir()", made % 27): True,
+    }
+    async with SessionLocal() as session:
+        assert [await session.scalar(text(case)) for case in cases] == list(cases.values())
 
 
 async def test_seats_waiting_for_their_tickets_raise_no_alarm(

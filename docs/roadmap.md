@@ -1960,7 +1960,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
 - **Cron tự chạy đêm 24/12/2026: đạt.** Bản `diff` lúc 02:00 mất 17 giây, DB 716 MB sau các loạt đo tải, thêm 152 MB trên R2. WAL: 167 file đã gửi, 0 lỗi. Đêm 22 và 23 không có bản nào, vì 02:00 máy đang tắt và cron không chạy bù. VPS chạy liên tục nên không gặp chuyện này.
-- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. WAL không lên được R2 thì worker báo ([5.5](#55-cảnh-báo)); còn thiếu cảnh báo khi bản sao lưu cũ quá một ngày. Khi đó dữ liệu vẫn còn đủ (bản cũ cộng WAL), chỉ khôi phục lâu hơn.
+- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Vì vậy worker báo thay ([5.5](#55-cảnh-báo)): WAL không lên được R2, hoặc bản sao lưu gần nhất cũ quá 26 giờ.
 - **Dung lượng.** R2 miễn phí 10 GB cho cả tài khoản, rồi tính tiền. Lúc 21:59 ngày 24/12/2026, kho sao lưu của staging chiếm 1,01 GB: WAL 0,85 GB, bản sao lưu 0,17 GB; ảnh chỉ 0,2 MB. Gần hết là WAL của các loạt đo tải, tự xoá sau 4 tới 5 tuần cùng bản đầy đủ cũ nhất; một ngày vắng thêm khoảng 16 MB. Vì vậy đo tải thì đo ở máy dev, trên staging chỉ đo khi cần. Đo lại trên máy chủ:
 
 ```bash
@@ -2189,9 +2189,11 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
 | 🟡 | WAL không tới được kho sao lưu | Trong 10 phút. Worker báo qua Sentry, không cần Grafana | Chạy `pgbackrest check`, xem lại token R2. WAL nằm lại trên đĩa của máy chủ cho tới khi đầy |
-| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
+| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc chưa có bản nào. Worker báo qua Sentry, không cần Grafana | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
 
 **Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, và chỉ báo một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
+
+**Đã làm ngày 25/12/2026: sao lưu cũ.** PostgreSQL giữ file lịch sử của bản sao lưu gần nhất (`*.backup`) trong `pg_wal` cho tới khi có bản sau, nên worker chỉ cần hỏi PostgreSQL giờ của file đó, không cần quyền gì trên máy chủ. Trên staging giờ này khớp `pgbackrest info` tới từng giây. Migration `9a4f0c6d21be` cho role của app gọi `pg_ls_waldir()`: hàm này chỉ liệt kê tên, cỡ và giờ của file, không đọc được nội dung.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.

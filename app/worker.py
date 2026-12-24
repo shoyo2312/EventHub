@@ -110,6 +110,15 @@ _BACKUP_FAILS = text(
 )
 
 
+# PostgreSQL keeps the history file of its last backup until the next one ends. One is made every
+# night. Without archiving there is no backup to wait for, as in development.
+_BACKUP_IS_OLD = text("""
+    SELECT current_setting('archive_mode') = 'on'
+       AND coalesce(max(modification), '-infinity') < now() - interval '26 hours'
+    FROM pg_ls_waldir() WHERE name LIKE '%.backup'
+""")
+
+
 async def _running_out(session: AsyncSession) -> dict[str, bool]:
     disk = shutil.disk_usage("/")  # the server's own disk, from inside a container too
     memory = await redis_client.info("memory")
@@ -117,6 +126,9 @@ async def _running_out(session: AsyncSession) -> dict[str, bool]:
     return {
         "PostgreSQL cannot send its changes to the backup: roadmap 4.8": bool(
             await session.scalar(_BACKUP_FAILS)
+        ),
+        "The last backup is more than 26 hours old: roadmap 4.8": bool(
+            await session.scalar(_BACKUP_IS_OLD)
         ),
         "Less than 20% of the server's disk is free: roadmap 5.5": disk.free < 0.2 * disk.total,
         "Redis is over 70% full: roadmap D.8": 0 < 0.7 * limit < memory["used_memory"],
