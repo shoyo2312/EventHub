@@ -14,6 +14,7 @@ import {
 import { api, body, explain } from '../api/client'
 import { siteConfig, useMe, useSignOut } from '../lib/hooks'
 import { isPartMissing, reload, reloadIn } from '../lib/outdated'
+import { report } from '../lib/report'
 import { useToken } from '../lib/session'
 import { Loading } from './ui'
 
@@ -244,7 +245,10 @@ export function Crashed() {
   const error = useRouteError()
   const [wait, setWait] = useState(reloadIn)
   const [offline, setOffline] = useState(() => isPartMissing() && !navigator.onLine)
-  useEffect(() => console.error(error), [error])
+  useEffect(() => {
+    console.error(error)
+    report(error)
+  }, [error])
   useEffect(() => {
     if (wait === undefined) return
     const id = setTimeout(

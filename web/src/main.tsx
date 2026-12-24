@@ -1,6 +1,6 @@
 import './fonts.css'
 import './styles.css'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate } from 'react-router'
@@ -8,10 +8,17 @@ import { RouterProvider } from 'react-router/dom'
 import { retry, retryDelay } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
 import { Loading } from './components/ui'
+import { report } from './lib/report'
 import { EventPage } from './pages/Event'
 import { Home } from './pages/Home'
 
+window.addEventListener('error', (e) => report(e.error))
+window.addEventListener('unhandledrejection', (e) => report(e.reason))
+
 const queryClient = new QueryClient({
+  // A mistake of ours while loading or sending is shown as "something went wrong", and is not thrown.
+  queryCache: new QueryCache({ onError: report }),
+  mutationCache: new MutationCache({ onError: report }),
   defaultOptions: {
     queries: {
       staleTime: 10_000,

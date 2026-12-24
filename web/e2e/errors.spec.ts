@@ -54,12 +54,31 @@ test('without a network a page not loaded yet says so, and opens when it is back
   await expect(opened(page)).toBeVisible()
 })
 
-test('a page that breaks leaves the rest of the site around it', async ({ page }) => {
-  const event = await newEvent({ title: 'Hỏng trang' })
-  await page.route(`**/api/v1/events/${event.id}`, (r) => r.fulfill({ json: { shows: null } }))
-  await page.goto(`/events/${event.id}`)
-  await expect(page.getByRole('heading', { name: 'Trang gặp lỗi' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Tải lại trang' })).toBeVisible()
-  await home(page).click()
-  await expect(page.getByLabel('Đến ngày')).toBeVisible()
+test.describe('a page that breaks', () => {
+  test.use({ breaks: true })
+
+  test('leaves the rest of the site around it, and tells the server once', async ({ page }) => {
+    const event = await newEvent({ title: 'Hỏng trang' })
+    const told: unknown[] = []
+    await page.route('**/api/v1/page-errors', (r) => {
+      told.push(r.request().postDataJSON())
+      return r.fulfill({ status: 204 })
+    })
+    await page.route(`**/api/v1/events/${event.id}`, (r) => r.fulfill({ json: { shows: null } }))
+    await page.goto(`/events/${event.id}?show=secret#secret`)
+    const broken = page.getByRole('heading', { name: 'Trang gặp lỗi' })
+    await expect(broken).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Tải lại trang' })).toBeVisible()
+    await home(page).click()
+    await expect(page.getByLabel('Đến ngày')).toBeVisible()
+    await page.goBack() // breaks again in the same way
+    await expect(broken).toBeVisible()
+    expect(told).toEqual([
+      {
+        message: expect.stringContaining('null'),
+        page: `/events/${event.id}`,
+        where: expect.stringMatching(/^at .*\/assets\/index-[\w-]+\.js:\d+:\d+\)?$/),
+      },
+    ])
+  })
 })
