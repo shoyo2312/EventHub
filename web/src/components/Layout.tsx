@@ -12,7 +12,7 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, body, explain } from '../api/client'
-import { siteConfig, useLanding, useMe, useSignOut } from '../lib/hooks'
+import { signOut, siteConfig, useLanding, useMe } from '../lib/hooks'
 import { isPartMissing, reload, reloadIn } from '../lib/outdated'
 import { report } from '../lib/report'
 import { useToken } from '../lib/session'
@@ -79,7 +79,6 @@ function Header() {
 function Menu() {
   const token = useToken()
   const { data: me } = useMe()
-  const signOut = useSignOut()
   const { pathname } = useLocation()
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
