@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 
+import httpx
 from prometheus_client import start_http_server
 from sentry_sdk.crons import monitor
 from sqlalchemy import delete, func, select, text
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import observability
 from app.admin.router import FLAGGED_ORDERS, FLAGGED_PAYMENTS
 from app.booking.router import EXPIRE_BATCH, expire_holds
+from app.config import settings
 from app.db import SessionLocal, redis_client
 from app.models import Order, Outbox, PasswordResetToken, PaymentEvent
 from app.payments.router import reconcile_payments, sweep_transfers
@@ -110,6 +112,26 @@ _BACKUP_FAILS = text(
 )
 
 
+# PostgreSQL keeps the history file of its last backup until the next one ends. One is made every
+# night. Without archiving there is no backup to wait for, as in development.
+_BACKUP_IS_OLD = text("""
+    SELECT current_setting('archive_mode') = 'on'
+       AND coalesce(max(modification), '-infinity') < now() - interval '26 hours'
+    FROM pg_ls_waldir() WHERE name LIKE '%.backup'
+""")
+
+
+async def _website_is_down() -> bool:
+    """The check from outside (roadmap 5.3) asks the API, which goes on without the website."""
+    if settings.app_env != "production":
+        return False  # no nginx there
+    try:
+        async with httpx.AsyncClient(timeout=5) as http:
+            return (await http.get("http://nginx/")).status_code != 200
+    except httpx.HTTPError:
+        return True
+
+
 async def _running_out(session: AsyncSession) -> dict[str, bool]:
     disk = shutil.disk_usage("/")  # the server's own disk, from inside a container too
     memory = await redis_client.info("memory")
@@ -118,7 +140,11 @@ async def _running_out(session: AsyncSession) -> dict[str, bool]:
         "PostgreSQL cannot send its changes to the backup: roadmap 4.8": bool(
             await session.scalar(_BACKUP_FAILS)
         ),
+        "The last backup is more than 26 hours old: roadmap 4.8": bool(
+            await session.scalar(_BACKUP_IS_OLD)
+        ),
         "Less than 20% of the server's disk is free: roadmap 5.5": disk.free < 0.2 * disk.total,
+        "The website does not open: roadmap D.11": await _website_is_down(),
         "Redis is over 70% full: roadmap D.8": 0 < 0.7 * limit < memory["used_memory"],
     }
 

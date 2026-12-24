@@ -99,6 +99,7 @@ Every error uses the same body:
 | POST | `/me/password` | Any user | |
 | POST | `/me/terms` | Any user | |
 | GET | `/config` | Public | |
+| POST | `/page-errors` | Public | |
 | GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
@@ -327,6 +328,16 @@ What the website cannot know when it is built, because staging and production di
 ```
 
 `terms_version` is the version `POST /auth/register` and `POST /me/terms` accept. `turnstile_site_key` is the CAPTCHA widget's public key, `null` when this server has none. Sent with `Cache-Control: public, max-age=60`.
+
+### `POST /page-errors`
+
+The website sends this when a page breaks in someone's browser. Nobody else would tell us: the error goes to the log, and from there to Sentry.
+
+```json
+{ "message": "x is undefined", "page": "/events/0190...", "where": "at Buy (index-BwMam7GY.js:1:2)" }
+```
+
+`204`. `page` is a path without its query, because the links in our emails carry a token there; with a query it is `422`. `message` and `where` hold at most 300 characters. At most 10 an hour from one address and 50 a day in all, then `429 RATE_LIMITED`: anyone can send these, and Sentry takes 5,000 errors a month.
 
 ### `GET /shows` (US-01)
 
@@ -616,7 +627,7 @@ Before on-sale time `position` is left out, since numbers are not drawn yet, and
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }
 ```
 
-Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Polls need no database: while PostgreSQL is too busy to answer, they go on with the show as last read. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
+Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Polls need no database: while PostgreSQL is too busy to answer, they go on with the show as last read. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back. Once the organizer turns the waiting room off and the show is on sale, everyone still waiting is `ADMITTED` at their next poll: newcomers go straight to the seats then.
 
 `404` if the token is not the caller's, or the queue was lost (join again).
 

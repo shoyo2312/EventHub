@@ -102,6 +102,28 @@ async def test_early_joiners_are_shuffled_at_on_sale_time(client, make_user, que
     assert numbers != list(range(1, 31))  # fails by chance once in 30! runs
 
 
+async def test_nobody_keeps_waiting_once_the_waiting_room_is_turned_off(
+    client, make_user, queued, monkeypatch
+):
+    """Newcomers go straight to the seats then, so those who waited must not be behind them."""
+    monkeypatch.setattr(settings, "queue_admit_per_second", 1)
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 0)
+    on_sale = datetime.now(UTC) + timedelta(hours=1)
+    await _set_show(queued, sale_starts_at=on_sale)
+    _, early = await make_user()
+    early_token = (await _join(client, early, queued))["queue_token"]
+    await _set_show(queued, queue_enabled=False)
+    assert (await _status(client, early, early_token))["status"] == "WAITING"  # not on sale yet
+
+    await _set_show(queued, queue_enabled=True, sale_starts_at=datetime.now(UTC))
+    _, late = await make_user()
+    late_token = (await _join(client, late, queued))["queue_token"]
+    assert (await _status(client, late, late_token))["status"] == "WAITING"
+    await _set_show(queued, queue_enabled=False)
+    for headers, token in ((early, early_token), (late, late_token)):
+        assert (await _status(client, headers, token))["status"] == "ADMITTED"
+
+
 async def test_admitted_at_a_fixed_rate_then_can_hold(client, make_user, queued, monkeypatch):
     monkeypatch.setattr(settings, "queue_admit_per_second", 1)
     a_user, a = await make_user()

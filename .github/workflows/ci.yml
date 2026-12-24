@@ -139,6 +139,10 @@ jobs:
             grep -q '<div id="root">' page
             grep -q 'property="og:title"' page # filled in by nginx
           done
+          at tickets / | grep -q 'rel="preload" as="fetch" crossorigin href="/api/v1/shows?limit=24"'
+          test "$(at tickets '/?q=x' | grep -c preload)" = 0 # another list than the first
+          at tickets /robots.txt | grep -qx 'Sitemap: https://tickets.example.com/sitemap.xml'
+          test "$(status tickets /sitemap.xml)" = 503 # passed on to the API
           at tickets / -D - -o /dev/null | grep -i '^content-security-policy: .*script-src .self. https://challenges.cloudflare.com;.* img-src .self. https://media.example.com;'
           script=$(at tickets / | grep -oE '/assets/[^"]+\.js' | head -1)
           at tickets "$script" -D - -o /dev/null -H 'Accept-Encoding: gzip' > headers
