@@ -12,7 +12,7 @@ from functools import partial
 import segno
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +42,7 @@ from app.models import (
     User,
     Venue,
 )
-from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.schemas import LocalDatetime, Page, paginate
 
 # Then the event stays in the outbox with failed_at set (dead letter). With the backoff below,
 # 15 attempts span about 4 hours: long enough to ride out a mail provider's outage.
@@ -504,12 +504,10 @@ async def my_orders(
         .join(Event, Event.id == Show.event_id)
         .join(Venue, Venue.id == Show.venue_id)
         .where(Order.user_id == user.id)
-        .order_by(Order.created_at.desc(), Order.id.desc())
-        .limit(limit + 1)
     )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Order.created_at, Order.id) < tuple_(*decode_cursor(cursor)))
-    rows = (await session.execute(stmt)).all()
+    rows, next_cursor = await paginate(
+        session, stmt, Order.created_at, cursor, limit, newest_first=True
+    )
     items = [
         MyOrderOut(
             id=order.id,
@@ -524,10 +522,9 @@ async def my_orders(
             created_at=order.created_at,
             paid_at=order.paid_at,
         )
-        for order, show, title, venue in rows[:limit]
+        for order, show, title, venue in rows
     ]
-    last = rows[limit - 1][0] if len(rows) > limit else None
-    return Page(items=items, next_cursor=last and encode_cursor(last.created_at, last.id))
+    return Page(items=items, next_cursor=next_cursor)
 
 
 @router.get("/me/tickets", response_model=Page[MyTicketOut])
@@ -549,12 +546,10 @@ async def my_tickets(
             Order.user_id == user.id,
             or_(Order.status == "PAID", Show.cancelled_at.is_not(None)),
         )
-        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-        .limit(limit + 1)
     )
-    if cursor is not None:
-        stmt = stmt.where(tuple_(Ticket.created_at, Ticket.id) < tuple_(*decode_cursor(cursor)))
-    rows = (await session.execute(stmt)).all()
+    rows, next_cursor = await paginate(
+        session, stmt, Ticket.created_at, cursor, limit, newest_first=True
+    )
     items = [
         MyTicketOut(
             **_ticket_fields(ticket, seat, category),
@@ -565,10 +560,9 @@ async def my_tickets(
             event_title=title,
             venue_name=venue,
         )
-        for ticket, seat, category, starts_at, cancelled_at, title, venue in rows[:limit]
+        for ticket, seat, category, starts_at, cancelled_at, title, venue in rows
     ]
-    last = rows[limit - 1][0] if len(rows) > limit else None
-    return Page(items=items, next_cursor=last and encode_cursor(last.created_at, last.id))
+    return Page(items=items, next_cursor=next_cursor)
 
 
 @router.post("/orders/{order_id}/resend-tickets", status_code=202)

@@ -118,6 +118,18 @@ async def lock_customer_show(session: AsyncSession, user_id: uuid.UUID, show_id:
     )
 
 
+async def tickets_taken(session: AsyncSession, user_id: uuid.UUID, show_id: uuid.UUID) -> int:
+    """What counts toward TICKET_LIMIT: seats being held, being paid for, and bought. Only to be
+    trusted under lock_customer_show."""
+    return await session.scalar(
+        select(func.coalesce(func.sum(Hold.qty), 0)).where(
+            Hold.user_id == user_id,
+            Hold.show_id == show_id,
+            Hold.status.in_(("HELD", "PAYING", "CONFIRMED")),
+        )
+    )
+
+
 async def _hold_out(session: AsyncSession, hold: Hold) -> HoldOut:
     rows = (
         await session.execute(
@@ -272,14 +284,7 @@ async def create_hold(
         )
     await _limit_unpaid_holds(session, user.id, show.id)
 
-    taken = await session.scalar(
-        select(func.coalesce(func.sum(Hold.qty), 0)).where(
-            Hold.user_id == user.id,
-            Hold.show_id == show.id,
-            Hold.status.in_(("HELD", "PAYING", "CONFIRMED")),
-        )
-    )
-    remaining = max(TICKET_LIMIT - taken, 0)
+    remaining = max(TICKET_LIMIT - await tickets_taken(session, user.id, show.id), 0)
     if len(body.seat_ids) > remaining:
         raise AppError(
             422,
