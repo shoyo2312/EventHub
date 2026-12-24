@@ -2076,7 +2076,7 @@ Hai điểm đã kiểm chứng bằng cách chạy SDK 3.0.2 với bộ thu gi�
 - Mặc định, `log.exception()` **không** tạo báo cáo nào. Mọi lỗi của worker sẽ im lặng.
 - Mặc định, báo cáo có IP của khách và giá trị mọi biến cục bộ. Với cấu hình trên thì không còn.
 
-Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng.
+Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng. Một lần ngừng dịch vụ cũng không: mỗi tiến trình báo một lỗi giống hệt nhiều nhất 15 phút một lần (`REPEAT_AFTER`), còn log giữ đủ. Trước 25/12/2026, đo ở máy dev: PostgreSQL ngừng thì worker báo khoảng 9.500 lỗi mỗi giờ; máy chủ mail ngừng với 300 email đang chờ thì 1.500 lỗi trong phút đầu. Hết hạn mức là không còn cảnh báo nào tới tháng sau (`test_an_outage_does_not_use_up_a_months_reports`). Vì vậy số lần trong Sentry không phải số khách gặp lỗi; muốn biết thì đếm trong log.
 
 **Kiểm tra trên staging.**
 - [x] Đổi `SEPAY_API_TOKEN` thành giá trị sai và chờ 10 phút: có báo cáo từ worker. Ngày 21/12/2026: `HTTPStatusError`, SePay trả 401.

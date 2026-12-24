@@ -108,6 +108,28 @@ def alert(logger: logging.Logger, message: str, *args) -> None:
         logger.error(message, *args)
 
 
+# The free plan takes 5,000 errors a month. Without PostgreSQL the worker logs 9,500 an hour, and
+# every email waiting for a mail server that is away logs 15. Once they are used up, no alert comes
+# until the next month, not even for wrong sales data. The log still has every error.
+REPEAT_AFTER = 15 * 60  # seconds, in each process
+_reported_at: dict[object, float] = {}
+
+
+def _not_lately(event: dict, _hint: dict) -> dict | None:
+    """Drops the report of an error whose like was reported a short while ago: the same kind, from
+    the same line of ours, or the same message where there is no exception."""
+    like: object = (event.get("logentry") or {}).get("formatted")
+    for error in (event.get("exception") or {}).get("values", [])[-1:]:
+        frames = (error.get("stacktrace") or {}).get("frames", [])
+        ours = [(f.get("filename"), f.get("lineno")) for f in frames if f.get("in_app")]
+        like = (error.get("type"), *ours[-1:])
+    now = time.monotonic()
+    if now - _reported_at.get(like, -REPEAT_AFTER) < REPEAT_AFTER:
+        return None
+    _reported_at[like] = now
+    return event
+
+
 def start_sentry(**options) -> None:
     """Reports every log line at ERROR or above, with its traceback (roadmap 5.2). Customer
     mistakes (4xx) are not errors, so they never use up the monthly quota."""
@@ -118,6 +140,7 @@ def start_sentry(**options) -> None:
         traces_sample_rate=settings.sentry_traces_sample_rate,
         # SDK 3 reports log.exception() only if asked, and the worker reports errors that way.
         integrations=[LoggingIntegration(event_level=logging.ERROR)],
+        before_send=_not_lately,
         # The defaults send client addresses, request headers, bodies and query strings, SQL
         # parameters and local variables: here passwords, tokens, emails and names.
         data_collection={
