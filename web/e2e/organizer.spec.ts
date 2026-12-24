@@ -139,7 +139,7 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await expect(page.getByLabel('Mô tả')).toHaveCount(0) // shown as text until there is an answer
 })
 
-test('a show is deleted only after a second click', async ({ page }) => {
+test('a show is deleted only after a second click', async ({ page, context }) => {
   const event = await newEvent({ title: 'Xoá suất', days: [150, 151], rejected: 'Thừa suất' })
   await signIn(page, `/organizer/events/${event.id}/shows/${event.showId}?tab=settings`, event.organizer)
   const shows = async () =>
@@ -152,6 +152,8 @@ test('a show is deleted only after a second click', async ({ page }) => {
       if (document.body.innerText.includes('Không tìm thấy')) document.body.dataset.lost = ''
     }).observe(document.body, { childList: true, subtree: true }),
   )
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 8 }) // a slow phone
   await page.getByRole('button', { name: 'Xoá suất diễn' }).click()
   await expect(page).toHaveURL(new RegExp(`/organizer/events/${event.id}$`))
   await expect(page.getByRole('link', { name: 'Quản lý' })).toHaveCount(1)

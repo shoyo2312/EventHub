@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { api, ApiError, body, explain, fieldError, type Schemas } from '../../api/client'
 import { ConfirmButton, Failure, Field, Notice, Submit } from '../../components/ui'
@@ -40,15 +41,24 @@ export function Settings({ event, show }: { event: Event; show: Show }) {
   const remove = useMutation({
     mutationFn: () =>
       api.DELETE('/api/v1/shows/{show_id}', { params: { path: { show_id: show.id } } }),
-    onSuccess: async () => {
-      // First away from here: without its show, this page is "not found".
-      await navigate(`/organizer/events/${event.id}`, { replace: true })
-      client.setQueryData<Event>(
-        ['event', event.id],
-        (old) => old && { ...old, shows: old.shows.filter((s) => s.id !== show.id) },
-      )
+    onSuccess: () => {
+      removed.current = true
+      return navigate(`/organizer/events/${event.id}`, { replace: true })
     },
   })
+  // Only once this page is gone: without its show it is "not found", which a slow phone would show
+  // until the next page is ready.
+  const removed = useRef(false)
+  useEffect(
+    () => () => {
+      if (removed.current)
+        client.setQueryData<Event>(
+          ['event', event.id],
+          (old) => old && { ...old, shows: old.shows.filter((s) => s.id !== show.id) },
+        )
+    },
+    [client, event.id, show.id],
+  )
   if (show.cancelled_at) return <p className="text-muted">Suất diễn đã huỷ không sửa được nữa.</p>
   return (
     <div className="max-w-2xl space-y-6">
