@@ -38,6 +38,18 @@ services:
   api_c: *api
   api_d: *api
 
+  web: # the website's files (web/), behind nginx
+    image: ghcr.io/${IMAGE_OWNER:?}/eventhub:web-${TAG:?}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    # The only address pictures may come from, as in .env.app. Not set: any https address.
+    environment: { MEDIA_BASE_URL: "${MEDIA_BASE_URL:-https:}" }
+    networks: [app]
+
   worker:
     <<: *app
     command: [python, -m, app.worker]
@@ -130,11 +142,8 @@ services:
     command: [nginx, -c, /etc/nginx/eventhub/nginx.conf, -g, "daemon off;"]
     # The directory, not the file: git replaces files, and a mounted file would stay the old one.
     volumes: ["./ops/nginx:/etc/nginx/eventhub:ro"]
-    environment:
-      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/eventhub/templates
-      FRONTEND_URL: ${FRONTEND_URL:-} # the website, whose admin pages the admin host shows
     networks: [app]
-    depends_on: [api_a, api_b, api_c, api_d]
+    depends_on: [api_a, api_b, api_c, api_d, web]
 
   cloudflared: # the only way in; the server opens no port for the web
     image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
