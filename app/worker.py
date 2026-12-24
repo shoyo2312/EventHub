@@ -109,16 +109,17 @@ async def measure() -> int:
     return 0
 
 
-# A worker that died or hangs cannot report it: Sentry raises an alert after three check-ins in a
-# row are missing or failed (roadmap 5.3). The free plan has one monitor; reconciliation matters
-# most. Without SENTRY_DSN nothing is sent.
+# A worker that died or hangs cannot report it: Sentry raises an alert after two check-ins in a row
+# are missing or failed. That is 3 to 5 minutes after it stopped, and the email took 4 more on
+# staging (roadmap 5.3). The free plan has one monitor; reconciliation matters most. Without
+# SENTRY_DSN nothing is sent.
 _HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
-        "checkin_margin": 2,  # minutes: a dead worker is reported after 5 to 7 (at 3: 8 to 10)
+        "checkin_margin": 2,  # minutes
         "max_runtime": 5,
-        "failure_issue_threshold": 3,
+        "failure_issue_threshold": 2,
     },
 )
 

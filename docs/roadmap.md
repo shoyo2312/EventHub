@@ -190,9 +190,9 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
 - [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · code và test xong, project Sentry đã tạo và staging đã cấu hình; còn thử ba mục ở staging
-- [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · nhịp tim của đối soát xong (code và test); còn tạo Uptime Monitor và thử hai cảnh báo ở staging
+- [ ] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · cả hai cảnh báo đã tới email ở staging; cảnh báo worker mất hơn 12 phút, đã rút ngắn, còn thử lại sau lần deploy tới
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
-- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · cảnh báo dữ liệu bán vé sai qua Sentry xong (code và test); còn đặt các cảnh báo và gây thử từng sự cố ở staging
+- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · cảnh báo API và worker đã kêu thật ở staging; còn gây thử "lỗi mới" và "dữ liệu bán vé sai"
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong; còn kiểm tra sau bài k6 1.000 khách và đối chiếu một ngày ở staging
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
@@ -2018,7 +2018,7 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 **Vì sao.** Máy chủ chết thì nó không tự báo được.
 
 **Cách làm.**
-1. **Uptime:** Sentry → Uptime Monitor (gói miễn phí có 1): `https://api.<domain>/health/ready`, mỗi phút.
+1. **Uptime:** Sentry → Uptime Monitor (gói miễn phí có 1): `https://api.<domain>/health/ready`, mỗi phút. Ở staging phải dùng `/health/live`: đường dẫn kia nằm sau Cloudflare Access, nên monitor chỉ thấy trang đăng nhập và luôn báo xanh. Có production thì chuyển monitor này sang đó.
 2. **Nhịp tim của worker:** Sentry → Cron Monitor (gói miễn phí có 1). Gắn vào việc quan trọng nhất là đối soát. **Đã làm** (21/12/2026) trong `app/worker.py`, ở chỗ khai báo lịch 60 giây của nó trong `JOBS`, chứ không gắn vào hàm, để test gọi thẳng `reconcile_payments()` không gửi nhịp nào:
 
 ```python
@@ -2026,19 +2026,22 @@ _HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
-        "checkin_margin": 2, "max_runtime": 5, "failure_issue_threshold": 3,
+        "checkin_margin": 2, "max_runtime": 5, "failure_issue_threshold": 2,
     },
 )
 JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 ```
 
-   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Sentry chỉ ghi một nhịp lỡ sau `checkin_margin` phút, nên worker ngừng thì 5 tới 7 phút sau mới đủ 3 nhịp lỡ. Ban đầu đặt 3 phút, thành 8 tới 10 phút, sát mốc 10 phút ở dưới (sửa ngày 24/12/2026). Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
+   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 2 lần liên tiếp cũng thành cảnh báo. Sentry chỉ ghi một nhịp lỡ sau `checkin_margin` phút, nên worker ngừng thì 3 tới 5 phút sau mới đủ 2 nhịp lỡ, rồi email mất thêm tới 4 phút. Ban đầu đặt 3 phút và 3 nhịp, thành 8 tới 10 phút chưa kể email (sửa ngày 24/12/2026). Đừng rút thêm: khi SePay treo, một lượt đối soát chờ tới 2 phút (`SEPAY_PATIENCE`) mà worker vẫn khoẻ. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
 3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Worker bị treo thì tự bỏ lượt chạy đó hoặc tự thoát ([1.4](#14-worker-mỗi-việc-một-vòng-lặp)). Worker không khởi động nổi thì chỉ mục 2 báo cho bạn biết.
+4. **Cảnh báo:** Sentry → Monitors → Alerts, cho mọi issue của project, khi có issue mới **và** khi issue cũ tái phát (`A resolved issue regresses`). Sentry gộp mọi lần worker ngừng vào một issue, nên thiếu vế sau thì chỉ lần đầu có email. Luật mặc định của Sentry không có vế này.
 
 **Kiểm tra trên staging.**
-- [ ] `docker compose stop worker`: có cảnh báo trong 10 phút (#143).
-- [ ] `docker compose stop cloudflared`: có cảnh báo trong 5 phút.
+- [ ] `docker compose stop worker`: có cảnh báo trong 10 phút (#143). Ngày 24/12/2026, với 3 phút và 3 nhịp như cũ: dừng lúc 11:18:21, Sentry nhận ra lúc 11:27:00, email tới lúc 11:31. Cảnh báo chạy nhưng chậm; đã rút ngắn như ở mục 2, thử lại sau lần deploy tới.
+- [x] `docker compose stop cloudflared`: có cảnh báo trong 5 phút. Ngày 24/12/2026: dừng lúc 10:59:45, email tới lúc 11:03.
+
+Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút rồi mới gửi, và bỏ những issue đã hết lỗi trong lúc đó: lần thử đầu, worker chạy lại 46 giây sau khi Sentry nhận ra, và không có email nào.
 
 **Đạt khi** cả hai cảnh báo tới điện thoại.
 
@@ -2091,7 +2094,7 @@ JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 | | Cảnh báo | Điều kiện | Làm gì |
 | --- | --- | --- | --- |
 | 🔴 | API không trả lời | Uptime hỏng 3 lần liên tiếp | [D.1](#d1-api-không-trả-lời) |
-| 🔴 | Đối soát ngừng chạy | Cron Monitor lỡ 3 nhịp | [D.2](#d2-worker-ngừng-chạy) |
+| 🔴 | Đối soát ngừng chạy | Cron Monitor lỡ 2 nhịp | [D.2](#d2-worker-ngừng-chạy) |
 | 🔴 | Lỗi mới | Sentry: lỗi lần đầu xuất hiện | Đọc báo cáo |
 | 🔴 | Dữ liệu bán vé sai | `sales_invariant_violations > 0`, trừ dòng `outbox events given up on` (đã có cảnh báo email tồn đọng). Không cần Grafana: worker ghi `log.error` khi một dòng tăng lên, và Sentry báo như một lỗi mới | [D.5](#d5-dữ-liệu-bán-vé-sai). **Dừng bán** |
 | 🟡 | Nhiều lỗi 5xx | Trên 1% trong 5 phút | [D.1](#d1-api-không-trả-lời) |
