@@ -117,7 +117,9 @@ jobs:
           test "$(status -X POST "localhost:2375/containers/$id/exec")" = 403
       - name: nginx starts with its config and hides the internal paths
         run: |
+          # As the website, an address where nothing answers: what is passed on to it gets a 503.
           docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
+            -e NGINX_ENVSUBST_TEMPLATE_DIR=/etc/nginx/eventhub/templates -e FRONTEND_URL=http://127.0.0.1:81/ \
             "$(grep -oE 'nginx:[^ ]+@sha256:[0-9a-f]+' compose.prod.yml)" nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
           status() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.example.com' "localhost:8080$1"; }
           curl -s --retry 5 --retry-all-errors -H 'Host: api.example.com' localhost:8080/metrics
@@ -125,6 +127,12 @@ jobs:
             test "$(status $path)" = 404
           done
           test "$(status /health/live)" = 503 # passed on to the API, which is not running here
+          # The admin host: the API and, read-only, the website. No other host name shows the website.
+          admin() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.example.com' "$@"; }
+          test "$(admin localhost:8080/admin/orders)" = 503
+          test "$(admin -X POST localhost:8080/admin/orders)" = 403
+          test "$(admin localhost:8080/api/v1/admin/events)" = 503
+          docker logs nginx 2>&1 | grep -q 'upstream: "http://127.0.0.1:81/admin/orders"'
           # nginx made that 503 itself: a browser may read when to retry and the request ID.
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)
           grep -qi '^access-control-expose-headers: retry-after, x-request-id' <<< "$headers"
