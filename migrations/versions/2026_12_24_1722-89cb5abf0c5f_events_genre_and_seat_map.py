@@ -1,7 +1,7 @@
 """events genre and seat map
 
 Revision ID: 89cb5abf0c5f
-Revises: 9c4f2ab7d1e6
+Revises: f8754100da74
 Create Date: 2026-12-24 17:22:16.951916
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '89cb5abf0c5f'
-down_revision: Union[str, Sequence[str], None] = '9c4f2ab7d1e6'
+down_revision: Union[str, Sequence[str], None] = 'f8754100da74'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

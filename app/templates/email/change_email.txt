@@ -1,5 +1,5 @@
 {% set subject = "Xác nhận email mới EventHub" %}
-Chào {{ name }},
+Chào bạn,
 
 Có yêu cầu đổi email của tài khoản EventHub sang địa chỉ này. Mở link dưới đây trong vòng 24 giờ để xác nhận:
 {{ link }}

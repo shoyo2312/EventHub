@@ -1,9 +1,11 @@
 """Admin: event review (US-04), venues (US-03), roles (US-06), flagged payments (US-22), and
 finding out what happened to an order (roadmap 3.9)."""
 
+import logging
 import uuid
 from typing import Literal
 
+import sentry_sdk
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, tuple_, update
@@ -62,6 +64,7 @@ from app.ticketing.router import (
 # One object, so an endpoint that also asks for the admin reuses the router's check.
 admin_only = require_role("admin")
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_only)])
+log = logging.getLogger(__name__)
 
 
 class Audit:
@@ -454,6 +457,10 @@ async def set_role(
         raise invalid_state("This user must verify their email before they get this role.")
     audit("set_role", user_id, role=body.role)
     await session.commit()
+    if body.role == "admin":
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = [uuid.uuid4().hex]  # its own issue: only a new one sends an alert
+            log.error("User %s was made an admin by %s. Not you? Take it back", user_id, admin.id)
     return user
 
 

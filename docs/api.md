@@ -69,7 +69,7 @@ Every error uses the same body:
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
 | 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
-| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. An IPv6 /64 counts as one address |
+| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. The same goes for an address that sends more than 4 posters at the same time. An IPv6 /64 counts as one address |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, a query or lock wait runs out of time, or the database cannot be reached, it comes with `Retry-After: 2`. From nginx, when no copy of the API answers in time, it comes with 6 to 14 seconds. Wait that long before trying again |
@@ -193,11 +193,11 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 { "email": "lan@example.com", "password": "correct horse battery", "full_name": "Nguyễn Thị Lan", "terms_version": "2026-12" }
 ```
 
-- Password: at least 10 characters.
+- Password: at least 10 characters, not digits only, and not one of the 100,000 most used passwords. Otherwise `422 VALIDATION_ERROR`, with `password` in `details.fields`. The same goes for `new_password` below; a password chosen before this rule still signs in.
 - `terms_version`: the version of the terms and privacy policy the form showed. Send it only once the customer has ticked the box, which must start unticked. If it is missing or is not the server's `TERMS_VERSION`: `422 VALIDATION_ERROR`, with `terms_version` in `details.fields`, and the page should reload the terms. The version and the time are stored as proof of consent. Checked before the CAPTCHA, whose token therefore stays usable.
 - Header `Captcha-Token`: the token of a Cloudflare Turnstile widget with action `register`, on a page of `FRONTEND_URL`'s host. Without it: `403 CAPTCHA_FAILED`. When Cloudflare cannot be asked: `503 CAPTCHA_UNAVAILABLE`, and nobody can register until it answers. Not checked while `TURNSTILE_SECRET_KEY` is empty, which only development allows.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
-- In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email?token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
+- In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email#token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
 - `429 RATE_LIMITED` after 30 registrations per hour from one IP, whatever the outcome.
 
 ### `POST /auth/token` (US-06)
@@ -228,7 +228,7 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 { "email": "lan@example.com" }
 ```
 
-`202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password?token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
+`202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password#token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
 
 Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-reset`. A refused token does not count against the email's limit.
 
@@ -240,7 +240,7 @@ Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-res
 { "token": "x9F2...", "new_password": "a new long password" }
 ```
 
-`204` on success, and every device is signed out. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used, or if the password was changed or every device signed out since the link was sent.
+`204` on success, and every device is signed out. The account's address is told that the password changed, unless it was never verified or emails to it bounce. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used, or if the password was changed or every device signed out since the link was sent.
 
 ### `POST /auth/verify-email`
 
@@ -268,7 +268,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "full_name": "Nguyễn Thị Lan" }
 ```
 
-`200` with the user, as `GET /me` returns it. Only the name can be changed here; the email has its own steps, below.
+`200` with the user, as `GET /me` returns it. Only the name can be changed here; the email has its own steps, below. A name, here, at registration and on an invitation, is one line of up to 200 characters: spaces and line breaks in a row become one space, and a link or a control character is `422 VALIDATION_ERROR`.
 
 ### `POST /me/email`
 
@@ -276,7 +276,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "email": "lan.new@example.com", "current_password": "correct horse battery" }
 ```
 
-`202`. Emails a link to the **new** address, `{FRONTEND_URL}/change-email?token=...`, valid for 24 hours. Nothing changes until it is opened, so a mistyped address costs nothing: ask again. It works for an account whose first email was never verified, or bounces.
+`202`. Emails a link to the **new** address, `{FRONTEND_URL}/change-email#token=...`, valid for 24 hours. Nothing changes until it is opened, so a mistyped address costs nothing: ask again. It works for an account whose first email was never verified, or bounces.
 
 `422 WRONG_PASSWORD`. `409 EMAIL_TAKEN` if another account has the address, `422 VALIDATION_ERROR` if it is the current one. `429 RATE_LIMITED` after 5 in an hour, wrong passwords included.
 
@@ -300,7 +300,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "current_password": "the old password", "new_password": "a new long password" }
 ```
 
-`200` with a new token, as `POST /auth/token` returns. Every other device is signed out; this one keeps working with the new token. `422 WRONG_PASSWORD` if `current_password` is wrong. `429 RATE_LIMITED` after 10 attempts in 15 minutes.
+`200` with a new token, as `POST /auth/token` returns. Every other device is signed out; this one keeps working with the new token. The account's address is told, as after a reset. `422 WRONG_PASSWORD` if `current_password` is wrong. `429 RATE_LIMITED` after 10 attempts in 15 minutes.
 
 ### `PATCH /admin/users/{user_id}` (Admin)
 
@@ -308,7 +308,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "role": "organizer" }
 ```
 
-Only a user who verified their email can become organizer or admin, otherwise `409 INVALID_STATE`: whoever registered an address first may not be its owner. Going back to `customer` asks nothing.
+Only a user who verified their email can become organizer or admin, otherwise `409 INVALID_STATE`: whoever registered an address first may not be its owner. Going back to `customer` asks nothing. Every admin role given is logged as an error, so that Sentry sends an alert.
 
 An admin cannot remove their own admin role (`409 INVALID_STATE`), so only another admin can, and there is always one left. Of two admins removing each other's role at once, one succeeds and the other gets `403 FORBIDDEN`.
 

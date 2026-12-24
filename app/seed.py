@@ -4,7 +4,9 @@ import argparse
 import asyncio
 import getpass
 
-from app.auth.security import hash_password
+from pydantic import TypeAdapter, ValidationError
+
+from app.auth.security import NewPassword, hash_password
 from app.db import SessionLocal, engine
 from app.models import User
 
@@ -32,8 +34,10 @@ def main() -> None:
     args = parser.parse_args()
 
     password = getpass.getpass("Password (10+ characters): ")
-    if len(password) < 10:
-        raise SystemExit("Password must be at least 10 characters.")
+    try:
+        TypeAdapter(NewPassword).validate_python(password)
+    except ValidationError as e:
+        raise SystemExit(f"Password refused: {e.errors()[0]['msg']}") from None
     asyncio.run(create_admin(args.email, password, args.name))
     print(f"Admin {args.email} created.")
 

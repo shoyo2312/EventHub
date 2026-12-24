@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import (
     DUMMY_HASH,
+    NewPassword,
     create_access_token,
     get_current_user,
     hash_password,
@@ -33,11 +34,13 @@ from app.db import get_session, rate_limit, rate_limit_undo
 from app.errors import AppError, validation_error
 from app.mailer import render, send_email
 from app.models import Outbox, PasswordResetToken, User
+from app.schemas import PersonName
 
 router = APIRouter(tags=["auth"])
 
+# Links in emails carry their token after the #: a browser never sends that part to a server, so it
+# is in no log and no Referer header.
 RESET_TOKEN_TTL = timedelta(minutes=30)
-Password = Field(min_length=10, max_length=128)
 
 # US-32. The limits per IP are loose because mobile carriers and campuses put many customers
 # behind one address; successful logins are not counted for the same reason.
@@ -64,12 +67,12 @@ class TermsIn(BaseModel):
 
 class RegisterIn(TermsIn):
     email: EmailStr
-    password: str = Password
-    full_name: str = Field(min_length=1, max_length=200)
+    password: NewPassword
+    full_name: PersonName
 
 
 class ProfileIn(BaseModel):
-    full_name: str = Field(min_length=1, max_length=200)
+    full_name: PersonName
 
 
 class UserOut(BaseModel):
@@ -98,7 +101,7 @@ class ResetRequestIn(BaseModel):
 
 class ResetConfirmIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
-    new_password: str = Password
+    new_password: NewPassword
 
 
 class VerifyEmailIn(BaseModel):
@@ -112,7 +115,7 @@ class EmailChangeIn(BaseModel):
 
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(max_length=128)
-    new_password: str = Password
+    new_password: NewPassword
 
 
 def _token_hash(token: str) -> str:
@@ -222,8 +225,8 @@ async def email_verification(session: AsyncSession, event: Outbox) -> partial | 
     user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     if user.email_verified_at is not None:
         return None
-    link = f"{settings.frontend_url}/verify-email?token={verification_token(user.id, user.email)}"
-    mail = render("verify_email", name=user.full_name, link=link)
+    link = f"{settings.frontend_url}/verify-email#token={verification_token(user.id, user.email)}"
+    mail = render("verify_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, user.email, mail, idempotency_key=key)
@@ -329,8 +332,8 @@ async def email_password_reset(session: AsyncSession, event: Outbox) -> partial:
             expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
         )
     )
-    link = f"{settings.frontend_url}/reset-password?token={token}"
-    mail = render("password_reset", name=user.full_name, link=link)
+    link = f"{settings.frontend_url}/reset-password#token={token}"
+    mail = render("password_reset", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, user.email, mail, idempotency_key=key)
@@ -359,25 +362,46 @@ async def confirm_password_reset(
     new_hash = await in_hash_thread(hash_password, body.new_password)
     # A password change or a sign-out everywhere ends older links, as it ends access tokens (#17).
     # Checked by the UPDATE itself, so one that happens during the slow hash counts too.
-    user_id = await session.scalar(
+    user = await session.scalar(
         update(User)
         .where(
             User.id == link.user_id,
             or_(User.tokens_valid_after.is_(None), User.tokens_valid_after <= link.created_at),
         )
         .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
-        .returning(User.id)
+        .returning(User)
     )
-    if user_id is None:
+    if user is None:
         raise invalid
+    _tell_of_new_password(session, user)
     # Any other outstanding links for this account stop working too.
     await session.execute(
         update(PasswordResetToken)
-        .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
         .values(used_at=func.now())
     )
     await session.commit()
     return Response(status_code=204)
+
+
+def _hears_from_us(user: User) -> bool:
+    """Not an address that bounces, or that never was confirmed: perhaps a stranger's."""
+    return user.email_verified_at is not None and user.email_undeliverable_at is None
+
+
+def _tell_of_new_password(session: AsyncSession, user: User) -> None:
+    if _hears_from_us(user):
+        # The address of now: whoever took the account over may change that next.
+        payload = {"user_id": str(user.id), "email": user.email}
+        session.add(Outbox(event_type="PasswordChanged", aggregate_id=user.id, payload=payload))
+
+
+async def password_changed(session: AsyncSession, event: Outbox) -> partial:
+    """Outbox handler for PasswordChanged, in case it was not the owner."""
+    user = await session.get(User, uuid.UUID(event.payload["user_id"]))
+    mail = render("password_changed", name=user.full_name)
+    key = f"outbox-{event.id}"
+    return partial(send_email, event.payload["email"], mail, idempotency_key=key)
 
 
 # ---------- Resend webhook (#142) ----------
@@ -507,8 +531,8 @@ async def email_change_link(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     user = await session.get(User, uuid.UUID(payload["user_id"]))
     token = change_email_token(user.id, payload["old"], payload["new"], payload["asked"])
-    link = f"{settings.frontend_url}/change-email?token={token}"
-    mail = render("change_email", name=user.full_name, link=link)
+    link = f"{settings.frontend_url}/change-email#token={token}"
+    mail = render("change_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
     return partial(send_email, payload["new"], mail, idempotency_key=key)
@@ -543,8 +567,7 @@ async def confirm_email_change(
     ended = user.tokens_valid_after and asked < user.tokens_valid_after.timestamp()
     if ended or user.email != old:
         raise _invalid_link()
-    # Not to an address that bounces, or that never was confirmed: perhaps a stranger's.
-    if user.email_verified_at is not None and user.email_undeliverable_at is None:
+    if _hears_from_us(user):
         payload = {"user_id": str(user.id), "old": old}
         session.add(Outbox(event_type="EmailChanged", aggregate_id=user.id, payload=payload))
     # Whoever reads the old mailbox must not be able to set a new password.
@@ -577,6 +600,7 @@ async def change_password(
         .where(User.id == user.id)
         .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
     )
+    _tell_of_new_password(session, user)
     await session.commit()
     return _token_out(user)  # issued after tokens_valid_after, so it stays valid
 
