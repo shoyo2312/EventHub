@@ -66,9 +66,10 @@ export function useOpenSection() {
 /**
  * For what makes way for something else once it is pressed: a page, a step, a section. When `what`
  * changes, the focus goes to the heading inside, or a keyboard and a screen reader would start again
- * at the top of the site. `undefined` while there is nothing to show yet.
+ * at the top of the site. `undefined` while there is nothing to show yet. `scroll` also brings all of
+ * it into sight, or its beginning when the screen is too small.
  */
-export function useLanding<T extends HTMLElement>(what: unknown) {
+export function useLanding<T extends HTMLElement>(what: unknown, scroll = false) {
   const ref = useRef<T>(null)
   const before = useRef(what)
   useEffect(() => {
@@ -78,6 +79,7 @@ export function useLanding<T extends HTMLElement>(what: unknown) {
     if (!changed || !place) return
     place.tabIndex = -1
     place.focus({ preventScroll: true })
+    if (scroll) ref.current!.scrollIntoView({ block: 'nearest' })
   }, [what])
   return ref
 }

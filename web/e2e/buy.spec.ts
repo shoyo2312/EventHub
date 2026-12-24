@@ -68,6 +68,17 @@ test('a seat someone else takes is dropped, and the other seats stay picked', as
   await expect(page.getByText('Khu B, hàng 1, ghế 2')).toBeVisible()
 })
 
+test('on a small phone the seats are in sight once their section is open', async ({ page }) => {
+  const event = await newEvent({ title: 'Màn hình nhỏ' })
+  await page.setViewportSize({ width: 375, height: 553 }) // an iPhone SE, less what Safari takes
+  await signIn(page, `/events/${event.id}/buy/${event.showId}`, (await newCustomer()).token)
+  await openSection(page, 'B')
+  const bar = page.getByRole('button', { name: 'Giữ ghế' })
+  await expect
+    .poll(async () => (await bar.boundingBox())!.y - (await seat(page, 'B-3-1').boundingBox())!.y)
+    .toBeGreaterThan(52) // a seat is 36 pixels high, and the bar begins 16 above its button
+})
+
 test('at most 8 seats, a second tab finds the hold, and releasing it frees the seats', async ({
   page,
   context,

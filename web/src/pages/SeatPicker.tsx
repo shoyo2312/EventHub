@@ -33,7 +33,7 @@ export function SeatPicker(props: {
     staleTime: 0,
   })
   const [open, openSection, closeSection] = useOpenSection()
-  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
+  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''), !!open)
   const [picked, setPicked] = useState<ReadonlyMap<string, PickedSeat>>(new Map())
   const [taken, setTaken] = useState('')
   const [picture, setPicture] = useState(false)
@@ -112,8 +112,8 @@ export function SeatPicker(props: {
     hold.error instanceof ApiError && hold.error.code === 'RATE_LIMITED' ? hold.error.retryAfter : null
 
   return (
-    <div className="pb-48">
-      <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
+    <div ref={head} className="mb-48">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Chọn khu'}</h2>
         <div className="flex flex-wrap items-center gap-4">
           {admission && (
@@ -206,7 +206,7 @@ export function SeatPicker(props: {
             <Notice tone="warn">Mạng hoặc hệ thống đang chậm, đang thử lại…</Notice>
           )}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="min-w-0 flex-1 basis-64">
+            <div className={`min-w-0 flex-1 ${picked.size ? 'basis-64' : ''}`}>
               {picked.size ? (
                 <ul className="flex flex-wrap gap-2">
                   {[...picked.values()].map((s) => (

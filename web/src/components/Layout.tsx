@@ -29,7 +29,7 @@ export function Layout() {
       </a>
       <Header />
       <AccountNotices />
-      <main ref={page} id="main" tabIndex={-1} className="flex-1 outline-none">
+      <main ref={page} id="main" tabIndex={-1} className="flex-1">
         <Outlet />
       </main>
       <Footer />
@@ -273,7 +273,7 @@ export function Crashed() {
   const [offline, setOffline] = useState(() => isPartMissing() && !navigator.onLine)
   useEffect(() => {
     console.error(error)
-    report(error)
+    if (!isPartMissing()) report(error)
   }, [error])
   useEffect(() => {
     if (wait === undefined) return

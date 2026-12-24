@@ -9,7 +9,8 @@ const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 /**
  * Every page has a title that says which page it is, one main heading, nothing wider than the
  * screen, and no mistake that axe can find: names for screen readers, contrast, order of headings,
- * targets large enough to press.
+ * targets large enough to press. And no field that Safari on an iPhone, which these tests do not
+ * open, would draw 25 pixels high and wider than its box, or zoom the page in for.
  */
 async function look(page: Page, title: string | RegExp) {
   await expect.soft(page).toHaveTitle(title)
@@ -19,9 +20,15 @@ async function look(page: Page, title: string | RegExp) {
     const runOnly = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']
     const { violations } = await (window as any).axe.run(document, { runOnly })
     const wide = document.documentElement.scrollWidth - innerWidth
+    const odd = [...document.querySelectorAll('select, textarea, input')].filter((field) => {
+      const { appearance, fontSize } = getComputedStyle(field)
+      if (field.matches('[type=checkbox], [type=radio], [type=file]')) return false
+      return parseFloat(fontSize) < 16 || (field.matches('select, [type^=date]') && appearance !== 'none')
+    })
     return [
       ...violations.flatMap((v: any) => v.nodes.map((n: any) => `${v.id}: ${n.html.slice(0, 200)}`)),
       ...(wide > 0 ? [`${wide} pixels wider than the screen`] : []),
+      ...odd.map((field) => `not for an iPhone: ${field.outerHTML.slice(0, 200)}`),
     ]
   })
   expect.soft(wrong, `${title} at ${page.url()}`).toEqual([])

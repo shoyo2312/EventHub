@@ -44,7 +44,7 @@ export function SeatGrid({ children, color }: { children: ReactNode; color?: str
       className="group mt-5 overflow-x-auto rounded-3xl border border-line p-4 scroll-pl-16 [&_button:focus-visible]:outline-3 [&_button:focus-visible]:outline-ink"
       style={{ color }}
       onKeyDown={move}
-      onFocus={(e) => stopAt(e.target)}
+      onFocus={(e) => e.target !== e.currentTarget && stopAt(e.target)}
     >
       <p className="sr-only text-sm text-muted group-has-focus-visible:not-sr-only group-has-focus-visible:pb-3">
         Phím mũi tên để đi giữa các ghế, phím cách để chọn.

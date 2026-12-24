@@ -41,7 +41,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
     staleTime: Infinity, // read again only when asked to
   })
   const [open, openSection, closeSection] = useOpenSection()
-  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
+  const head = useLanding<HTMLElement>(map.data && (open ?? ''), !!open)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const [picture, setPicture] = useState(false)
   const [conflict, setConflict] = useState('')
@@ -137,8 +137,8 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
 
   return (
     <div className="space-y-10">
-      <section>
-        <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
+      <section ref={head}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Ghế'}</h2>
           <div className="flex flex-wrap gap-3">
             {event.seat_map_url && (
