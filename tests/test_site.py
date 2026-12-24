@@ -39,8 +39,8 @@ async def test_a_shared_event_link_is_previewed_with_its_title_date_and_poster(c
     assert r.headers["content-type"].startswith("text/html")
     # What an organizer types cannot leave its place: this lands in every visitor's page.
     assert "&quot;Đêm nhạc&quot; &lt;script&gt;" in r.text
-    assert re.findall("(?i)<script.*?>", r.text) == ['<script type="application/ld+json">']
-    assert r.text.lower().count("</script") == 1
+    assert '<script type="application/ld+json">' in r.text  # for search engines, and no other
+    assert r.text.lower().count("<script") == r.text.lower().count("</script") == 1
     assert f'<meta property="og:url" content="{settings.frontend_url}/events/{event_id}">' in r.text
     assert f"{venue['name']}, {venue['city']}. Dòng một dòng hai xxx" in r.text
     assert "og:image" not in r.text  # it has no poster
