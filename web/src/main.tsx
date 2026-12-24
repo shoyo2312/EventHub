@@ -43,78 +43,84 @@ const router = createBrowserRouter([
     errorElement: <Crashed />,
     hydrateFallbackElement: <Loading />,
     children: [
-      { path: '/', element: <Home /> },
-      { path: '/events/:eventId', element: <EventPage /> },
-      { path: '/login', element: <Login /> },
-      { path: '/register', element: <Register /> },
-      { path: '/forgot-password', element: <ForgotPassword /> },
-      // The backend's emails link to these three.
-      { path: '/verify-email', element: <VerifyEmail /> },
-      { path: '/reset-password', element: <ResetPassword /> },
-      { path: '/change-email', element: <ChangeEmail /> },
-      { path: '/terms', element: <Terms /> },
-      { path: '/privacy', element: <Privacy /> },
       {
-        element: <RequireAuth />,
+        // A page that fails leaves the header and the footer around it.
+        errorElement: <Crashed />,
         children: [
-          { path: '/events/:eventId/buy/:showId', element: <Buy /> },
-          { path: '/orders', element: <MyOrders /> },
-          { path: '/orders/:orderId', element: <OrderPage /> },
-          { path: '/tickets', element: <MyTickets /> },
-          { path: '/account', element: <Account /> },
-          // Loaded only by the people who work here: customers do not pay for it.
+          { path: '/', element: <Home /> },
+          { path: '/events/:eventId', element: <EventPage /> },
+          { path: '/login', element: <Login /> },
+          { path: '/register', element: <Register /> },
+          { path: '/forgot-password', element: <ForgotPassword /> },
+          // The backend's emails link to these three.
+          { path: '/verify-email', element: <VerifyEmail /> },
+          { path: '/reset-password', element: <ResetPassword /> },
+          { path: '/change-email', element: <ChangeEmail /> },
+          { path: '/terms', element: <Terms /> },
+          { path: '/privacy', element: <Privacy /> },
           {
-            path: '/organizer',
-            lazy: async () => ({ Component: (await import('./pages/organizer/Events')).MyEvents }),
-          },
-          {
-            path: '/organizer/events/:eventId',
-            lazy: async () => ({ Component: (await import('./pages/organizer/Event')).EditEvent }),
-          },
-          {
-            path: '/organizer/events/:eventId/shows/new',
-            lazy: async () => ({ Component: (await import('./pages/organizer/NewShow')).NewShow }),
-          },
-          {
-            path: '/organizer/events/:eventId/shows/:showId',
-            lazy: async () => ({ Component: (await import('./pages/organizer/Show')).ManageShow }),
-          },
-          {
-            path: '/gate',
-            lazy: async () => ({ Component: (await import('./pages/Gate')).GateShows }),
-          },
-          {
-            path: '/gate/:showId',
-            lazy: async () => ({ Component: (await import('./pages/Gate')).Gate }),
-          },
-          {
-            path: '/admin',
-            lazy: async () => ({ Component: (await admin()).AdminLayout }),
+            element: <RequireAuth />,
             children: [
-              { index: true, element: <Navigate to="/admin/events" replace /> },
-              { path: 'events', lazy: async () => ({ Component: (await admin()).Events }) },
+              { path: '/events/:eventId/buy/:showId', element: <Buy /> },
+              { path: '/orders', element: <MyOrders /> },
+              { path: '/orders/:orderId', element: <OrderPage /> },
+              { path: '/tickets', element: <MyTickets /> },
+              { path: '/account', element: <Account /> },
+              // Loaded only by the people who work here: customers do not pay for it.
               {
-                path: 'events/:eventId',
-                lazy: async () => ({ Component: (await admin()).EventReview }),
+                path: '/organizer',
+                lazy: async () => ({ Component: (await import('./pages/organizer/Events')).MyEvents }),
               },
               {
-                path: 'events/:eventId/shows/:showId',
-                lazy: async () => ({ Component: (await admin()).ShowAdmin }),
+                path: '/organizer/events/:eventId',
+                lazy: async () => ({ Component: (await import('./pages/organizer/Event')).EditEvent }),
               },
-              { path: 'orders', lazy: async () => ({ Component: (await admin()).Orders }) },
               {
-                path: 'orders/:orderId',
-                lazy: async () => ({ Component: (await admin()).OrderAdmin }),
+                path: '/organizer/events/:eventId/shows/new',
+                lazy: async () => ({ Component: (await import('./pages/organizer/NewShow')).NewShow }),
               },
-              { path: 'payments', lazy: async () => ({ Component: (await admin()).Payments }) },
-              { path: 'venues', lazy: async () => ({ Component: (await admin()).Venues }) },
-              { path: 'users', lazy: async () => ({ Component: (await admin()).Users }) },
-              { path: 'outbox', lazy: async () => ({ Component: (await admin()).Outbox }) },
+              {
+                path: '/organizer/events/:eventId/shows/:showId',
+                lazy: async () => ({ Component: (await import('./pages/organizer/Show')).ManageShow }),
+              },
+              {
+                path: '/gate',
+                lazy: async () => ({ Component: (await import('./pages/Gate')).GateShows }),
+              },
+              {
+                path: '/gate/:showId',
+                lazy: async () => ({ Component: (await import('./pages/Gate')).Gate }),
+              },
+              {
+                path: '/admin',
+                lazy: async () => ({ Component: (await admin()).AdminLayout }),
+                children: [
+                  { index: true, element: <Navigate to="/admin/events" replace /> },
+                  { path: 'events', lazy: async () => ({ Component: (await admin()).Events }) },
+                  {
+                    path: 'events/:eventId',
+                    lazy: async () => ({ Component: (await admin()).EventReview }),
+                  },
+                  {
+                    path: 'events/:eventId/shows/:showId',
+                    lazy: async () => ({ Component: (await admin()).ShowAdmin }),
+                  },
+                  { path: 'orders', lazy: async () => ({ Component: (await admin()).Orders }) },
+                  {
+                    path: 'orders/:orderId',
+                    lazy: async () => ({ Component: (await admin()).OrderAdmin }),
+                  },
+                  { path: 'payments', lazy: async () => ({ Component: (await admin()).Payments }) },
+                  { path: 'venues', lazy: async () => ({ Component: (await admin()).Venues }) },
+                  { path: 'users', lazy: async () => ({ Component: (await admin()).Users }) },
+                  { path: 'outbox', lazy: async () => ({ Component: (await admin()).Outbox }) },
+                ],
+              },
             ],
           },
+          { path: '*', element: <NotFound /> },
         ],
       },
-      { path: '*', element: <NotFound /> },
     ],
   },
 ])

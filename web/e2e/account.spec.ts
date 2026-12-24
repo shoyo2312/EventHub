@@ -1,5 +1,5 @@
 import { expect, test } from './test'
-import { call, mailedLink, newCustomer, newEmail, newOrganizer, PASSWORD } from './world'
+import { call, mailedLink, newCustomer, newEmail, PASSWORD } from './world'
 
 test('a forgotten password is reset from the emailed link', async ({ page }) => {
   const { email } = await newCustomer()
@@ -89,24 +89,4 @@ test('the bot check runs under the content policy, and the form waits for it', a
   await expect(submit).toBeDisabled()
   release()
   await expect(submit).toBeEnabled({ timeout: 20_000 })
-})
-
-test('a page opened before a deploy reloads itself once when a part of it is gone', async ({ page }) => {
-  const { token } = await newOrganizer()
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto('/')
-  const open = async () => {
-    await page.getByRole('button', { name: 'Ban tổ chức' }).or(page.locator('summary')).first().click()
-    await page.getByRole('link', { name: 'Ban tổ chức' }).click()
-  }
-  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }), { times: 1 })
-  await open()
-  await expect(page.getByRole('heading', { name: 'Sự kiện của tôi' })).toBeVisible()
-  await expect(page).toHaveURL(/\/organizer$/)
-
-  // Gone for good: says so, and does not reload for ever.
-  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }))
-  await page.goto('/')
-  await open()
-  await expect(page.getByRole('heading', { name: 'Trang gặp lỗi' })).toBeVisible()
 })

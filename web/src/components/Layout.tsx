@@ -13,7 +13,7 @@ import {
 } from 'react-router'
 import { api, body, explain } from '../api/client'
 import { siteConfig, useMe, useSignOut } from '../lib/hooks'
-import { isOutdated, reload } from '../lib/outdated'
+import { isPartMissing, reload, reloadIn } from '../lib/outdated'
 import { useToken } from '../lib/session'
 import { Loading } from './ui'
 
@@ -239,20 +239,42 @@ export const NotFound = () => (
   </div>
 )
 
+/** In place of a page that failed: it broke, or its part of the site could not be loaded. */
 export function Crashed() {
   const error = useRouteError()
-  const [outdated] = useState(isOutdated)
+  const [wait, setWait] = useState(reloadIn)
+  const [offline, setOffline] = useState(() => isPartMissing() && !navigator.onLine)
+  useEffect(() => console.error(error), [error])
   useEffect(() => {
-    if (outdated) reload()
-    else console.error(error)
-  }, [outdated, error])
-  if (outdated) return <Loading label="Đang tải bản mới của trang…" />
+    if (wait === undefined) return
+    const id = setTimeout(
+      () =>
+        reload().catch(() => {
+          setWait(undefined)
+          setOffline(true)
+        }),
+      wait,
+    )
+    return () => clearTimeout(id)
+  }, [wait])
+  useEffect(() => {
+    if (!offline) return
+    const back = () => setWait(0)
+    window.addEventListener('online', back)
+    return () => window.removeEventListener('online', back)
+  }, [offline])
+
+  if (wait !== undefined) return <Loading label="Đang tải lại trang…" />
   return (
-    <div className="page py-24 text-center">
+    <div className="page py-24 text-center" role="alert">
       <title>Trang gặp lỗi | EventHub</title>
-      <h1 className="text-3xl font-bold">Trang gặp lỗi</h1>
-      <p className="mt-3 text-muted">Đơn hàng và vé của bạn không bị ảnh hưởng.</p>
-      <button className="btn btn-primary mt-8" onClick={() => location.reload()}>
+      <h1 className="text-3xl font-bold">{offline ? 'Chưa tải được trang này' : 'Trang gặp lỗi'}</h1>
+      <p className="mt-3 text-muted">
+        {offline
+          ? 'Kiểm tra mạng của bạn. Có mạng lại thì trang tự mở.'
+          : 'Đơn hàng và vé của bạn không bị ảnh hưởng.'}
+      </p>
+      <button className="btn btn-primary mt-8" onClick={() => setWait(0)}>
         Tải lại trang
       </button>
     </div>
