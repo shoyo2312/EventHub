@@ -29,7 +29,7 @@ export function ManageShow() {
   const tab = wanted in TABS ? (wanted as keyof typeof TABS) : 'sales'
   return (
     <div className="page max-w-5xl pt-8">
-      <title>{`${event.data.title} | Ban tổ chức`}</title>
+      <title>{`${event.data.title}, ${dateTime(show.starts_at)} | Ban tổ chức`}</title>
       <Link to={`/organizer/events/${eventId}`} className="link">
         ← {event.data.title}
       </Link>

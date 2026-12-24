@@ -267,10 +267,15 @@ function CancelOrder(props: {
   partlyPaid: boolean
   onConfirm: () => void
 }) {
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<boolean>()
   if (!asking)
     return (
-      <button type="button" className="link" onClick={() => setAsking(true)}>
+      <button
+        type="button"
+        autoFocus={asking === false}
+        className="link"
+        onClick={() => setAsking(true)}
+      >
         Huỷ đơn và chọn ghế khác
       </button>
     )
@@ -285,7 +290,7 @@ function CancelOrder(props: {
         <button type="button" className="btn btn-primary" disabled={props.busy} onClick={props.onConfirm}>
           {props.busy ? 'Đang huỷ…' : 'Huỷ đơn'}
         </button>
-        <button type="button" className="btn btn-quiet" onClick={() => setAsking(false)}>
+        <button type="button" autoFocus className="btn btn-quiet" onClick={() => setAsking(false)}>
           Giữ đơn
         </button>
       </div>

@@ -20,7 +20,12 @@ export function TicketCard({ ticket, cancelled }: { ticket: Schemas['TicketOut']
             Đã vào cổng {clock(used)}, {date(used)}
           </Badge>
         ) : (
-          <button type="button" className="btn btn-primary min-h-11" onClick={() => setOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-primary min-h-11"
+            aria-label={`Hiện mã QR, ${seatName(ticket.seat)}`}
+            onClick={() => setOpen(true)}
+          >
             Hiện mã QR
           </button>
         )}

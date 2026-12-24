@@ -35,7 +35,9 @@ to be hosted.
 
 The browser tests buy real tickets on the local backend and play the bank by sending the webhook
 SePay would send. They run against the built site, or against `npm run dev` if that is running
-already: quicker while writing a test, but without the content policy.
+already: quicker while writing a test, but without the content policy. They also open every page on
+both screen sizes and let axe look for mistakes, buy a ticket with the keyboard alone, and fail when
+a page breaks without being asked to.
 
 ## Settings
 
@@ -50,6 +52,21 @@ The Turnstile widget must list the site's host name in Cloudflare, or nobody can
 The pages run under a strict Content-Security-Policy. The one the browser tests use is in
 `vite.config.ts`: whatever a page starts to load from elsewhere has to be allowed there, and on the
 server.
+
+## When a page breaks
+
+It tells the server (`POST /api/v1/page-errors`), which writes it to its log and to Sentry. The place
+is in the built files. On the commit that was deployed, this turns it into a line of the source:
+
+```bash
+npm run trace -- "at /assets/index-BuvohU8m.js:12:51494"
+```
+
+## What the server puts into the first page
+
+nginx adds the preview tags of an event, and asks the browser to load the first answer of the API
+early (`ops/nginx/nginx.conf`, `app/site.py`). The addresses there must be the ones the pages use, or
+the same thing is loaded twice: `e2e/outside.spec.ts` notices.
 
 ## The admin pages
 
@@ -67,11 +84,12 @@ and CI fails while `src/api/schema.d.ts` is not the one this API describes.
 | Path | What |
 |---|---|
 | `src/api/client.ts` | The API client, error codes and their Vietnamese messages |
-| `src/pages/Buy.tsx` | Waiting room, seats, checkout |
+| `src/pages/Buy.tsx` | Buying: `WaitingRoom.tsx`, then `SeatPicker.tsx`, then `Checkout.tsx` |
 | `src/pages/Order.tsx` | Payment and the order's state |
 | `src/pages/organizer/` | Events, shows, seats, guests, gate staff, sales |
 | `src/pages/Gate.tsx` | Scanning tickets at the gate |
 | `src/pages/admin/` | Reviewing events, orders and refunds, stray transfers, venues, roles, failed emails |
-| `src/lib/` | Session, dates and money, seat map logic, reading QR codes |
+| `src/components/SeatGrid.tsx` | The rows of seats, for customers and organizers, with the arrow keys |
+| `src/lib/` | Session, dates and money, seat map logic, reading QR codes, making pictures small, reporting errors |
 | `e2e/` | Browser tests, demo data, the local backend |
 | `docs/decisions.md` | Choices made while building, to be reviewed |

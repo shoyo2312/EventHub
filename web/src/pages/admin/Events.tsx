@@ -247,7 +247,7 @@ export function ShowAdmin() {
   const live = !show.cancelled_at
   return (
     <div className="space-y-8">
-      <title>{`${event.title} | Quản trị`}</title>
+      <title>{`${event.title}, ${dateTime(show.starts_at)} | Quản trị`}</title>
       <div>
         <Link to={`/admin/events/${event.id}`} className="link">
           ← {event.title}
