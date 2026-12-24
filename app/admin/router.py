@@ -635,7 +635,8 @@ class AdminOrderDetailOut(AdminOrderOut):
     seats: list[OrderSeatOut]
     tickets: list[AdminTicketOut]
     payments: list[AdminPaymentOut]  # every transfer, oldest first
-    events: list[OutboxOut]  # issuing tickets and sending emails, oldest first
+    # Issuing tickets and sending emails, oldest first; gone 90 days after it was done.
+    events: list[OutboxOut]
 
 
 @router.get("/orders/{order_id}", response_model=AdminOrderDetailOut)

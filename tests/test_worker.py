@@ -195,6 +195,34 @@ async def test_slow_mail_server_does_not_keep_seats_off_sale(client, make_user, 
     assert await db(tickets) == 1
 
 
+async def test_events_are_deleted_90_days_after_they_were_processed():
+    """Or the table grows for good. One that still waits, or that the worker gave up on and an admin
+    has to look at, stays however old it is."""
+
+    def ago(days: int) -> datetime:
+        return datetime.now(UTC) - timedelta(days=days)
+
+    events = {
+        "processed 91 days ago": {"processed_at": ago(91)},
+        "processed 89 days ago": {"processed_at": ago(89)},
+        "given up on": {"failed_at": ago(200)},
+        "waiting": {},
+    }
+    async with SessionLocal() as session:
+        session.add_all(
+            Outbox(event_type=e, aggregate_id=uuid.uuid4(), payload={}, created_at=ago(200), **at)
+            for e, at in events.items()
+        )
+        await session.commit()
+
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(worker.main(), 0.8)
+    faulthandler.cancel_dump_traceback_later()  # or it ends the tests: see _end_if_blocked
+    async with SessionLocal() as session:
+        left = set(await session.scalars(select(Outbox.event_type)))
+    assert left == events.keys() - {"processed 91 days ago"}
+
+
 async def test_only_a_successful_run_marks_the_worker_alive(tmp_path, monkeypatch):
     """Docker reads the age of this file to tell whether the worker is still running."""
     alive = tmp_path / "worker-alive"

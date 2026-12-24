@@ -1178,7 +1178,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 | --- | --- |
 | `GET /admin/users?email=` | Tìm theo phần đầu email, không phân biệt hoa thường. **Đã làm**, trả tối đa 20 user |
 | `GET /admin/orders?reference=&email=&status=` | **Đã làm.** Mở rộng endpoint đã có. Có `reference` hoặc `email` thì trả đơn ở mọi trạng thái, và `status` lọc thêm. Không truyền gì thì vẫn trả đơn bị gắn cờ như cũ. Truyền một `status` khác hai trạng thái gắn cờ mà không kèm `reference` hay `email` thì trả 422, vì truy vấn đó phải đọc cả bảng |
-| `GET /admin/orders/{id}` | **Đã làm.** Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan |
+| `GET /admin/orders/{id}` | **Đã làm.** Một đơn kèm khách, ghế, vé, **mọi** giao dịch và sự kiện outbox liên quan (sự kiện đã xử lý chỉ giữ 90 ngày, xem [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại)) |
 | `POST /admin/orders/{id}/resend-tickets` | **Đã làm.** Tạo lại sự kiện `TicketsIssued`. Vé chưa phát xong thì 409, nếu không email sẽ không có vé nào |
 | `POST /orders/{id}/resend-tickets` | **Đã làm.** Như trên, cho chủ đơn, tối đa 3 lần mỗi giờ cho mỗi đơn |
 | `POST /admin/orders/{id}/cancel` | **Đã làm (24/12/2026).** Huỷ một đơn `PAID` kèm ghi chú: xoá vé, mở bán lại ghế, đơn sang `NEEDS_REFUND` và khách nhận email số tiền được hoàn. Trước đó phải sửa thẳng trong database, hoặc huỷ cả show. Đơn có vé đã quét thì 409 |
@@ -2437,7 +2437,8 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
 | ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
-| `outbox`, `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá dòng đã xử lý quá 90 ngày |
+| ~~`outbox` không bao giờ được dọn~~ | `delete_old_events` trong `app/worker.py` | **Đã làm 24/12/2026.** Mỗi ngày worker xoá sự kiện đã xử lý quá 90 ngày; sự kiện đang chờ hoặc đã bỏ cuộc thì giữ lại. Trước đó mỗi triệu sự kiện thêm khoảng 235 MB, mãi mãi. Đo với 1,3 triệu sự kiện: xoá 300.000 dòng cũ mất 0,3 giây, lượt không có gì để xoá 0,1 giây (`test_events_are_deleted_90_days_after_they_were_processed`) |
+| `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá link đã hết hạn quá 90 ngày |
 | Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
 | `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
 | ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
