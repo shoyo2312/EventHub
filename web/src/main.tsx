@@ -1,25 +1,15 @@
-import '@fontsource/be-vietnam-pro/400.css'
-import '@fontsource/be-vietnam-pro/500.css'
-import '@fontsource/be-vietnam-pro/600.css'
-import '@fontsource/be-vietnam-pro/700.css'
+import './fonts.css'
 import './styles.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { StrictMode } from 'react'
+import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { retry, retryDelay } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
 import { Loading } from './components/ui'
-import { Account } from './pages/Account'
-import { ForgotPassword, Login, Register } from './pages/Auth'
-import { Buy } from './pages/Buy'
-import { ChangeEmail, ResetPassword, VerifyEmail } from './pages/EmailLinks'
 import { EventPage } from './pages/Event'
 import { Home } from './pages/Home'
-import { Privacy, Terms } from './pages/Legal'
-import { OrderPage } from './pages/Order'
-import { MyOrders, MyTickets } from './pages/Purchases'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,7 +25,15 @@ const queryClient = new QueryClient({
   },
 })
 
+// Parts of the site that are loaded when they are first needed: a visitor who only looks at events
+// does not pay for them.
+const customer = () => import('./pages/customer')
 const admin = () => import('./pages/admin')
+const gate = () => import('./pages/Gate')
+
+const from =
+  <K extends string>(part: () => Promise<Record<K, ComponentType>>, page: K) =>
+  async () => ({ Component: (await part())[page] })
 
 const router = createBrowserRouter([
   {
@@ -49,71 +47,71 @@ const router = createBrowserRouter([
         children: [
           { path: '/', element: <Home /> },
           { path: '/events/:eventId', element: <EventPage /> },
-          { path: '/login', element: <Login /> },
-          { path: '/register', element: <Register /> },
-          { path: '/forgot-password', element: <ForgotPassword /> },
+          { path: '/login', lazy: from(customer, 'Login') },
+          { path: '/register', lazy: from(customer, 'Register') },
+          { path: '/forgot-password', lazy: from(customer, 'ForgotPassword') },
           // The backend's emails link to these three.
-          { path: '/verify-email', element: <VerifyEmail /> },
-          { path: '/reset-password', element: <ResetPassword /> },
-          { path: '/change-email', element: <ChangeEmail /> },
-          { path: '/terms', element: <Terms /> },
-          { path: '/privacy', element: <Privacy /> },
+          { path: '/verify-email', lazy: from(customer, 'VerifyEmail') },
+          { path: '/reset-password', lazy: from(customer, 'ResetPassword') },
+          { path: '/change-email', lazy: from(customer, 'ChangeEmail') },
+          { path: '/terms', lazy: from(customer, 'Terms') },
+          { path: '/privacy', lazy: from(customer, 'Privacy') },
           {
             element: <RequireAuth />,
             children: [
-              { path: '/events/:eventId/buy/:showId', element: <Buy /> },
-              { path: '/orders', element: <MyOrders /> },
-              { path: '/orders/:orderId', element: <OrderPage /> },
-              { path: '/tickets', element: <MyTickets /> },
-              { path: '/account', element: <Account /> },
+              { path: '/events/:eventId/buy/:showId', lazy: from(customer, 'Buy') },
+              { path: '/orders', lazy: from(customer, 'MyOrders') },
+              { path: '/orders/:orderId', lazy: from(customer, 'OrderPage') },
+              { path: '/tickets', lazy: from(customer, 'MyTickets') },
+              { path: '/account', lazy: from(customer, 'Account') },
               // Loaded only by the people who work here: customers do not pay for it.
               {
                 path: '/organizer',
-                lazy: async () => ({ Component: (await import('./pages/organizer/Events')).MyEvents }),
+                lazy: from(() => import('./pages/organizer/Events'), 'MyEvents'),
               },
               {
                 path: '/organizer/events/:eventId',
-                lazy: async () => ({ Component: (await import('./pages/organizer/Event')).EditEvent }),
+                lazy: from(() => import('./pages/organizer/Event'), 'EditEvent'),
               },
               {
                 path: '/organizer/events/:eventId/shows/new',
-                lazy: async () => ({ Component: (await import('./pages/organizer/NewShow')).NewShow }),
+                lazy: from(() => import('./pages/organizer/NewShow'), 'NewShow'),
               },
               {
                 path: '/organizer/events/:eventId/shows/:showId',
-                lazy: async () => ({ Component: (await import('./pages/organizer/Show')).ManageShow }),
+                lazy: from(() => import('./pages/organizer/Show'), 'ManageShow'),
               },
               {
                 path: '/gate',
-                lazy: async () => ({ Component: (await import('./pages/Gate')).GateShows }),
+                lazy: from(gate, 'GateShows'),
               },
               {
                 path: '/gate/:showId',
-                lazy: async () => ({ Component: (await import('./pages/Gate')).Gate }),
+                lazy: from(gate, 'Gate'),
               },
               {
                 path: '/admin',
-                lazy: async () => ({ Component: (await admin()).AdminLayout }),
+                lazy: from(admin, 'AdminLayout'),
                 children: [
                   { index: true, element: <Navigate to="/admin/events" replace /> },
-                  { path: 'events', lazy: async () => ({ Component: (await admin()).Events }) },
+                  { path: 'events', lazy: from(admin, 'Events') },
                   {
                     path: 'events/:eventId',
-                    lazy: async () => ({ Component: (await admin()).EventReview }),
+                    lazy: from(admin, 'EventReview'),
                   },
                   {
                     path: 'events/:eventId/shows/:showId',
-                    lazy: async () => ({ Component: (await admin()).ShowAdmin }),
+                    lazy: from(admin, 'ShowAdmin'),
                   },
-                  { path: 'orders', lazy: async () => ({ Component: (await admin()).Orders }) },
+                  { path: 'orders', lazy: from(admin, 'Orders') },
                   {
                     path: 'orders/:orderId',
-                    lazy: async () => ({ Component: (await admin()).OrderAdmin }),
+                    lazy: from(admin, 'OrderAdmin'),
                   },
-                  { path: 'payments', lazy: async () => ({ Component: (await admin()).Payments }) },
-                  { path: 'venues', lazy: async () => ({ Component: (await admin()).Venues }) },
-                  { path: 'users', lazy: async () => ({ Component: (await admin()).Users }) },
-                  { path: 'outbox', lazy: async () => ({ Component: (await admin()).Outbox }) },
+                  { path: 'payments', lazy: from(admin, 'Payments') },
+                  { path: 'venues', lazy: from(admin, 'Venues') },
+                  { path: 'users', lazy: from(admin, 'Users') },
+                  { path: 'outbox', lazy: from(admin, 'Outbox') },
                 ],
               },
             ],
@@ -132,3 +130,7 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 )
+
+// So that "buy" opens at once, also at the moment everyone is buying. A failure here is no matter:
+// it is loaded again when it is needed.
+setTimeout(() => customer().catch(() => {}), 3000)

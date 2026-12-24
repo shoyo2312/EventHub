@@ -18,7 +18,8 @@ import { date, dateTime, fromInput, GENRES, money, toInput } from '../../lib/for
 import { useEvent, usePages } from '../../lib/hooks'
 import { Details, Picture, Section } from '../organizer/Event'
 import { EVENT_STATUS } from '../organizer/Events'
-import { Prices, Sales, useKeepShow } from '../organizer/Show'
+import { Sales } from '../organizer/Sales'
+import { Prices, useKeepShow } from '../organizer/Settings'
 import { History, NoteAction, useChanged, UserName } from './parts'
 
 type Event = Schemas['EventDetail']

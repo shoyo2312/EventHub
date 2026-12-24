@@ -63,6 +63,14 @@ export function useOpenSection() {
   return [params.get('section'), open, close] as const
 }
 
+/** Every seat of a show, once: 440 kB for a stadium. After that only the statuses are asked for. */
+export const seatMap = (show_id: string) =>
+  queryOptions({
+    queryKey: ['seats', show_id],
+    queryFn: () => body(api.GET('/api/v1/shows/{show_id}/seats', { params: { path: { show_id } } })),
+    staleTime: Infinity,
+  })
+
 type Page<T> = { items: T[]; next_cursor?: string | null }
 
 /** A list the server sends in pages, for the signed-in user. */

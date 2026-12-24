@@ -2,9 +2,10 @@ import { expect, signIn, test, type Page } from './test'
 import { newEvent, newOrganizer } from './world'
 
 const PART = '**/assets/Events-*.js' // of the site, that only organizers load
+const link = (page: Page) => page.getByRole('link', { name: 'Ban tổ chức' })
 const openPart = async (page: Page) => {
   await page.locator('summary').first().click()
-  await page.getByRole('link', { name: 'Ban tổ chức' }).click()
+  await link(page).click()
 }
 const opened = (page: Page) => page.getByRole('heading', { name: 'Sự kiện của tôi' })
 const home = (page: Page) => page.getByRole('link', { name: 'EventHub' }).first()
@@ -43,9 +44,10 @@ test('without a network a page not loaded yet says so, and opens when it is back
 }) => {
   const { token } = await newOrganizer()
   await signIn(page, '/', token)
-  await expect(page.locator('a[href="/organizer"]')).toBeAttached() // the menu knows who this is
+  await page.locator('summary').first().click()
+  await expect(link(page)).toBeVisible()
   await context.setOffline(true)
-  await openPart(page)
+  await link(page).click()
   await expect(page.getByRole('heading', { name: 'Chưa tải được trang này' })).toBeVisible()
   await expect(home(page)).toBeVisible() // not the browser's own error page
   await context.setOffline(false)
