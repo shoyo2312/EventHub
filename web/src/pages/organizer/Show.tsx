@@ -645,8 +645,12 @@ function Settings({ event, show }: { event: Event; show: Show }) {
     mutationFn: () =>
       api.DELETE('/api/v1/shows/{show_id}', { params: { path: { show_id: show.id } } }),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['event', event.id] })
-      navigate(`/organizer/events/${event.id}`, { replace: true })
+      // First away from here: without its show, this page is "not found".
+      await navigate(`/organizer/events/${event.id}`, { replace: true })
+      client.setQueryData<Event>(
+        ['event', event.id],
+        (old) => old && { ...old, shows: old.shows.filter((s) => s.id !== show.id) },
+      )
     },
   })
   if (show.cancelled_at) return <p className="text-muted">Suất diễn đã huỷ không sửa được nữa.</p>
@@ -658,6 +662,7 @@ function Settings({ event, show }: { event: Event; show: Show }) {
           e.preventDefault()
           save.mutate(new FormData(e.currentTarget))
         }}
+        onInput={() => save.isSuccess && save.reset()}
       >
         <h2 className="text-xl font-bold">Thời gian</h2>
         <Field
@@ -756,6 +761,7 @@ export function Prices(props: { event: Event; show: Show; editable: boolean; adm
                   ...(editable && { price: Number(f.get('price')) }),
                 })
               }}
+              onInput={() => category.isSuccess && category.reset()}
             >
               <Field label="Tên" name="name" maxLength={100} required defaultValue={c.name} />
               <Field

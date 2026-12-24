@@ -46,13 +46,17 @@ export function AdminLayout() {
         </Notice>
       </Stop>
     )
-  if (me.error || door.error)
-    return (
+  // With the answers at hand, a lost connection must not take away a page someone is writing on.
+  if (!me.data || !door.data) {
+    const error = me.error ?? door.error
+    return error ? (
       <Stop>
-        <Failure error={me.error ?? door.error} retry={() => (me.error ? me : door).refetch()} />
+        <Failure error={error} retry={() => (me.error ? me : door).refetch()} />
       </Stop>
+    ) : (
+      <Loading />
     )
-  if (!door.data) return <Loading />
+  }
   return (
     <div className="page max-w-5xl pt-6">
       <nav aria-label="Quản trị" className="flex flex-wrap gap-x-1 border-b border-line">

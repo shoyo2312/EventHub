@@ -20,6 +20,13 @@ function storage(area: () => Storage) {
         else memory.set(key, value)
       }
     },
+    clear() {
+      try {
+        area().clear()
+      } catch {
+        memory.clear()
+      }
+    },
   }
 }
 export const onDevice = storage(() => localStorage)

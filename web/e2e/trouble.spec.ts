@@ -1,17 +1,8 @@
 /** Buying a ticket when something goes wrong: the network, the clock, the browser. */
-import { expect, openSection, seat, signIn, test, type Page } from './test'
+import { comeBackLater, expect, openSection, seat, signIn, test, type Page } from './test'
 import { newCustomer, newEvent, order, transfer } from './world'
 
 const buyPath = (e: { id: string; showId: string }) => `/events/${e.id}/buy/${e.showId}`
-/** Coming back to a page after a while makes it ask the server again, a few times if it must. */
-async function comeBackLater(page: Page) {
-  await page.clock.runFor(11_000)
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  for (let i = 0; i < 10; i++) {
-    await page.clock.runFor(5000)
-    await page.waitForTimeout(100)
-  }
-}
 const picked = (page: Page, name: string) => page.getByRole('button', { name: `Bỏ ${name}` })
 const LOST = 'Không kết nối được máy chủ'
 

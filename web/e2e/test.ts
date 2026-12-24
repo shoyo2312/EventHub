@@ -27,3 +27,13 @@ export const seat = (page: Page, name: string) => {
 }
 export const openSection = (page: Page, name: string) =>
   page.getByRole('button', { name: new RegExp(`^Khu ${name} `) }).click()
+/** Coming back to a page after a while makes it ask the server again, a few times if it must.
+ * Needs `page.clock.install()`. */
+export async function comeBackLater(page: Page) {
+  await page.clock.runFor(11_000)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  for (let i = 0; i < 10; i++) {
+    await page.clock.runFor(5000)
+    await page.waitForTimeout(100)
+  }
+}

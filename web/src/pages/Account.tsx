@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { FormEvent, ReactNode } from 'react'
 import { api, body, fieldError } from '../api/client'
 import { Failure, Field, Loading, Notice, Submit } from '../components/ui'
-import { useMe } from '../lib/hooks'
+import { useMe, useSignOut } from '../lib/hooks'
 import { setToken } from '../lib/session'
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -43,10 +43,7 @@ export function Account() {
   })
   const logOutAll = useMutation({
     mutationFn: () => api.POST('/api/v1/auth/logout-all'),
-    onSuccess: () => {
-      setToken(null)
-      client.clear()
-    },
+    onSuccess: useSignOut(),
   })
 
   if (!me.data)
@@ -63,7 +60,11 @@ export function Account() {
       <h1 className="text-3xl font-bold">Tài khoản</h1>
 
       <Section title="Họ và tên">
-        <form className="space-y-4" onSubmit={(e) => rename.mutate(read(e))}>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => rename.mutate(read(e))}
+          onInput={() => rename.isSuccess && rename.reset()}
+        >
           <Field
             label="Họ và tên"
             name="full_name"

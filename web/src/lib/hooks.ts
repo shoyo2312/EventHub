@@ -1,8 +1,8 @@
-import { queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api, body } from '../api/client'
 import { serverNow } from './clock'
-import { useToken } from './session'
+import { inTab, setToken, useToken } from './session'
 
 /** The signed-in user. Keyed by token, so another account never sees the last one's answer. */
 export function useMe() {
@@ -12,6 +12,16 @@ export function useMe() {
     queryFn: () => body(api.GET('/api/v1/me')),
     enabled: !!token,
   })
+}
+
+/** Nothing of this account stays for whoever uses this browser next. */
+export function useSignOut() {
+  const client = useQueryClient()
+  return () => {
+    setToken(null)
+    inTab.clear()
+    client.clear()
+  }
 }
 
 /** What staging and production have different: the terms in force, and the key of the bot check. */
