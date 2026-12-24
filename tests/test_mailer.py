@@ -90,7 +90,7 @@ def test_an_error_of_the_mail_server_does_not_name_the_customer(monkeypatch):
 
 
 def test_money_and_times_read_the_vietnamese_way():
-    assert mailer.vnd(2_500_000) == "2.500.000đ"
+    assert mailer.vnd(2_500_000) == "2,500,000đ"
     assert mailer.vnd(0) == "0đ"
     assert mailer.when(datetime(2026, 12, 19, 13, 0, tzinfo=UTC)) == "20:00 Thứ Bảy, 19/12/2026"
     # 18:05 UTC is already past midnight in Vietnam.
