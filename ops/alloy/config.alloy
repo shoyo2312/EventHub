@@ -38,7 +38,8 @@ prometheus.exporter.postgres "main" {
 }
 
 prometheus.exporter.redis "main" {
-  redis_addr = "redis:6379"
+  redis_addr     = "redis:6379"
+  redis_password = sys.env("REDIS_PASSWORD")
 }
 
 prometheus.scrape "infrastructure" {

@@ -104,7 +104,15 @@ services:
     cap_drop: [ALL]
     # noeviction: the waiting room lives here, and its keys have a TTL, so any volatile-* policy
     # could throw customers out of the queue.
-    command: [redis-server, --maxmemory, 512mb, --maxmemory-policy, noeviction, --appendonly, "yes"]
+    # The password comes from the environment, so that `docker ps` does not show it; redis-cli reads
+    # the same variable. Empty means none, as before there was one: a deploy must not need it.
+    command:
+      - sh
+      - -c
+      - >-
+        exec docker-entrypoint.sh redis-server --maxmemory 512mb --maxmemory-policy noeviction
+        --appendonly yes --requirepass "$$REDISCLI_AUTH"
+    environment: { REDISCLI_AUTH: "${REDIS_PASSWORD:-}" }
     volumes: [redis:/data]
     networks: [app]
     healthcheck:
