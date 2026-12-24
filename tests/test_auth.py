@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import event, func, select, text, update
 
-from app import health, worker
+from app import health, seed, worker
 from app.auth import router as auth_router
 from app.config import Settings, settings
 from app.db import SessionLocal, engine, get_session, redis_client
@@ -119,7 +119,7 @@ def capture_reset_links(monkeypatch) -> list[str]:
     tokens = []
 
     def send(to, mail, *rest, **kwargs):
-        prefix = re.escape(f"{settings.frontend_url}/reset-password?token=")
+        prefix = re.escape(f"{settings.frontend_url}/reset-password#token=")
         for body in (mail.text, mail.html):
             assert re.search(prefix + r"[\w-]+", body), body
         tokens.append(re.search(prefix + r"([\w-]+)", mail.text).group(1))
@@ -768,7 +768,7 @@ def capture_verify_links(monkeypatch) -> list[str]:
     tokens = []
 
     def send(to, mail, *rest, **kwargs):
-        prefix = re.escape(f"{settings.frontend_url}/verify-email?token=")
+        prefix = re.escape(f"{settings.frontend_url}/verify-email#token=")
         for body in (mail.text, mail.html):
             assert re.search(prefix + r"[\w.-]+", body), body
         tokens.append(re.search(prefix + r"([\w.-]+)", mail.text).group(1))
@@ -846,6 +846,140 @@ async def test_users_correct_their_own_name(client, make_user):
     assert r.json()["role"] == "customer"
     assert (await client.patch("/me", json={"full_name": ""}, headers=h)).status_code == 422
     assert (await client.patch("/me", json={"full_name": "Lan"})).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bạn trúng thưởng, mở https://evil.example/x",
+        "Xem www.evil.example",
+        "Lan evil.com/qua-tang",
+        "Lan\x00",
+        "Lan \u202egnp.exe",  # turns the text after it around
+        " \n ",
+    ],
+)
+async def test_a_name_is_not_a_message(client, make_user, name):
+    _, h = await make_user()
+    r = await client.patch("/me", json={"full_name": name}, headers=h)
+    assert r.status_code == 422
+    assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", "full_name"]
+    body = {"email": "x@example.com", "password": PASSWORD, "full_name": name} | TERMS
+    assert (await client.post("/auth/register", json=body)).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("  Nguyễn\r\n\tThị\u00a0 Lan ", "Nguyễn Thị Lan"),
+        ("TS.BS.Trần Văn A", "TS.BS.Trần Văn A"),
+        ("J.R.R. O'Neil-Smith", "J.R.R. O'Neil-Smith"),
+        ("Nguye\u0302\u0303n Lan", "Nguye\u0302\u0303n Lan"),  # accents as macOS types them
+    ],
+)
+async def test_real_names_are_kept_on_one_line(client, make_user, typed, kept):
+    _, h = await make_user()
+    r = await client.patch("/me", json={"full_name": typed}, headers=h)
+    assert (r.status_code, r.json().get("full_name")) == (200, kept)
+
+
+async def test_mail_to_an_unconfirmed_address_carries_nothing_the_sender_wrote(
+    client, make_user, monkeypatch
+):
+    """Anyone can register with, or change to, a stranger's address: the mail that goes there must
+    not be a way to send that stranger a text of one's own from our domain."""
+    sent = []
+    monkeypatch.setattr(auth_router, "send_email", lambda to, mail, **_: sent.append(mail))
+    text = "GỌI NGAY 0900 000 000"
+    body = {"email": "stranger@example.com", "password": PASSWORD, "full_name": text} | TERMS
+    assert (await client.post("/auth/register", json=body)).status_code == 201
+    r = await _login(client, "stranger@example.com", PASSWORD)
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    change = {"email": "another@example.com", "current_password": PASSWORD}
+    assert (await client.post("/me/email", json=change, headers=h)).status_code == 202
+    reset = {"email": "stranger@example.com"}
+    assert (await client.post("/auth/password-reset/request", json=reset)).status_code == 202
+
+    assert await worker.send_emails() == 3
+    assert len({mail.subject for mail in sent}) == 3
+    for mail in sent:
+        assert text not in mail.text + mail.html, mail.subject
+
+
+COMMON = ["password12", "QWERTYuiop", "aaaaaaaaaa", "1234567890", "0912345678"]
+
+
+@pytest.mark.parametrize("password", COMMON)
+async def test_a_password_everyone_tries_first_is_refused(client, make_user, monkeypatch, password):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    register = {"email": "lan@example.com", "password": password, "full_name": "Lan"} | TERMS
+    change = {"current_password": PASSWORD, "new_password": password}
+    reset = {"token": await _reset_link(client, user, sent), "new_password": password}
+    for path, body, field in [
+        ("/auth/register", register, "password"),
+        ("/me/password", change, "new_password"),
+        ("/auth/password-reset/confirm", reset, "new_password"),
+    ]:
+        r = await client.post(path, json=body, headers=h)
+        assert r.status_code == 422, path
+        assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", field]
+    # Nothing changed, and the link was not used up.
+    assert (await _login(client, user.email, PASSWORD)).status_code == 200
+    better = reset | {"new_password": "matcha 888"}
+    r = await client.post("/auth/password-reset/confirm", json=better)
+    assert r.status_code == 204
+
+
+@pytest.mark.parametrize("password", ["short", *COMMON])
+def test_the_first_admin_needs_a_good_password_too(monkeypatch, password):
+    monkeypatch.setattr("sys.argv", ["app.seed", "admin", "admin@example.com"])
+    monkeypatch.setattr(seed.getpass, "getpass", lambda _: password)
+    monkeypatch.setattr(seed, "create_admin", None)  # must not be reached
+    with pytest.raises(SystemExit, match="[Pp]assword"):
+        seed.main()
+
+
+@pytest.mark.parametrize("path", ["/me/password", "/auth/password-reset/confirm"])
+async def test_the_owner_hears_of_a_new_password(client, make_user, monkeypatch, path):
+    links = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    if path != "/me/password":
+        body = {"token": await _reset_link(client, user, links), "new_password": "a new password"}
+    sent = []
+    monkeypatch.setattr(auth_router, "send_email", lambda to, mail, **_: sent.append((to, mail)))
+    refused = {"current_password": "wrong", "token": "wrong"}
+    assert (await client.post(path, json=body | refused, headers=h)).status_code == 422
+    assert await worker.send_emails() == 0
+
+    assert (await client.post(path, json=body, headers=h)).is_success
+    # Told at the address the account had then, whatever a thief does next.
+    async with SessionLocal() as session:
+        moved = update(User).where(User.id == user.id).values(email="thief@example.com")
+        await session.execute(moved)
+        await session.commit()
+    assert await worker.send_emails() == 1
+    [(to, mail)] = sent
+    assert to == user.email and mail.subject == "Mật khẩu EventHub đã được đổi"
+    for body in (mail.text, mail.html):
+        assert "Nếu không phải bạn" in body and "://" not in body
+
+
+@pytest.mark.parametrize("missing", ["confirmed", "deliverable"])
+async def test_no_word_of_a_new_password_to_an_address_that_may_be_a_strangers(
+    client, make_user, missing
+):
+    user, h = await make_user()
+    change = {"email_verified_at": None}
+    if missing == "deliverable":
+        change = {"email_undeliverable_at": func.now()}
+    async with SessionLocal() as session:
+        await session.execute(update(User).where(User.id == user.id).values(**change))
+        await session.commit()
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    assert (await client.post("/me/password", json=body, headers=h)).status_code == 200
+    assert await worker.send_emails() == 0
 
 
 # ---------- consent to the terms (3.6) ----------

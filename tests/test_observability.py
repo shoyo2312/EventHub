@@ -25,6 +25,7 @@ async def test_request_id_is_in_the_response_and_the_log(client, caplog):
     r = await client.get("/shows", headers={"X-Request-ID": "nginx-abc.123"})
     assert r.headers["x-request-id"] == "nginx-abc.123"  # the one nginx logged
     assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-content-type-options"] == "nosniff"
     [line] = _requests(caplog)
     assert line.request_id == "nginx-abc.123"
     assert line.getMessage().startswith("GET /shows 200 ")
@@ -144,6 +145,21 @@ async def test_a_500_reaches_sentry_without_customer_data(sentry, make_user, mon
     token = org_h["Authorization"].removeprefix("Bearer ")
     for private in (ip, email, token):
         assert private not in sent, private
+
+
+async def test_every_new_admin_is_an_alert_of_its_own(sentry, client, make_user):
+    """Sentry mails about a new issue, not about one more event in an old one."""
+    _, admin_h = await make_user("admin")
+    users = [(await make_user())[0] for _ in range(2)]
+    for role in ("organizer", "admin"):
+        for user in users:
+            r = await client.patch(f"/admin/users/{user.id}", json={"role": role}, headers=admin_h)
+            assert r.status_code == 200
+    sentry_sdk.flush()
+    assert len(sentry) == 2  # none for an organizer
+    assert len({tuple(e["fingerprint"]) for e in sentry}) == 2
+    for event, user in zip(sentry, users, strict=True):
+        assert str(user.id) in json.dumps(event) and user.email not in json.dumps(event)
 
 
 async def test_customer_mistakes_are_not_sent(sentry, client):

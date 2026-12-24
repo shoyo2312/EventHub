@@ -13,7 +13,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 1 | Đăng ký hợp lệ | ✅ 201, tạo tài khoản với role `customer` | — |
 | 2 | Email đã tồn tại, kể cả khác chữ hoa/thường | ✅ 409 `EMAIL_TAKEN`. DB có unique index trên `lower(email)` | — |
 | 3 | Hai request đăng ký cùng email cùng lúc | ✅ Unique index trong DB chặn, request sau nhận 409 | — |
-| 4 | Mật khẩu ngắn hơn 10 ký tự, email sai định dạng | ✅ 422 `VALIDATION_ERROR` | — |
+| 4 | Mật khẩu ngắn hơn 10 ký tự, chỉ có chữ số (số điện thoại), hoặc nằm trong 100.000 mật khẩu hay gặp nhất; email sai định dạng | ✅ 422 `VALIDATION_ERROR`. (đã sửa) Trước đây `1234567890` và `password12` vẫn được nhận | — |
 | 5 | Tự gửi `role: admin` khi đăng ký | ✅ Bị bỏ qua, luôn là `customer` | — |
 | 6 | Đăng nhập đúng | ✅ Nhận JWT, hết hạn sau 7 ngày với khách, 12 giờ với organizer và admin | — |
 | 7 | Sai mật khẩu hoặc email không tồn tại | ✅ Cùng trả 401 `INVALID_CREDENTIALS` với thời gian xử lý như nhau, nên không dò ra được email nào có tài khoản | — |
@@ -25,8 +25,10 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 13 | Link quá 30 phút, hoặc token sai | ✅ 422 `INVALID_RESET_TOKEN` | — |
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
 | 15 | Gửi email reset thất bại (SMTP lỗi) | ✅ (đã sửa) Yêu cầu chỉ ghi sự kiện `PasswordResetRequested` `{user_id}` vào outbox. Worker tạo token, gửi email, và thử lại theo outbox nếu SMTP lỗi; mỗi lần thử một token mới, nên outbox không bao giờ chứa token | — |
-| 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password?token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
+| 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password#token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
 | 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay. (đã sửa) Link đặt lại mật khẩu gửi trước thời điểm đó cũng bị từ chối, kể cả khi đang được dùng đúng lúc chủ tài khoản đổi mật khẩu | Nếu kẻ gian còn đọc được hộp thư thì vẫn xin được link mới: phải bảo vệ hộp thư trước |
+| 162 | Kẻ lạ đăng ký bằng email của người khác, tên là một đoạn quảng cáo kèm link | ✅ (đã sửa) Email xác minh, email đổi địa chỉ và email đặt lại mật khẩu không in tên nữa. Tên chỉ có một dòng, không nhận link và ký tự điều khiển. Trước khi sửa, người lạ nhận được nguyên đoạn đó từ tên miền của EventHub | — |
+| 163 | Kẻ gian đổi được mật khẩu của khách | ✅ (đã sửa) Email của tài khoản được báo ngay, dù đổi bằng mật khẩu cũ hay bằng link đặt lại; địa chỉ gửi được chốt lúc đổi, nên đổi email ngay sau đó cũng không giấu được. Địa chỉ chưa xác minh hoặc bị trả thư thì không gửi | — |
 
 ## 2. Token và phân quyền (`app/auth/security.py`)
 
@@ -53,6 +55,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ (đã sửa) Ghế hiện `AVAILABLE` và người khác giữ được ngay khi quá hạn, kể cả lúc worker dừng. Worker dọn lại sau tối đa khoảng 10 giây (`test_overdue_seats_sell_while_the_worker_is_down`) | — |
 | 32 | Nhiều người cùng mở sơ đồ ghế khi mở bán | ✅ Sơ đồ ghế, danh sách show và trang sự kiện đã publish được cache 2 giây trong Redis. Lúc cache hết hạn, những người mở cùng lúc dùng chung một lượt đọc DB ở mỗi process. Giữ ghế luôn kiểm tra lại trong DB | — |
 | 160 | Một máy gọi dồn `GET /shows`, mỗi lần một `from` khác để né cache | ✅ (đã sửa) Số ghế trống được đếm riêng, mỗi show một lần mỗi 2 giây ở mỗi process, nên trang không có trong cache cũng rẻ. `from` và `to` làm tròn về phút. nginx cho mỗi địa chỉ 50 trang công khai mỗi giây, quá thì 429. Trước khi sửa, 100 kết nối gọi dồn làm p95 của giữ ghế và webhook lên hơn 2 giây | Nhiều IP cùng gọi thì cần Cloudflare chặn |
+| 161 | Người lạ gửi dồn file 6 MB vào `POST /events/{id}/poster` mà không đăng nhập | ✅ (đã sửa) Quyền của người gửi được kiểm tra trước khi đọc file, và nginx chỉ nhận 4 file cùng lúc từ một địa chỉ. Trước khi sửa, FastAPI chép cả file vào bộ nhớ rồi mới trả 401: 40 file cùng lúc làm một API giới hạn 256 MB bị giết | — |
 
 ## 4. Organizer: sự kiện, poster, show, hạng vé, doanh thu
 

@@ -1022,7 +1022,7 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 - Token ghi **lúc khách yêu cầu**, không phải lúc gửi email. Đổi mật khẩu, đặt lại mật khẩu hay đăng xuất mọi nơi sau thời điểm đó thì link hết hiệu lực. Nếu không, kẻ từng biết mật khẩu yêu cầu đổi email trước rồi vẫn chiếm được tài khoản sau khi chủ đã đổi mật khẩu.
 - Đổi xong thì mọi link đặt lại mật khẩu đã gửi tới địa chỉ cũ cũng hết hiệu lực.
 - Địa chỉ cũ được báo, trừ khi nó đang bị trả thư hoặc chưa từng xác minh, vì khi đó rất có thể là địa chỉ gõ nhầm của người khác.
-- Frontend cần trang `/change-email?token=...`, gọi endpoint xác nhận khi khách bấm nút.
+- Frontend cần trang `/change-email#token=...`, gọi endpoint xác nhận khi khách bấm nút.
 
 ### 3.4 CAPTCHA khi đăng ký
 
@@ -1783,6 +1783,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 Sửa so với bản mẫu, mỗi điểm có test trong `tests/test_deploy.py`:
 - **`--no-deps` khi chạy migration.** Không có nó, Compose dựng lại cả Postgres và Redis nếu cấu hình của chúng đã đổi. Đã gặp thật: Postgres khởi động lại giữa lúc có tải, 63 request lỗi 500. Vì vậy `deploy.sh` **không** áp dụng thay đổi của Postgres, Redis, cloudflared, Alloy: chạy tay `docker compose up -d <dịch vụ>` vào lúc vắng khách.
+- **Bản vá của image người khác làm.** nginx, Redis, cloudflared và Alloy ghim theo digest trong `compose.prod.yml`, nên không tự đổi, và cũng không tự được vá. Dependabot mở PR khi có bản mới; `scan.yml` quét mọi image vào sáng thứ Hai và gửi email khi có lỗi đã có bản vá. nginx theo mỗi lần deploy; phần còn lại làm tay, mỗi tháng một lần và mỗi khi `scan` đỏ, vào lúc vắng khách: `docker compose build --pull postgres`, rồi `docker compose up -d postgres redis cloudflared alloy docker_api`.
 - **Kiểm tra `/health/ready` sau khi thay mỗi bản API.** Healthcheck của Docker chỉ hỏi app còn sống không, nên sai mật khẩu DB thì cả hai bản đều bị thay.
 - **Chỉ deploy commit đã nằm trên `main`.**
 - **Danh sách bản API đọc từ `compose.prod.yml` của chính commit đang deploy** (23/12/2026). Trước đó nó nằm cứng trong script, nên quay lui về một commit có ít bản API hơn sẽ hỏng.
@@ -2093,6 +2094,8 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 
 2. API có `GET /metrics`, worker mở cổng 9100. Cả hai chỉ thấy được từ mạng nội bộ của cụm.
 3. Alloy ([C.7](#c7-alloy)) gom số liệu app, Postgres, Redis, máy chủ và log của mọi container, gửi về Grafana Cloud. Tạo user riêng cho việc giám sát: `CREATE ROLE monitor LOGIN PASSWORD '...'; GRANT pg_monitor TO monitor;`
+
+   Alloy **không** được cầm `docker.sock`, cũng không được thấy ổ đĩa của máy chủ: ai có `docker.sock` là có quyền root, dù mount `:ro`. Nó hỏi Docker qua dịch vụ `docker_api` ([`docker-api.conf`](../ops/alloy/docker-api.conf)), chỉ được danh sách container và log; câu trả lời có biến môi trường của container thì proxy tự thay bằng ba trường Alloy cần. Thử ngày 24/12/2026 với Alloy v1.23.0: log vẫn về đủ, cả sau khi container khởi động lại; lệnh tạo container, chạy lệnh, chép file ra đều bị 403. Dung lượng đĩa đọc qua một thư mục của repo, nên chỉ có số của ổ chứa repo.
 4. Ba bảng theo dõi:
    - **Sức khoẻ:** request mỗi giây, tỉ lệ 5xx, p50/p95/p99 theo `route`, CPU, RAM, đĩa, kết nối Postgres, RAM Redis.
    - **Đợt mở bán:** độ dài hàng chờ, số người được vào mỗi phút, lượt giữ và tỉ lệ `seat_unavailable`, đơn đang chờ tiền, số vé đã bán.
@@ -2609,15 +2612,15 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 - [ ] **Cổng mở:** `nmap -Pn -p- <IP>` chỉ thấy 22.
 - [ ] **TLS:** https://www.ssllabs.com/ssltest đạt A trở lên.
 - [x] **Thư viện:** `uv audit --no-dev --preview-features audit-command` không có lỗ hổng (ngày 13/12/2026: 73 gói, sạch; ngày 21/12/2026: 80 gói, sạch). CI chạy lệnh này ở mỗi lần push.
-- [ ] **Image:** `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:<digest> image --severity HIGH,CRITICAL --ignore-unfixed <image>` không có gì, với cả sáu image trong `compose.prod.yml`. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
+- [ ] **Image:** workflow `scan` ([`scan.yml`](../.github/workflows/scan.yml)) xanh ngay trước khi mở bán: Trivy không thấy lỗi HIGH, CRITICAL nào đã có bản vá, với cả sáu image trong `compose.prod.yml`. Workflow tự chạy sáng thứ Hai. Ngoại lệ nằm trong `.trivyignore.yaml`, mỗi dòng có hạn. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
   - **21/12/2026, máy dev.** Trivy 0.77.0 (`sha256:6c905f47…7f54a36`, cùng digest ở Docker Hub và GHCR), quét file của `docker save` bằng `--input` thay vì cho Trivy mở `docker.sock`. Image app và Postgres build từ HEAD, trên base image mới nhất (19/12).
     - App: 5 lỗi, đều ở bản pip có sẵn trong base image (`pip/_vendor`: urllib3 2.7.0, msgpack 1.1.2, setuptools 70.3.0). `.venv` của app sạch, khớp `uv audit`. Đã gỡ pip khỏi image chạy: còn 0. Image vẫn qua hai bước kiểm tra của CI.
     - nginx: bản alpine có 9 lỗi ở busybox, bản Debian `nginx:1.30` không có lỗi nào, cùng nginx 1.30.9 và cùng module. Đã đổi sang bản Debian, cả trong CI; bước kiểm tra nginx của CI cho kết quả như cũ.
     - cloudflared: 9 lỗi ở 2026.12.0, 0 ở 2026.12.2. alloy: 10 lỗi ở v1.22.1, 3 ở v1.23.0; `alloy validate` với cấu hình của mình đạt. redis 8: 0.
     - Postgres: base image mới đã sửa hết lỗi ở gói Debian. Còn 30, đều là thư viện chuẩn Go trong `gosu` (bản mới nhất, 1.20, vẫn build bằng Go 1.24.6). `govulncheck -mode=binary` với gosu: 0 lỗi nằm trên đường code gosu gọi tới. Coi là ngoại lệ: quét image Postgres với `--skip-files usr/local/bin/gosu`, rồi chạy govulncheck cho gosu.
     - Còn lại, chờ upstream: alloy v1.23.0 có `golang.org/x/net` 0.63.0 (CVE-2026-97044, tốn CPU khi xử lý tên miền; govulncheck xác nhận alloy có gọi tới), và `login`, `passwd` của Ubuntu (CVE-2026-150246). Rủi ro thấp: alloy không nhận kết nối từ ngoài, chỉ gọi tới các địa chỉ trong cấu hình. Dependabot đề xuất bản mới mỗi tuần.
-    - Quét lại trước khi mở bán: base image đổi mỗi tuần.
-- [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài.
+    - Quét lại ngày 24/12/2026: app, nginx, redis, cloudflared 0; alloy vẫn ba lỗi trên.
+- [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài. Từ 24/12/2026 CI quét lại toàn bộ lịch sử ở mỗi lần push.
 - [ ] **Quyền DB:** app không đổi được cấu trúc bảng, không chạy được lệnh trên máy chủ ([4.2](#42-compose-cho-production)).
 - [x] **Xem dữ liệu của người khác:** với mỗi endpoint có `{id}`, có một test gọi bằng tài khoản khác và nhận 404 hoặc 403. Liệt kê từng endpoint và tên test vào một bảng; dòng nào trống thì viết thêm test. **Đã làm ngày 21/12/2026:** bảng là `ROUTES` trong `tests/test_access.py`, đủ 45 endpoint. Mỗi endpoint được gọi bằng organizer khác, khách khác, nhân viên soát vé, và cả organizer của show với những thứ của khách và của admin, luôn kèm body hợp lệ để lỗi 422 không che mất kiểm tra quyền (`test_no_one_reaches_what_is_not_theirs`). `test_every_endpoint_with_an_id_has_a_row` làm CI hỏng khi có endpoint mới mà chưa có dòng. Đã thử ngược: bỏ kiểm tra chủ sự kiện, chủ hold, chủ đơn hoặc quyền admin thì test hỏng. Token hàng chờ có hai lớp bảo vệ, chỉ bỏ cả hai thì mới lộ.
 - [x] **Token:** token hết hạn, token sửa một ký tự, token `alg: none`, token hàng chờ dùng làm token đăng nhập đều nhận 401. `test_forged_expired_and_borrowed_tokens_do_not_sign_in` thử thêm token ký bằng khoá khác và token xác minh email. Đã thử ngược: bỏ kiểm tra hạn, hoặc bỏ kiểm tra chữ ký, thì test hỏng.

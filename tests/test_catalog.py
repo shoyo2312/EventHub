@@ -518,6 +518,37 @@ async def test_poster_upload_checks_content_and_size(client, make_user):
     assert r.json()["error"]["code"] == "FILE_TOO_LARGE"
 
 
+async def test_a_file_is_not_read_before_its_sender_may_upload_it(client, make_user):
+    """FastAPI stores the whole body of a File() parameter before it looks at the token: 110 files
+    at once, from anyone, were more memory than an API process may use."""
+    _, org_h = await make_user("organizer")
+    _, other_h = await make_user("organizer")
+    _, customer_h = await make_user()
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    read = 0
+
+    async def body():
+        nonlocal read
+        for _ in range(100):
+            read += 1
+            yield b"x" * 65536
+
+    kind = {"Content-Type": "multipart/form-data; boundary=b"}
+    for headers, status in [({}, 401), (customer_h, 403), (other_h, 404)]:
+        r = await client.post(f"/events/{event_id}/poster", content=body(), headers=headers | kind)
+        assert (r.status_code, read) == (status, 0)
+
+
+async def test_a_poster_without_a_file_is_a_422(client, make_user):
+    _, org_h = await make_user("organizer")
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    url = f"/events/{event_id}/poster"
+    for sent in ({"files": {"image": ("p.png", PNG)}}, {"data": {"file": "text"}}, {"json": {}}):
+        r = await client.post(url, headers=org_h, **sent)
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", "file"]
+
+
 async def _fetch(url: str) -> httpx.Response:
     """GETs a poster URL the way a browser would: straight from the bucket, no auth."""
     async with httpx.AsyncClient() as http:
