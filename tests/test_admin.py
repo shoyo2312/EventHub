@@ -206,6 +206,42 @@ async def test_submit_while_the_only_show_is_deleted_is_refused(client, make_use
     assert await db(status) == "DRAFT"
 
 
+@pytest.mark.parametrize("what", ["show", "price"])
+async def test_an_edit_that_waits_for_its_show_to_be_deleted_is_a_404(client, make_user, what):
+    org_h, _, show, _ = await _draft_with_one_show(client, make_user)
+    url, body = {
+        "show": (f"/shows/{show['id']}", {"starts_at": in_days(50)}),
+        "price": (f"/ticket-categories/{show['categories'][0]['id']}", {"price": 1_000}),
+    }[what]
+    # The deletion stops at its last step.
+    async with stalled(f"SELECT 1 FROM shows WHERE id = '{show['id']}' FOR KEY SHARE"):
+        delete = asyncio.create_task(client.delete(f"/shows/{show['id']}", headers=org_h))
+        await blocked_or_done(delete, waiters=1)
+        edit = asyncio.create_task(client.patch(url, json=body, headers=org_h))
+        await blocked_or_done(edit, waiters=2)
+
+    assert (await delete).status_code == 204
+    assert (await edit).status_code == 404
+
+
+async def test_a_show_added_while_its_venue_is_deleted_is_refused(client, make_user):
+    org_h, event_id, _, _ = await _draft_with_one_show(client, make_user)
+    _, admin_h = await make_user("admin")
+    venue = await make_venue(client, admin_h)
+    body = {"venue_id": venue["id"], "starts_at": in_days(40), "categories": CATEGORIES}
+    async with stalled("LOCK TABLE admin_actions IN ACCESS EXCLUSIVE MODE"):
+        delete = asyncio.create_task(client.delete(f"/admin/venues/{venue['id']}", headers=admin_h))
+        await blocked_or_done(delete, waiters=1)
+        add = asyncio.create_task(
+            client.post(f"/events/{event_id}/shows", json=body, headers=org_h)
+        )
+        await blocked_or_done(add, waiters=2)
+
+    assert (await delete).status_code == 204
+    r = await add
+    assert (r.status_code, r.json()["error"]["message"]) == (422, "Venue not found.")
+
+
 # ---------- search ----------
 
 

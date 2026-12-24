@@ -418,7 +418,7 @@ async def delete_venue(
     """A venue entered wrong is deleted, then created again (#59). Only while no show uses it,
     since a show's seats point at the venue's."""
     # Locked: adding a show takes a key-share lock on this row, so it is either seen below or
-    # waits, then fails on the foreign key.
+    # waits, then finds the venue gone.
     venue = await session.get(Venue, venue_id, with_for_update=True)
     if venue is None:
         raise not_found("Venue")

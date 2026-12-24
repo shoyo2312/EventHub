@@ -286,6 +286,8 @@ async def _owned_show(
     if show is None:
         raise not_found("Show")
     await _owned_event(session, show.event_id, user, lock)
+    if lock and await session.get(Show, show_id, populate_existing=True) is None:
+        raise not_found("Show")  # deleted while this waited for the lock
     return show
 
 
@@ -865,7 +867,9 @@ async def create_show(
         raise invalid_state("Shows can only be added while the event is DRAFT or REJECTED.")
     _future(body.starts_at)
     _sale_before_show(body)
-    if await session.get(Venue, body.venue_id) is None:
+    # Locked as its foreign key will be, so an admin deleting the venue now is waited for.
+    lock = {"read": True, "key_share": True}
+    if await session.get(Venue, body.venue_id, with_for_update=lock) is None:
         raise validation_error(
             "Venue not found.", [{"loc": ["body", "venue_id"], "message": "not found"}]
         )
@@ -921,7 +925,7 @@ async def update_show(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
-    show = await _owned_show(session, show_id, user)
+    show = await _owned_show(session, show_id, user, lock=True)
     # Waits for a payment or a cancellation being recorded, and then sees it.
     await session.refresh(show, with_for_update=True)
     if show.cancelled_at is not None:
