@@ -1733,13 +1733,29 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 | Required reviewers | Không | **Bạn** |
 | Deployment branches | `main` | `main` |
 | Secret `DEPLOY_SSH_KEY` | Khoá staging | Khoá production |
-| Variable `DEPLOY_TARGET` | `deploy@<IP staging>` | `deploy@<IP production>` |
-| Variable `DEPLOY_KNOWN_HOSTS` | Kết quả `ssh-keyscan -t ed25519 <IP>`, đã so với dấu vân tay xem trên máy chủ | Tương tự |
-| Variable `PUBLIC_URL` | `https://api-staging.<domain>` | `https://api.<domain>` |
+| Secret `DEPLOY_TARGET` | `deploy@<địa chỉ Tailscale của staging>` | `deploy@<IP production>` |
+| Secret `DEPLOY_KNOWN_HOSTS` | Kết quả `ssh-keyscan -t ed25519 <IP>`, đã so với dấu vân tay xem trên máy chủ | Tương tự |
+| Secret `PUBLIC_URL` | `https://api-staging.<domain>` | `https://api.<domain>` |
+| Variable `TAILSCALE_CLIENT_ID`, `TAILSCALE_AUDIENCE` | Lấy ở bước 5 | Để trống: VPS có cổng SSH công khai |
 
-5. Sau lần build đầu tiên, đổi gói image trên GHCR thành công khai, để máy chủ tải về mà không cần đăng nhập.
-6. `IMAGE_OWNER` trong `.env` là tên tài khoản GitHub, viết thường.
-7. Khi máy chủ đã sẵn sàng, thêm biến cấp repo (Settings → Secrets and variables → Actions → Variables) `DEPLOY_STAGING` bằng `true`, rồi sau này `DEPLOY_PRODUCTION`. Chưa có biến thì workflow chỉ build image và bỏ qua phần deploy, nên merge vào `main` không bị đỏ. Production chỉ chạy sau khi staging thành công.
+   Chỉ `DEPLOY_SSH_KEY` là bí mật thật. Ba giá trị kia cũng lưu dạng secret vì repo công khai thì log của Actions cũng công khai, và GitHub chỉ che secret.
+
+5. **Đường vào staging.** Máy ở nhà không có cổng SSH công khai, nên workflow vào mạng Tailscale trước. Mỗi lần chạy, GitHub cấp cho nó một danh tính ngắn hạn (OIDC) và Tailscale nhận danh tính đó, nên không phải lưu khoá nào.
+   - Tailscale → Access controls: thêm `tag:ci`, chỉ cho nó tới cổng 22 của máy staging. `*` ở `src` gồm cả máy gắn tag, nên phải đổi thành `autogroup:member`. Phần `tests` khiến Tailscale từ chối lưu nếu luật mở rộng hơn thế.
+
+```json
+"tagOwners": {"tag:ci": ["autogroup:admin"]},
+"grants": [
+    {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+    {"src": ["tag:ci"], "dst": ["<địa chỉ staging>"], "ip": ["tcp:22"]},
+],
+"tests": [{"src": "tag:ci", "accept": ["<địa chỉ staging>:22"], "deny": ["<địa chỉ staging>:80", "<một máy khác>:22"]}],
+```
+
+   - Tailscale → Settings → Trust credentials → Credential → OpenID Connect: Issuer GitHub, scope Auth Keys (Write), tag `tag:ci`. Subject là `repo:<owner>@<mã số>/<repo>@<mã số>:environment:staging`; phần đứng trước `:environment` lấy bằng `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Repo tạo trước 15/7/2026 thì không có mã số.
+6. Sau lần build đầu tiên, đổi gói image trên GHCR thành công khai, để máy chủ tải về mà không cần đăng nhập.
+7. `IMAGE_OWNER` trong `.env` là tên tài khoản GitHub, viết thường.
+8. Khi máy chủ đã sẵn sàng, thêm biến cấp repo (Settings → Secrets and variables → Actions → Variables) `DEPLOY_STAGING` bằng `true`, rồi sau này `DEPLOY_PRODUCTION`. Chưa có biến thì workflow chỉ build image và bỏ qua phần deploy, nên merge vào `main` không bị đỏ. Production chỉ chạy sau khi staging thành công.
 
 **Luồng hoạt động:** merge vào `main` → CI → build image gắn mã commit → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 

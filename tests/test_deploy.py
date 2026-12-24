@@ -181,3 +181,11 @@ def test_cleaning_up_touches_only_eventhub_images(server):
     title = re.search(r"label=(\S+)", prune)
     assert title, "would delete the unused images of everything else on the server"
     assert f"LABEL {title[1]}\n" in (ROOT / "Dockerfile").read_text()
+
+
+def test_the_public_log_of_a_deploy_does_not_name_the_server():
+    """The repository is public, so are its workflow logs, and GitHub blanks out only secrets."""
+    release = (ROOT / ".github/workflows/release.yml").read_text()
+    for name in ("DEPLOY_TARGET", "DEPLOY_KNOWN_HOSTS", "PUBLIC_URL"):
+        assert f"secrets.{name}" in release
+        assert f"vars.{name}" not in release
