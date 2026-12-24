@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Be Vietnam Pro', ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #14131a;
+  --color-muted: #63606e;
+  --color-line: #e6e4ea;
+  --color-wash: #f6f5f7;
+  /* White text on it has a contrast of 4.7:1. */
+  --color-brand: #d63a12;
+  --color-brand-dark: #b02d0b;
+  --color-brand-wash: #fdeee9;
+  --color-good: #0b7a43;
+  --color-good-wash: #e6f6ed;
+  --color-warn: #8a5300;
+  --color-warn-wash: #fff4dc;
+  --color-bad: #b3182a;
+  --color-bad-wash: #fdebed;
+}
+
+@layer base {
+  body {
+    @apply bg-white text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand;
+  }
+  button,
+  select,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 font-semibold transition-colors disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply bg-brand text-white enabled:hover:bg-brand-dark;
+  }
+  a.btn-primary {
+    @apply hover:bg-brand-dark;
+  }
+  .btn-quiet {
+    @apply border border-line bg-white text-ink hover:bg-wash;
+  }
+  .input {
+    @apply min-h-12 w-full rounded-xl border border-line bg-white px-4 aria-invalid:border-bad;
+  }
+  .card {
+    @apply rounded-3xl border border-line bg-white p-6;
+  }
+  .link {
+    @apply font-medium text-brand underline-offset-4 hover:underline;
+  }
+  .page {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}

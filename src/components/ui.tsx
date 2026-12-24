@@ -1,0 +1,184 @@
+import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { explain } from '../api/client'
+import { duration } from '../lib/format'
+import { useNow } from '../lib/hooks'
+
+const TONES = {
+  good: 'bg-good-wash text-good',
+  warn: 'bg-warn-wash text-warn',
+  bad: 'bg-bad-wash text-bad',
+  plain: 'bg-wash text-muted',
+}
+export type Tone = keyof typeof TONES
+
+export function Notice({ tone = 'plain', children }: { tone?: Tone; children: ReactNode }) {
+  return (
+    <div role={tone === 'bad' ? 'alert' : 'status'} className={`rounded-2xl px-4 py-3 ${TONES[tone]}`}>
+      {children}
+    </div>
+  )
+}
+
+export const Badge = ({ tone = 'plain', children }: { tone?: Tone; children: ReactNode }) => (
+  <span className={`inline-block rounded-lg px-2.5 py-1 text-sm font-medium ${TONES[tone]}`}>
+    {children}
+  </span>
+)
+
+export const Failure = ({ error, retry }: { error: unknown; retry?: () => void }) =>
+  error ? (
+    <Notice tone="bad">
+      {explain(error)}{' '}
+      {retry && (
+        <button type="button" className="font-semibold underline" onClick={retry}>
+          Thử lại
+        </button>
+      )}
+    </Notice>
+  ) : null
+
+export const Loading = ({ label = 'Đang tải…' }: { label?: string }) => (
+  <p role="status" className="py-16 text-center text-muted">
+    {label}
+  </p>
+)
+
+type FieldProps = ComponentProps<'input'> & { label: string; hint?: string; problem?: string }
+
+export function Field({ label, hint, problem, ...input }: FieldProps) {
+  const id = useId()
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block font-medium">
+        {label}
+      </label>
+      <input
+        id={id}
+        className="input"
+        aria-invalid={!!problem}
+        aria-describedby={problem || hint ? `${id}-note` : undefined}
+        {...input}
+      />
+      {(problem || hint) && (
+        <p id={`${id}-note`} className={`mt-1.5 text-sm ${problem ? 'text-bad' : 'text-muted'}`}>
+          {problem ?? hint}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function Submit({ busy, children, ...button }: ComponentProps<'button'> & { busy: boolean }) {
+  return (
+    <button type="submit" className="btn btn-primary w-full" disabled={busy} {...button}>
+      {busy ? 'Đang xử lý…' : children}
+    </button>
+  )
+}
+
+/** Counts down to `until`. The server decides when time is really up: `onEnd` should ask it. */
+export function Countdown({ until, onEnd }: { until: string; onEnd?: () => void }) {
+  const left = (Date.parse(until) - useNow()) / 1000
+  const over = left <= 0
+  const end = useEffectEvent(() => onEnd?.())
+  useEffect(() => {
+    if (over) end()
+  }, [over])
+  return (
+    <span role="timer" className={`font-semibold tabular-nums ${left < 60 ? 'text-bad' : ''}`}>
+      {duration(left)}
+    </span>
+  )
+}
+
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(id)
+  }, [copied])
+  return (
+    <button
+      type="button"
+      className="min-h-9 shrink-0 rounded-full border border-line px-3 text-sm font-medium hover:bg-wash"
+      aria-label={`Sao chép ${label}`}
+      onClick={() =>
+        // Refused by the browser: the text is on the page to select by hand.
+        navigator.clipboard.writeText(text).then(
+          () => setCopied(true),
+          () => {},
+        )
+      }
+    >
+      {copied ? 'Đã chép' : 'Sao chép'}
+    </button>
+  )
+}
+
+/** The browser's own dialog: it traps focus and closes on Escape by itself. */
+export function Dialog(props: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={id}
+      className="m-auto max-h-[90dvh] w-[min(56rem,calc(100vw-2rem))] rounded-3xl p-0 backdrop:bg-black/70"
+      onCancel={(e) => {
+        e.preventDefault()
+        props.onClose()
+      }}
+      onClick={(e) => e.target === e.currentTarget && props.onClose()}
+    >
+      <div className="p-5">
+        <div className="mb-4 flex items-center justify-between gap-4">
+          <h2 id={id} className="text-lg font-semibold">
+            {props.title}
+          </h2>
+          <button type="button" className="btn btn-quiet min-h-10 px-4" onClick={props.onClose}>
+            Đóng
+          </button>
+        </div>
+        {props.children}
+      </div>
+    </dialog>
+  )
+}
+
+/** The organizer's picture of the stage: fits the dialog, or full size to scroll around in. */
+export function SeatMapPicture({ url, onClose }: { url: string; onClose: () => void }) {
+  const [large, setLarge] = useState(false)
+  return (
+    <Dialog title="Sơ đồ chỗ ngồi" onClose={onClose}>
+      <div className="max-h-[65dvh] overflow-auto rounded-2xl bg-wash">
+        <img
+          src={url}
+          alt="Sơ đồ sân khấu và các khu ghế do ban tổ chức cung cấp"
+          className={large ? 'max-w-none min-w-[160%]' : 'mx-auto max-h-[65dvh]'}
+        />
+      </div>
+      <button type="button" className="btn btn-quiet mt-4" onClick={() => setLarge(!large)}>
+        {large ? 'Thu nhỏ' : 'Phóng to'}
+      </button>
+    </Dialog>
+  )
+}
+
+export function Poster({ url, className = '' }: { url: string | null; className?: string }) {
+  return url ? (
+    <img src={url} alt="" loading="lazy" className={`aspect-video w-full object-cover ${className}`} />
+  ) : (
+    <div
+      aria-hidden
+      className={`grid aspect-video w-full place-items-center bg-linear-to-br from-ink to-brand text-2xl font-bold text-white/80 ${className}`}
+    >
+      EventHub
+    </div>
+  )
+}

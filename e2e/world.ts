@@ -1,0 +1,171 @@
+/** Sets things up through the backend's own API, and plays the bank and the mailbox. */
+import { createHmac, randomUUID } from 'node:crypto'
+
+const API = 'http://localhost:8010/api/v1'
+const MAIL = 'http://localhost:8025/api/v1'
+export const PASSWORD = 'mat khau dai de thu'
+
+type Options = { token?: string; headers?: Record<string, string>; json?: unknown; body?: BodyInit }
+
+export async function call<T = any>(method: string, path: string, o: Options = {}): Promise<T> {
+  const r = await fetch(API + path, {
+    method,
+    headers: {
+      ...(o.token && { Authorization: `Bearer ${o.token}` }),
+      ...(o.json !== undefined && { 'Content-Type': 'application/json' }),
+      ...o.headers,
+    },
+    body: o.json !== undefined ? JSON.stringify(o.json) : o.body,
+  })
+  const text = await r.text()
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${text}`)
+  return (text ? JSON.parse(text) : null) as T
+}
+
+export const newEmail = (who = 'khach') => `${who}-${randomUUID().slice(0, 8)}@example.com`
+
+export async function login(email: string, password = PASSWORD): Promise<string> {
+  const body = new URLSearchParams({ username: email, password })
+  return (await call('POST', '/auth/token', { body })).access_token
+}
+
+/** The link of the newest email to this address whose link contains `path`. */
+export async function mailedLink(email: string, path: string): Promise<string> {
+  for (let i = 0; i < 60; i++) {
+    const query = new URLSearchParams({ query: `to:"${email}"` })
+    const { messages } = await (await fetch(`${MAIL}/search?${query}`)).json()
+    for (const { ID } of messages) {
+      const { Text } = await (await fetch(`${MAIL}/message/${ID}`)).json()
+      const link = (Text as string).match(/https?:\/\/\S+/g)?.find((l) => l.includes(path))
+      if (link) return link
+    }
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  throw new Error(`no email with ${path} for ${email}: is the worker running?`)
+}
+
+export async function newCustomer(email = newEmail(), full_name = 'Nguyễn Thị Lan') {
+  await call('POST', '/auth/register', {
+    // An address of its own: 30 registrations an hour are allowed from each.
+    headers: { 'X-Forwarded-For': `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.')}` },
+    json: { email, password: PASSWORD, full_name, terms_version: 'dev' },
+  })
+  const link = await mailedLink(email, '/verify-email')
+  await call('POST', '/auth/verify-email', { json: { token: link.split('token=')[1] } })
+  return { email, token: await login(email) }
+}
+
+const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
+let staff: Promise<{ admin: string; organizer: string }> | undefined
+
+const getStaff = () =>
+  (staff ??= (async () => {
+    const admin = await login('web-admin@example.com', 'local admin for tests')
+    const { email, token } = await newCustomer(newEmail('btc'), 'Ban tổ chức')
+    const { id } = await call('GET', '/me', { token })
+    await call('PATCH', `/admin/users/${id}`, { token: admin, json: { role: 'organizer' } })
+    return { admin, organizer: await login(email) }
+  })())
+
+export type NewEvent = {
+  title: string
+  genre?: string
+  description?: string
+  city?: string
+  venue?: string
+  days?: number[]
+  queue?: boolean
+  saleStartsAt?: string
+  poster?: Buffer
+  seatMap?: Buffer
+  sections?: { section: string; rows: { row_label: string; seats: number }[] }[]
+  categories?: { name: string; price: number; sections: string[] }[]
+}
+
+const picture = (data: Buffer) => {
+  const form = new FormData()
+  form.set('file', new Blob([new Uint8Array(data)]), 'picture.jpg')
+  return form
+}
+
+export async function newEvent(e: NewEvent) {
+  const { admin, organizer: token } = await getStaff()
+  const venue = await call('POST', '/admin/venues', {
+    token: admin,
+    json: {
+      name: e.venue ?? 'Nhà hát Thử Nghiệm',
+      city: e.city ?? 'Hà Nội',
+      address: '1 Tràng Tiền',
+      sections: e.sections ?? [
+        { section: 'A', rows: [1, 2].map((r) => ({ row_label: `${r}`, seats: 10 })) },
+        { section: 'B', rows: [1, 2, 3].map((r) => ({ row_label: `${r}`, seats: 12 })) },
+      ],
+    },
+  })
+  const { title, genre = 'MUSIC', description = 'Một đêm diễn để thử.' } = e
+  const { id } = await call('POST', '/events', { token, json: { title, genre, description } })
+  if (e.poster) await call('POST', `/events/${id}/poster`, { token, body: picture(e.poster) })
+  if (e.seatMap) await call('POST', `/events/${id}/seat-map`, { token, body: picture(e.seatMap) })
+  const shows = []
+  for (const d of e.days ?? [200]) // after the demo events, so those stay on the first page
+    shows.push(
+      await call('POST', `/events/${id}/shows`, {
+        token,
+        json: {
+          venue_id: venue.id,
+          starts_at: inDays(d),
+          queue_enabled: e.queue ?? false,
+          sale_starts_at: e.saleStartsAt,
+          categories: e.categories ?? [
+            { name: 'VIP', price: 2_500_000, sections: ['A'] },
+            { name: 'Thường', price: 800_000, sections: ['B'] },
+          ],
+        },
+      }),
+    )
+  await call('POST', `/events/${id}/submit`, { token })
+  await call('POST', `/admin/events/${id}/approve`, { token: admin })
+  return { id: id as string, title, showId: shows[0].id as string }
+}
+
+/** Another customer holds these seats, given as "A-1-3". */
+export async function holdAsSomeoneElse(showId: string, names: string[]) {
+  const { token } = await newCustomer()
+  const map = await call('GET', `/shows/${showId}/seats`)
+  const seat_ids = map.sections.flatMap((s: any) =>
+    s.rows.flatMap((r: any) =>
+      r.seats
+        .filter((x: any) => names.includes(`${s.section}-${r.row_label}-${x.number}`))
+        .map((x: any) => x.seat_id),
+    ),
+  )
+  return call('POST', '/holds', {
+    token,
+    headers: { 'Idempotency-Key': randomUUID() },
+    json: { show_id: showId, seat_ids },
+  })
+}
+
+/** The bank tells the backend that money arrived, signed the way SePay signs. */
+export async function transfer(amount: number, content: string) {
+  const body = JSON.stringify({
+    id: Math.floor(Math.random() * 1e12),
+    gateway: 'MBBank',
+    transactionDate: '2026-12-20 19:08:33',
+    accountNumber: '0123456789',
+    content,
+    transferType: 'in',
+    transferAmount: amount,
+    referenceCode: randomUUID(),
+  })
+  const at = String(Math.floor(Date.now() / 1000))
+  const signature = createHmac('sha256', 'test-webhook-secret').update(`${at}.${body}`).digest('hex')
+  await call('POST', '/payments/sepay/webhook', {
+    headers: {
+      'Content-Type': 'application/json',
+      'X-SePay-Timestamp': at,
+      'X-SePay-Signature': `sha256=${signature}`,
+    },
+    body,
+  })
+}
