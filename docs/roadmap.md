@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 100.000 người chưa đạt; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -2327,7 +2327,7 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 - **10.000 khách tới trong 5 giây: đạt cả ba lượt.** Mỗi lượt 10.000 người có vé, 0 lỗi trên khoảng 203.000 request. Lượt tệ nhất: p95 giữ ghế 122 ms, tạo đơn 66 ms, webhook 73 ms, poll 154 ms, sơ đồ ghế 166 ms.
 - **Cùng bài đó trên 4 luồng (2 nhân thật): đạt, nhưng sát ngưỡng** (một lượt). 10.000 người có vé, 0 lỗi, p95 giữ ghế 407 ms, poll 496 ms; trước các bản sửa là 9.084 người và 2,2 giây. Vài khách vẫn chờ tới 20 giây.
 - **100.000 người chờ, thêm 2.000 người mua show khác: chưa đạt** (một lượt). Lỗi 0,69% (trước là 13,3%), 98,4% vào được hàng (trước là 86%), p95 poll trước giờ mở bán 4 ms, trong 30 giây đầu 4 giây. Nhóm mua: 1.616 người có vé, 1,36% lỗi, p95 giữ ghế 1,9 giây. Lần này k6 còn dư CPU.
-- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nghi do mỗi process chỉ được mở 1.024 file; chưa chứng minh.
+- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nguyên nhân: mỗi process chỉ được mở 1.024 file. Hết số đó thì uvicorn đóng mọi kết nối đang chờ, tới khoảng 2.000 cái một lần, và không ghi log. Đã thử lại trong một container riêng với 3.000 kết nối cùng lúc: giới hạn 1.024 thì 1.990 kết nối bị đóng, giới hạn 8.192 thì không kết nối nào.
 - `check.sql` toàn số 0, không container nào khởi động lại ở cả năm lượt.
 
 **Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
@@ -2345,6 +2345,23 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 | p95 poll trong 30 giây đầu | 5,97 giây | 5 ms |
 | Tổng số request | 437.533 | 142.477 |
 | Giây cao điểm | 7.328 request | 2.938 request |
+
+**50.000 người chờ trên staging: đạt, trừ một mốc** (sáng 24/12/2026, commit `851ec43`, bốn API trên 8 luồng, hai lượt). Cách đo giống bài 100.000 người, gồm cả 2.000 người mua show khác, chỉ bớt một nửa số người chờ:
+
+| | Mốc | 100.000 người, đêm 24/12 | 50.000 người, lượt 1 | 50.000 người, lượt 2 |
+| --- | --- | --- | --- | --- |
+| Request lỗi: người chờ, người mua | Dưới 1% | 0,69% và 1,36% | 0 và 0 | 0 và 0 |
+| Vào được hàng | | 98,4% | 100% | 100% |
+| Người mua có vé | 2.000 | 1.616 | 2.000 | 2.000 |
+| p95 giữ ghế | 500 ms | 1.940 ms | 403 ms | 296 ms |
+| p95 poll của người mua | 500 ms | 3.280 ms | 426 ms | 422 ms |
+| p95 vào hàng | 500 ms | 742 ms | 109 ms | 87 ms |
+| p95 poll của người chờ, 30 giây đầu | 200 ms | 3.990 ms | **477 ms** | **490 ms** |
+| p95 poll của người chờ, sau đó | 200 ms | 1.140 ms | 55 ms | 44 ms |
+
+- Mốc chưa đạt là của người đang chờ, không phải người đang mua: trong 30 giây đầu họ biết số của mình sau khoảng nửa giây, lâu nhất 2,2 giây. Bốn API dùng hết CPU khoảng 26 giây sau giờ mở bán (bài 100.000 người: khoảng 70 giây), vì 2.000 người mua vào cùng lúc trong 5 giây.
+- Lượt 1 giữ giới hạn 1.024 file mở, lượt 2 nâng tạm lên 8.192 trong tiến trình đang chạy. Kết quả như nhau, vì một API chỉ mở nhiều nhất 645 file. Giới hạn này chỉ chạm tới khi đông hơn, hoặc khi API chậm hơn máy này.
+- `check.sql` toàn số 0, không container nào khởi động lại ở cả hai lượt.
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
