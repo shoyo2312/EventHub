@@ -1,16 +1,17 @@
 """Background jobs, run as their own process: `uv run python -m app.worker`.
 
-Every job uses conditional UPDATEs or SKIP LOCKED, so running several workers at once is safe.
+Every job uses conditional writes or SKIP LOCKED, so running several workers at once is safe.
 """
 
 import asyncio
 import faulthandler
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 from prometheus_client import start_http_server
 from sentry_sdk.crons import monitor
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
 from app import observability
 from app.admin.router import FLAGGED_ORDERS, FLAGGED_PAYMENTS
@@ -25,6 +26,7 @@ EMAIL_EVENTS = [t for t in HANDLERS if t != "OrderPaid"]  # every other handler 
 # Emails sent at once. Resend accepts 10 emails a second for the whole account and each takes a few
 # hundred ms, so 4 stay under it; an email over the limit fails and the outbox retries it.
 EMAIL_SENDERS = 4
+KEEP_EVENTS = timedelta(days=90)  # after they were processed
 ALIVE_FILE = Path("/tmp/worker-alive")  # touched after every successful run
 BLOCKED_SECONDS = 60  # see _end_if_blocked
 METRICS_PORT = 9100  # reached by Alloy inside the cluster only
@@ -54,6 +56,19 @@ async def issue_tickets() -> int:
 async def send_emails() -> int:
     """Runs in several loops at once: SKIP LOCKED gives each its own events."""
     return await process_outbox(event_types=EMAIL_EVENTS)
+
+
+async def delete_old_events() -> int:
+    """Every order adds two events or more, and once processed they are only read in the admin's
+    order detail. One statement is enough: 1.3 million took half a second, of the 10 allowed."""
+    async with SessionLocal() as session:
+        deleted = await session.execute(
+            delete(Outbox)
+            .where(Outbox.processed_at < func.now() - KEEP_EVENTS)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+    return deleted.rowcount
 
 
 def _count(model, *where):
@@ -94,16 +109,17 @@ async def measure() -> int:
     return 0
 
 
-# A worker that died or hangs cannot report it: Sentry raises an alert after three check-ins in a
-# row are missing or failed (roadmap 5.3). The free plan has one monitor; reconciliation matters
-# most. Without SENTRY_DSN nothing is sent.
+# A worker that died or hangs cannot report it: Sentry raises an alert after two check-ins in a row
+# are missing or failed. That is 3 to 5 minutes after it stopped, and the email took 4 more on
+# staging (roadmap 5.3). The free plan has one monitor; reconciliation matters most. Without
+# SENTRY_DSN nothing is sent.
 _HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
-        "checkin_margin": 3,  # minutes
+        "checkin_margin": 2,  # minutes
         "max_runtime": 5,
-        "failure_issue_threshold": 3,
+        "failure_issue_threshold": 2,
     },
 )
 
@@ -118,6 +134,7 @@ JOBS = [
     # US-22: late transfers whose webhook was lost; days of them after an outage of SePay's
     (sweep_transfers, 600, 3600),
     (measure, 60),  # dashboards and alerts (roadmap 5.4)
+    (delete_old_events, 24 * 3600),
 ]
 
 

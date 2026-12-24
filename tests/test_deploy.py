@@ -146,6 +146,14 @@ def test_every_copy_of_the_api_gets_customers_and_is_watched():
     assert copies("ops/alloy/config.alloy", r'"(api_[a-z]+):8000"') == api
 
 
+def test_a_copy_of_the_api_may_open_more_files_than_docker_allows_by_default():
+    """At 1,024, uvicorn closes waiting connections, up to 2,000 at a time (roadmap 6.2)."""
+    compose = (ROOT / "compose.prod.yml").read_text()
+    [api] = re.findall(r"^  api_a: &api\n((?: {4}.*\n)+)", compose, re.M)
+    limits = re.findall(r"^    ulimits: \{ nofile: (\d+) \}", api, re.M)
+    assert limits and int(limits[0]) >= 8192
+
+
 def test_going_back_to_an_older_commit_does_not_migrate(server):
     server.deploy(server.new)
     assert server.deploy(server.old).returncode == 0

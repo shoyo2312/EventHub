@@ -165,7 +165,12 @@ async def test_reconciliation_checks_in_with_sentry_every_run(sentry_transport):
         ("reconcile-payments", "ok"),
     ]
     # Creates the monitor on the first check-in, so nothing is set up by hand in Sentry.
-    assert sentry_transport.check_ins[0]["monitor_config"]["schedule"]["value"] == 1
+    config = sentry_transport.check_ins[0]["monitor_config"]
+    assert config["schedule"]["value"] == 1
+    # Sentry records each miss `checkin_margin` minutes late, so it notices a worker that stopped
+    # this many minutes later at most. Its email took 4 more on staging; roadmap 5.3 allows 10.
+    noticed = config["failure_issue_threshold"] * config["checkin_margin"] + 1
+    assert noticed + 4 <= 10
 
 
 def metric(name: str, **labels) -> float:
