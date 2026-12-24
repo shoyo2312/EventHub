@@ -69,7 +69,7 @@ Every error uses the same body:
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
 | 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
-| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. An IPv6 /64 counts as one address |
+| 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait. In production nginx answers this itself to an address that opens public pages (the show list, `/cities`, event pages, full seat maps) faster than 50 a second, after the first 200. The same goes for an address that sends more than 4 posters at the same time. An IPv6 /64 counts as one address |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `CAPTCHA_UNAVAILABLE` | Cloudflare could not check the CAPTCHA. Retry in a moment with a new one |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down. When every database connection is busy for 3 seconds, a query or lock wait runs out of time, or the database cannot be reached, it comes with `Retry-After: 2`. From nginx, when no copy of the API answers in time, it comes with 6 to 14 seconds. Wait that long before trying again |
@@ -418,7 +418,7 @@ Updates `title` or `description`. Allowed only in `DRAFT` or `REJECTED`. Editing
 
 ### `POST /events/{event_id}/poster` (US-05)
 
-`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded. `503 SERVICE_UNAVAILABLE` when poster storage cannot be reached; the event is not changed.
+`multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded. The caller is checked before the file is read. `503 SERVICE_UNAVAILABLE` when poster storage cannot be reached; the event is not changed.
 
 ### `POST /events/{event_id}/submit` (US-04)
 
