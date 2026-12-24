@@ -507,6 +507,10 @@ async def test_shows_are_found_by_title_and_genre(client, make_user):
     assert await found(q="nhạc", genre="THEATER") == []
     assert await found(q="   ") == ["MUSIC", "THEATER"]
     assert (await client.get("/shows", params={"genre": "OPERA"})).status_code == 422
+
+    for body, genre in (({"title": "X", "genre": "SPORTS"}, "SPORTS"), ({"title": "X"}, "OTHER")):
+        r = await client.post("/events", json=body, headers=org_h)
+        assert r.json()["genre"] == genre
     assert (await client.get("/shows", params={"q": "x" * 101})).status_code == 422
 
     show = (await client.get("/shows", params={"q": "kịch"})).json()["items"][0]

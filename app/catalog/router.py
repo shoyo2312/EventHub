@@ -690,7 +690,7 @@ async def list_venues(
 async def create_event(
     body: EventIn, user: User = Depends(organizer), session: AsyncSession = Depends(get_session)
 ) -> Event:
-    event = Event(organizer_id=user.id, title=body.title, description=body.description)
+    event = Event(organizer_id=user.id, **body.model_dump())
     session.add(event)
     await session.commit()
     return event
