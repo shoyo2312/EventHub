@@ -83,6 +83,76 @@ for (const [what, answer, heading] of [
     await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
   })
 
+test('unlocking the phone in the waiting room asks at once whose turn it is', async ({ page }) => {
+  const [event, { token }] = await Promise.all([
+    newEvent({ title: 'Khoá máy', queue: true }),
+    newCustomer(),
+  ])
+  await page.clock.install()
+  await page.route(
+    '**/api/v1/queue/*',
+    (r) => r.fulfill({ json: { status: 'WAITING', position: 500, poll_after_ms: 60_000 } }),
+    { times: 1 },
+  )
+  await signIn(page, buyPath(event), token)
+  await expect(page.getByText('Số người trước bạn')).toBeVisible()
+  await page.clock.setSystemTime(Date.now() + 90_000) // locked: time passes, no timer runs
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
+})
+
+test('"back" goes from the seats to the sections, and keeps the seats picked', async ({ page }) => {
+  const [event, { token }] = await Promise.all([newEvent({ title: 'Bấm quay lại' }), newCustomer()])
+  await signIn(page, `/events/${event.id}`, token)
+  await page.getByRole('link', { name: 'Mua vé ngay' }).filter({ visible: true }).first().click()
+  await openSection(page, 'A')
+  await seat(page, 'A-1-1').click()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Chọn khu' })).toBeVisible()
+  await expect(picked(page, 'Khu A, hàng 1, ghế 1')).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`/events/${event.id}$`))
+})
+
+test('pressing twice holds once and orders once', async ({ page }) => {
+  const [event, { token }] = await Promise.all([newEvent({ title: 'Bấm hai lần' }), newCustomer()])
+  const sent: string[] = []
+  page.on('request', (r) => r.method() === 'POST' && sent.push(new URL(r.url()).pathname))
+  for (const path of ['holds', 'orders'])
+    await page.route(`**/api/v1/${path}`, async (r) => {
+      await new Promise((f) => setTimeout(f, 500))
+      await r.continue()
+    })
+  await signIn(page, buyPath(event), token)
+  await openSection(page, 'A')
+  await seat(page, 'A-1-1').click()
+  await page.getByRole('button', { name: 'Giữ ghế' }).dblclick()
+  await page.getByRole('button', { name: 'Thanh toán' }).dblclick()
+  await expect(page.getByRole('img', { name: 'Mã VietQR' })).toBeVisible()
+  expect(sent).toEqual(['/api/v1/holds', '/api/v1/orders'])
+})
+
+test('the QR to pay with is saved as a picture, on an iPhone among its photos', async ({ page }) => {
+  const event = await newEvent({ title: 'Lưu mã QR' })
+  const { token, order: placed, reference } = await order(event.showId, ['A-1-1'])
+  await signIn(page, `/orders/${placed.id}`, token)
+  const save = page.getByRole('button', { name: 'Lưu ảnh QR' })
+  const [file] = await Promise.all([page.waitForEvent('download'), save.click()])
+  expect(file.suggestedFilename()).toBe(`eventhub-${reference}.png`)
+
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)' })
+    navigator.canShare = () => true
+    navigator.share = async (data) => {
+      const [shared] = data!.files!
+      document.documentElement.dataset.shared = `${shared!.name} ${shared!.type} ${shared!.size > 1000}`
+    }
+  })
+  await page.reload()
+  await save.click()
+  await expect(page.locator('html')).toHaveAttribute('data-shared', `eventhub-${reference}.png image/png true`)
+})
+
 test('the page waits for the sale to open, and closes when the show has begun', async ({ page }) => {
   const saleStartsAt = new Date(Date.now() + 12_000).toISOString()
   const [event, { token }] = await Promise.all([

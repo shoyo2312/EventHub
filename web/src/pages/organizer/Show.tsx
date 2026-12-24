@@ -16,7 +16,7 @@ import {
 } from '../../components/ui'
 import { serverNow } from '../../lib/clock'
 import { clock, date, dateTime, duration, fromInput, money, seatName, toInput } from '../../lib/format'
-import { useEvent, usePages } from '../../lib/hooks'
+import { useEvent, useOpenSection, usePages } from '../../lib/hooks'
 import { letters, sections, withStatus, type SeatMap } from '../../lib/seats'
 
 type Event = Schemas['EventDetail']
@@ -215,7 +215,7 @@ function Seats({ event, show }: { event: Event; show: Show }) {
     },
     staleTime: Infinity, // read again only when asked to
   })
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, openSection, closeSection] = useOpenSection()
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const [picture, setPicture] = useState(false)
   const [conflict, setConflict] = useState('')
@@ -329,7 +329,7 @@ function Seats({ event, show }: { event: Event; show: Show }) {
               {map.isFetching ? 'Đang tải…' : 'Tải lại'}
             </button>
             {section && (
-              <button type="button" className="btn btn-quiet min-h-11" onClick={() => setOpen(null)}>
+              <button type="button" className="btn btn-quiet min-h-11" onClick={closeSection}>
                 Đổi khu
               </button>
             )}
@@ -376,7 +376,7 @@ function Seats({ event, show }: { event: Event; show: Show }) {
                   <button
                     type="button"
                     className="w-full rounded-2xl border border-line p-4 text-left hover:bg-wash"
-                    onClick={() => setOpen(s.name)}
+                    onClick={() => openSection(s.name)}
                   >
                     <span className="block font-semibold">
                       Khu {s.name}, {s.category?.name}

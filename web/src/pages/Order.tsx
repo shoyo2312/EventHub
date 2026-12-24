@@ -210,15 +210,14 @@ function Payment(props: {
             <button
               type="button"
               className="link mt-3"
-              onClick={() => {
-                const a = document.createElement('a')
-                a.href = canvas.current!.toDataURL('image/png')
-                a.download = `eventhub-${p.reference}.png`
-                a.click()
-              }}
+              onClick={() => savePicture(canvas.current!, `eventhub-${p.reference}.png`)}
             >
               Lưu ảnh QR
             </button>
+            <p className="mx-auto mt-2 hidden max-w-60 text-sm leading-6 text-muted pointer-coarse:block">
+              Trả tiền trên chính điện thoại này: lưu ảnh hoặc chụp màn hình, rồi mở ảnh đó ở mục quét
+              QR của app ngân hàng.
+            </p>
           </div>
         )}
         <dl className="divide-y divide-line">
@@ -244,6 +243,22 @@ function Payment(props: {
       <div className="mt-5">{cancel}</div>
     </section>
   )
+}
+
+/** Bank apps on an iPhone look for a QR among the photos, where a downloaded file does not go. */
+function savePicture(canvas: HTMLCanvasElement, name: string) {
+  const url = canvas.toDataURL('image/png')
+  if (/iPhone/.test(navigator.userAgent)) {
+    // Not `toBlob`: Safari shares only while it still knows about the press.
+    const bytes = Uint8Array.from(atob(url.split(',')[1]!), (c) => c.charCodeAt(0))
+    const files = [new File([bytes], name, { type: 'image/png' })]
+    if (navigator.canShare?.({ files }))
+      return void navigator.share({ files }).catch(() => {}) // closed without a choice
+  }
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
 }
 
 function CancelOrder(props: {

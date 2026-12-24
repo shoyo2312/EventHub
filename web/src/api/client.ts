@@ -69,6 +69,21 @@ function impatient(request: Request) {
   return fetch(request, { signal: limit.signal }).finally(() => clearTimeout(timer))
 }
 
+const sending = new Map<string, Promise<Response>>()
+
+/** A button pressed twice before the page could disable it sends one request, not two. */
+async function once(request: Request) {
+  if (request.method === 'GET' || request.headers.get('Content-Type')?.startsWith('multipart/'))
+    return impatient(request)
+  const what = `${request.method} ${request.url} ${await request.clone().text()}`
+  let answer = sending.get(what)
+  if (!answer) {
+    answer = impatient(request).finally(() => sending.delete(what))
+    sending.set(what, answer)
+  }
+  return (await answer).clone()
+}
+
 /**
  * Whether to send a request again by itself: one that only reads, or has a key by which the server
  * knows it. Not without a network: the page says so, and asks again when it is back.
@@ -87,7 +102,7 @@ export const retryDelay = (count: number, error: Error) =>
 
 // No address: the API is at the website's own. That works on every host name the website has, and
 // where Cloudflare Access guards one, the requests carry its cookie.
-export const api = createClient<paths>({ fetch: impatient })
+export const api = createClient<paths>({ fetch: once })
 api.use(auth)
 
 /** The body of an answer. Errors were thrown by the middleware above. */

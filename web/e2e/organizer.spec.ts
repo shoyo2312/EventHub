@@ -98,6 +98,7 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await page.goto(`/organizer/events/${event.id}/shows/${event.showId}?tab=settings`)
   await page.getByLabel('Giá (đồng)').first().fill('3000000')
   await page.getByRole('button', { name: 'Lưu', exact: true }).first().click()
+  await expect(page.getByRole('button', { name: 'Đã lưu' })).toBeVisible()
   await page.goto(`/organizer/events/${event.id}`)
   await expect(page.getByText('VIP 3.000.000')).toBeVisible()
 

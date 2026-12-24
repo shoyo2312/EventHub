@@ -5,7 +5,7 @@ import { api, ApiError, body, explain, retry, type Schemas } from '../api/client
 import { NotFound } from '../components/Layout'
 import { Countdown, Failure, Loading, Notice, SeatMapPicture } from '../components/ui'
 import { dateTime, money, seatName } from '../lib/format'
-import { useEvent, useIsPast, useMe } from '../lib/hooks'
+import { useEvent, useIsPast, useMe, useOpenSection } from '../lib/hooks'
 import { letters, lost, MAX_SEATS, sections, type PickedSeat } from '../lib/seats'
 import { onDevice } from '../lib/session'
 
@@ -273,7 +273,7 @@ function SeatPicker(props: {
     enabled: !!map.data,
     staleTime: 0,
   })
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, openSection, closeSection] = useOpenSection()
   const [picked, setPicked] = useState<ReadonlyMap<string, PickedSeat>>(new Map())
   const [taken, setTaken] = useState('')
   const [picture, setPicture] = useState(false)
@@ -371,7 +371,7 @@ function SeatPicker(props: {
             </button>
           )}
           {section && (
-            <button type="button" className="btn btn-quiet min-h-11" onClick={() => setOpen(null)}>
+            <button type="button" className="btn btn-quiet min-h-11" onClick={closeSection}>
               Đổi khu
             </button>
           )}
@@ -403,7 +403,7 @@ function SeatPicker(props: {
                   type="button"
                   disabled={!s.free && !mine}
                   className="flex w-full items-center gap-4 rounded-2xl border border-line p-4 text-left enabled:hover:bg-wash disabled:text-muted"
-                  onClick={() => setOpen(s.name)}
+                  onClick={() => openSection(s.name)}
                 >
                   <span
                     aria-hidden

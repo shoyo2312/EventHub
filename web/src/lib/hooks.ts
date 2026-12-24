@@ -1,5 +1,6 @@
 import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, body } from '../api/client'
 import { serverNow } from './clock'
 import { inTab, setToken, useToken } from './session'
@@ -45,6 +46,21 @@ export function useEvent(eventId: string, cache?: RequestCache) {
         api.GET('/api/v1/events/{event_id}', { params: { path: { event_id: eventId } }, cache }),
       ),
   })
+}
+
+/**
+ * The section of a seat map that is open. In the address, so that "back" on a phone goes from the
+ * seats to the sections, and not off the page.
+ */
+export function useOpenSection() {
+  const [params, setParams] = useSearchParams()
+  const { state } = useLocation()
+  const navigate = useNavigate()
+  const open = (name: string) =>
+    setParams((p) => (p.set('section', name), p), { state: { fromList: true } })
+  const close = () =>
+    state?.fromList ? navigate(-1) : setParams((p) => (p.delete('section'), p), { replace: true })
+  return [params.get('section'), open, close] as const
 }
 
 type Page<T> = { items: T[]; next_cursor?: string | null }
