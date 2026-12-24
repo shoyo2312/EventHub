@@ -54,6 +54,7 @@ from app.payments.router import (
 )
 from app.schemas import LocalDatetime, Page, paginate
 from app.ticketing.router import (
+    GATE_OPENS,
     SeatLabel,
     TicketOut,
     _ticket_fields,
@@ -178,8 +179,11 @@ async def _review(session: AsyncSession, event_id: uuid.UUID, *where, **values) 
 async def approve(
     event_id: uuid.UUID, audit: Audit = Depends(), session: AsyncSession = Depends(get_session)
 ) -> Event:
-    # Its shows may have started while it waited: there would be nothing to sell (#62).
-    to_come = exists().where(Show.event_id == Event.id, Show.starts_at > func.now())
+    # Its shows may have started while it waited, or be cancelled: there would be nothing to sell
+    # (#62).
+    to_come = exists().where(
+        Show.event_id == Event.id, Show.starts_at > func.now(), Show.cancelled_at.is_(None)
+    )
     event = await _review(
         session, event_id, to_come, status="PUBLISHED", published_at=func.now(), reject_reason=None
     )
@@ -365,7 +369,16 @@ async def reschedule_show(
     before = show.starts_at.isoformat()
     show.starts_at = body.starts_at
     _sale_before_show(show)
-    audit("reschedule_show", show_id, before=before, after=body.starts_at.isoformat())
+    # Moved to another day with the gates already open: tickets scanned on the first day have to
+    # work on the new one. A start put off by a few hours keeps its scans: those people are inside.
+    cleared = await session.execute(
+        update(Ticket)
+        .where(Ticket.show_id == show_id, Ticket.checked_in_at < body.starts_at - 2 * GATE_OPENS)
+        .values(checked_in_at=None, checked_in_by=None)
+        .execution_options(synchronize_session=False)
+    )
+    after = body.starts_at.isoformat()
+    audit("reschedule_show", show_id, before=before, after=after, scans_cleared=cleared.rowcount)
     await session.execute(_TELL_SHOW_CHANGED, {"show_id": show_id, "before": before})
     await session.commit()
     [out] = await _shows_out(session, Show.id == show_id)
