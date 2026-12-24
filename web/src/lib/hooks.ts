@@ -1,5 +1,5 @@
 import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, body } from '../api/client'
 import { serverNow } from './clock'
@@ -61,6 +61,25 @@ export function useOpenSection() {
   const close = () =>
     state?.fromList ? navigate(-1) : setParams((p) => (p.delete('section'), p), { replace: true })
   return [params.get('section'), open, close] as const
+}
+
+/**
+ * For what makes way for something else once it is pressed: a page, a step, a section. When `what`
+ * changes, the focus goes to the heading inside, or a keyboard and a screen reader would start again
+ * at the top of the site. `undefined` while there is nothing to show yet.
+ */
+export function useLanding<T extends HTMLElement>(what: unknown) {
+  const ref = useRef<T>(null)
+  const before = useRef(what)
+  useEffect(() => {
+    const changed = before.current !== undefined && before.current !== what
+    before.current = what
+    const place = ref.current?.querySelector<HTMLElement>('h1, h2') ?? ref.current
+    if (!changed || !place) return
+    place.tabIndex = -1
+    place.focus({ preventScroll: true })
+  }, [what])
+  return ref
 }
 
 /** Every seat of a show, once: 440 kB for a stadium. After that only the statuses are asked for. */

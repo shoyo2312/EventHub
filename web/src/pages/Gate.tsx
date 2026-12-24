@@ -181,6 +181,7 @@ export function Gate() {
   if (summary.error instanceof ApiError && [404, 422].includes(summary.error.status))
     return (
       <div className="page max-w-2xl py-16">
+        <title>Soát vé | EventHub</title>
         <Notice tone="warn">Tài khoản này không soát vé cho suất diễn này.</Notice>
         <Link to="/gate" className="btn btn-primary mt-6">
           Xem các suất diễn của tôi
@@ -189,7 +190,7 @@ export function Gate() {
     )
   return (
     <div className="page max-w-2xl pt-6">
-      <title>Soát vé | EventHub</title>
+      <title>{`${show ? `Soát vé: ${show.event_title}` : 'Soát vé'} | EventHub`}</title>
       <Link to="/gate" className="link">
         ← Đổi suất diễn
       </Link>

@@ -62,5 +62,5 @@ export function Turnstile(props: {
       if (id) window.turnstile?.remove(id)
     }
   }, [siteKey, action])
-  return <div ref={box} className="min-h-16 text-sm text-bad" />
+  return <div ref={box} aria-live="polite" className="min-h-16 text-sm text-bad" />
 }

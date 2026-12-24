@@ -1,9 +1,10 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, body, explain, retry, type Schemas } from '../api/client'
+import { SeatGrid } from '../components/SeatGrid'
 import { Countdown, Failure, Loading, Notice, SeatMapPicture } from '../components/ui'
 import { money, seatName } from '../lib/format'
-import { seatMap, useOpenSection } from '../lib/hooks'
+import { seatMap, useLanding, useOpenSection } from '../lib/hooks'
 import { letters, lost, MAX_SEATS, sections, type PickedSeat } from '../lib/seats'
 import type { Admission } from './Buy'
 
@@ -32,6 +33,7 @@ export function SeatPicker(props: {
     staleTime: 0,
   })
   const [open, openSection, closeSection] = useOpenSection()
+  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
   const [picked, setPicked] = useState<ReadonlyMap<string, PickedSeat>>(new Map())
   const [taken, setTaken] = useState('')
   const [picture, setPicture] = useState(false)
@@ -111,7 +113,7 @@ export function SeatPicker(props: {
 
   return (
     <div className="pb-48">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Chọn khu'}</h2>
         <div className="flex flex-wrap items-center gap-4">
           {admission && (
@@ -212,7 +214,7 @@ export function SeatPicker(props: {
                       <button
                         type="button"
                         className="min-h-9 rounded-full bg-wash px-3 text-sm font-medium hover:bg-line"
-                        aria-label={`Bỏ ${seatName(s)}`}
+                        aria-label={`${s.section}-${s.row_label}-${s.number} ✕, bỏ ${seatName(s)}`}
                         onClick={() => toggle(s)}
                       >
                         {s.section}-{s.row_label}-{s.number} ✕
@@ -223,7 +225,11 @@ export function SeatPicker(props: {
               ) : (
                 <p className="text-muted">Chọn tối đa {MAX_SEATS} ghế.</p>
               )}
-              {full && <p className="mt-2 text-sm text-muted">Đã đủ {MAX_SEATS} ghế.</p>}
+              {full && (
+                <p role="status" className="mt-2 text-sm text-muted">
+                  Đã đủ {MAX_SEATS} ghế.
+                </p>
+              )}
             </div>
             <div className="ml-auto flex items-center gap-5">
               <p className="text-right" aria-live="polite">
@@ -270,23 +276,21 @@ function SectionGrid(props: {
           <span className="size-4 rounded bg-line" /> Không còn
         </li>
       </ul>
-      <div className="mt-5 overflow-x-auto rounded-3xl border border-line p-4" style={{ color }}>
-        <div className="mx-auto w-max space-y-1.5">
-          {section.rows.map((row) => (
-            <Row
-              key={row.row_label}
-              row={row}
-              section={section.name}
-              category={section.category}
-              status={status.slice(row.start, row.start + row.seats.length)}
-              // A string, so a row draws again only when one of its own seats changes.
-              mine={row.seats.map((s) => (picked.has(s.seat_id) ? '1' : '0')).join('')}
-              full={full}
-              onToggle={onToggle}
-            />
-          ))}
-        </div>
-      </div>
+      <SeatGrid color={color}>
+        {section.rows.map((row) => (
+          <Row
+            key={row.row_label}
+            row={row}
+            section={section.name}
+            category={section.category}
+            status={status.slice(row.start, row.start + row.seats.length)}
+            // A string, so a row draws again only when one of its own seats changes.
+            mine={row.seats.map((s) => (picked.has(s.seat_id) ? '1' : '0')).join('')}
+            full={full}
+            onToggle={onToggle}
+          />
+        ))}
+      </SeatGrid>
     </>
   )
 }
@@ -317,6 +321,7 @@ const Row = memo(function Row(props: {
           <button
             key={s.seat_id}
             type="button"
+            tabIndex={-1}
             aria-pressed={selected}
             aria-label={free ? name : `${name}, không còn`}
             disabled={!free || (full && !selected)}

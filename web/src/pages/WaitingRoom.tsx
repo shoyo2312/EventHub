@@ -8,8 +8,12 @@ import type { Admission } from './Buy'
 
 type Show = Schemas['ShowOut']
 
-export function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => void }) {
-  const { show, onAdmitted } = props
+export function WaitingRoom(props: {
+  title: string
+  show: Show
+  onAdmitted: (a: Admission) => void
+}) {
+  const { title, show, onAdmitted } = props
   const opened = useIsPast(show.sale_starts_at)
   const early = !!show.sale_starts_at && !opened
   // Joining again gives the same place, so a reloaded page simply joins.
@@ -85,7 +89,11 @@ export function WaitingRoom(props: { show: Show; onAdmitted: (a: Admission) => v
   const pollMs = status?.poll_after_ms ?? 0
   const wait = pollMs >= 60_000 ? 'Hơn 2 phút' : `Khoảng ${Math.max(5, Math.ceil(pollMs / 500))} giây`
   return (
-    <div className="card max-w-xl" aria-live="polite">
+    <div className="card max-w-xl">
+      {/* Of two titles the browser shows the one drawn last, so this one and not the page's. */}
+      <title>
+        {`${position == null ? 'Phòng chờ' : `Còn ${position.toLocaleString('vi-VN')} người trước bạn`}: ${title} | EventHub`}
+      </title>
       <h2 className="text-xl font-bold">Bạn đang ở phòng chờ</h2>
       {early && position == null ? (
         <>
