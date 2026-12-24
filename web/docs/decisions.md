@@ -23,7 +23,18 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 | Without a network nobody is let in: the gate shows "Chưa kiểm tra được" | Two gates that cannot reach the server would both accept the same ticket | Needs an offline list of tickets in the backend |
 | Only organizers see "Hoàn tác lượt quét" | It lets a second person in with the same ticket, and the backend allows only them | |
 | The site has no settings of its own. It calls the API at its own address and asks it for the terms version and the bot check's key | One build for staging and production, no CORS, and what is tested is what gets deployed | `siteConfig` in `hooks.ts` |
-| A page opened before a deploy reloads itself once when it needs a part that is gone | The files of the old version are no longer on the server | `outdated.ts` |
+| A page that needs a part which is gone reloads itself three times: at once, after 3 seconds and after 8 | A deploy takes the old files away, and for some seconds not every copy of the website has the new ones | `outdated.ts` |
+| Countdowns and "on sale" follow the server's clock, not the device's | Phones are minutes off, and the sale opens for everyone at the same second | `clock.ts` |
+| When the server is busy, pages wait and ask again by themselves, as long as it says to | Everyone pressing "try again" at once is what keeps it busy | `retry` in `client.ts` |
+| Pressing twice sends one request | The second press gets the answer of the first. A hold and an order also carry a key, so even a reload does not make two | `once` in `client.ts` |
+| Pictures are made small in the organizer's browser: a poster 1,600 pixels wide, the seats' picture 2,400 | A photo from a phone is 5 MB and every customer would load it. People zoom in on the seats' picture | `pictures.ts` |
+| They are sent as JPEG, not WebP | Safari cannot write WebP, and the poster is also the picture Facebook, LinkedIn and Zalo show with a link | `pictures.ts` |
+| Three weights of the font, and its files in another order than the package has them | It loads 102 kB instead of 190 | `fonts.css` |
+| What comes after choosing an event is a file of its own, loaded three seconds after the first page | A visitor who only looks around does not wait for it, and "buy" still opens at once | `customer.ts` |
+| A page that breaks tells the server: the message, the page and the place in our files | Nobody would know otherwise. Not sent: the query of the address, what someone typed, an email address, a token | `report.ts` |
+| Among the seats the arrow keys move, and Tab leaves | A section has up to 1,000 seats, and "hold" comes after them | `SeatGrid.tsx` |
+| Before something that cannot be undone, the focus goes to the harmless answer | Pressing Enter twice by mistake then does nothing | `ConfirmButton` in `ui.tsx` |
+| The waiting room's title shows how many people are ahead, then "Tới lượt bạn" | People wait in another tab | `WaitingRoom.tsx`, `Buy.tsx` |
 | Admin pages are part of this site, and open only at the `admin.` address | One thing to build and host. The API for admins stays hidden from the customers' address | `src/pages/admin/` |
 | Marking an order as refunded sends no money. The admin sends it at the bank first, ticks a box and writes the bank's transaction number | The backend cannot send money, and the customer is told it is on its way | `Orders.tsx` |
 | What cannot be undone (cancelling a show or an order) needs a reason and a ticked box; the rest needs a second tap or a note | A slip there costs customers their tickets | `NoteAction` in `parts.tsx` |
@@ -39,4 +50,6 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
 - The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
   Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
-- Error reports.
+- Nobody has used the site with a real screen reader (VoiceOver, NVDA, TalkBack). axe and the
+  keyboard tests find what a program can find.
+- Pictures uploaded before they were made small in the browser stay as large as they are.
