@@ -185,7 +185,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
 - [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
-- [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
+- [x] [4.9](#49-xoay-khoá) Xoay khoá 🔴 · đã đổi khoá SePay và Resend ở staging trong chưa tới 10 phút, không gián đoạn
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
@@ -1945,6 +1945,12 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 **Kiểm tra.** Trên staging, đổi thử `SEPAY_API_TOKEN` và `SMTP_PASSWORD` theo bảng.
 
 **Đạt khi** bạn làm được cả hai trong 10 phút mà không có lỗi nào trong Sentry.
+
+**Kết quả trên staging (24/12/2026).** Đã đổi `SEPAY_API_TOKEN` và `SMTP_PASSWORD` trong chưa tới 10 phút, không gián đoạn, không có dòng WARNING hay ERROR nào trong log.
+- Thứ tự: tạo khoá mới ở SePay (Test mode → API Access) và Resend (quyền Sending access), chép `.env.app` thành `.env.app.cu`, sửa hai dòng, chạy `./ops/deploy.sh "$(cat .release)"`, kiểm tra, xoá khoá cũ, kiểm tra lại, xoá `.env.app.cu`.
+- `deploy.sh` đổi lần lượt năm container trong khoảng 40 giây và không chạy migration.
+- Trước khi xoá khoá cũ, thử từ trong container: gọi API của SePay, và để app gửi một email thật tới `delivered@resend.dev`. Đăng nhập SMTP được chưa có nghĩa là khoá được phép gửi từ tên miền của mình.
+- SePay chỉ hiện khoá một lần, và danh sách có cả khoá của máy dev. So với `.env.app.cu` trước khi xoá, để không xoá nhầm.
 
 ### Cổng 4
 
