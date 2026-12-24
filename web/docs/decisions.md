@@ -40,4 +40,4 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
 - The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
   Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
-- Error reports, and browser tests in CI.
+- Error reports.

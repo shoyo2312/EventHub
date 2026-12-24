@@ -1,14 +1,13 @@
 /** Sets things up through the backend's own API, and plays the bank and the mailbox. */
 import { createHmac, randomUUID } from 'node:crypto'
+import { ADMIN_API, API, MAIL } from './where'
 
-const API = 'http://localhost:8010/api/v1'
-const MAIL = 'http://localhost:8025/api/v1'
 export const PASSWORD = 'mat khau dai de thu'
 
 type Options = { token?: string; headers?: Record<string, string>; json?: unknown; body?: BodyInit }
 
 export async function call<T = any>(method: string, path: string, o: Options = {}): Promise<T> {
-  const r = await fetch(API + path, {
+  const r = await fetch(`${path.startsWith('/admin/') ? ADMIN_API : API}/api/v1${path}`, {
     method,
     headers: {
       ...(o.token && { Authorization: `Bearer ${o.token}` }),
@@ -33,9 +32,9 @@ export async function login(email: string, password = PASSWORD): Promise<string>
 export async function mailedLink(email: string, path: string): Promise<string> {
   for (let i = 0; i < 60; i++) {
     const query = new URLSearchParams({ query: `to:"${email}"` })
-    const { messages } = await (await fetch(`${MAIL}/search?${query}`)).json()
+    const { messages } = await (await fetch(`${MAIL}/api/v1/search?${query}`)).json()
     for (const { ID } of messages) {
-      const { Text } = await (await fetch(`${MAIL}/message/${ID}`)).json()
+      const { Text } = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json()
       const link = (Text as string).match(/https?:\/\/\S+/g)?.find((l) => l.includes(path))
       if (link) return link
     }
@@ -45,9 +44,11 @@ export async function mailedLink(email: string, path: string): Promise<string> {
 }
 
 export async function newCustomer(email = newEmail(), full_name = 'Nguyễn Thị Lan') {
+  // An address of its own: 30 registrations an hour are allowed from each. The API believes the
+  // first header, the stack's nginx the second, which Cloudflare sets.
+  const ip = `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.')}`
   await call('POST', '/auth/register', {
-    // An address of its own: 30 registrations an hour are allowed from each.
-    headers: { 'X-Forwarded-For': `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.')}` },
+    headers: { 'X-Forwarded-For': ip, 'CF-Connecting-IP': ip },
     json: { email, password: PASSWORD, full_name, terms_version: 'dev' },
   })
   const link = await mailedLink(email, '/verify-email')

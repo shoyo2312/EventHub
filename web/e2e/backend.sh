@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
 # Runs the backend for this website: API on port 8010, its worker, a database of its own.
-#   BACKEND=/path/to/EventHub npm run backend
-# Needs the backend's `docker compose up -d`. Every setting that could reach a real service is set
-# here, so nothing in the backend's own .env (real keys, the real bank account) is used.
+# Needs `docker compose up -d` at the repository's root.
 set -euo pipefail
-cd "${BACKEND:-$(dirname "$0")/../../EventHub}"
+cd "$(dirname "$0")/../.."
 
-export APP_ENV=development
-export JWT_SECRET=for-local-browser-tests-only-never-deploy-this
-export DATABASE_URL=postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_web
-export REDIS_URL=redis://localhost:6379/5
-export FRONTEND_URL=http://localhost:3000 TERMS_VERSION=dev TURNSTILE_SECRET_KEY=
-export SMTP_HOST=localhost SMTP_PORT=1025 SMTP_USER= SMTP_PASSWORD= RESEND_WEBHOOK_SECRET=
-export MAIL_FROM="EventHub <no-reply@eventhub.local>"
-export S3_ENDPOINT_URL=http://localhost:9000 S3_BUCKET=eventhub-media
-export S3_ACCESS_KEY_ID=eventhub S3_SECRET_ACCESS_KEY=eventhub-dev-secret
-export MEDIA_BASE_URL=http://localhost:9000/eventhub-media
-export SEPAY_WEBHOOK_SECRET=test-webhook-secret SEPAY_API_TOKEN= SENTRY_DSN=
-export BANK_CODE=MBBank BANK_BIN=970422 BANK_ACCOUNT_NUMBER=0123456789 BANK_ACCOUNT_NAME="EVENTHUB TEST"
-export QUEUE_ADMIT_PER_SECOND=20 CACHE_TTL_SECONDS=2
+set -a
+# shellcheck source=/dev/null
+source web/e2e/app.env
+DATABASE_URL=postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_web
+REDIS_URL=redis://localhost:6379/5
+FRONTEND_URL=http://localhost:3000
+SMTP_HOST=localhost
+S3_ENDPOINT_URL=http://localhost:9000
+MEDIA_BASE_URL=http://localhost:9000/eventhub-media
+set +a
 
 uv run python - <<'PY'
 import asyncio

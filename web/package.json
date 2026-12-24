@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test --project=desktop --project=phone",
+    "openapi": "cd .. && JWT_SECRET=only-to-read-the-schema-of-this-api uv run python -c 'import json; from app.main import app; print(json.dumps(app.openapi()))' > web/openapi.json",
     "api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {

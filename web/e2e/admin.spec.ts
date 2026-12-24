@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './test'
+import { ADMIN_SITE, API, SITE } from './where'
 import {
   admin,
   buy,
@@ -10,6 +11,8 @@ import {
   PASSWORD,
   transfer,
 } from './world'
+
+test.use({ baseURL: ADMIN_SITE })
 
 const signIn = async (page: Page, path: string, token?: string) => {
   const t = token ?? (await admin())
@@ -35,7 +38,7 @@ test('an event is sent back with a reason, then another is approved', async ({ p
 
   await page.goto(`/admin/events/${good.id}`)
   await page.getByRole('button', { name: 'Duyệt sự kiện' }).click()
-  expect((await fetch(`http://localhost:8010/api/v1/events/${good.id}`)).status).toBe(404)
+  expect((await fetch(`${API}/api/v1/events/${good.id}`)).status).toBe(404)
   await page.getByRole('button', { name: 'Duyệt sự kiện' }).click()
   await expect(page.getByRole('link', { name: 'Xem trang bán vé' })).toBeVisible()
   await page.getByRole('button', { name: 'Sửa nội dung' }).click()
@@ -211,14 +214,13 @@ test('only admins get in, and only at the address for admins', async ({ page, br
   await expect(page.getByText('chỉ dành cho quản trị')).toBeVisible()
 
   // The customers' host name, where nginx hides the admin API.
-  const elsewhere = await browser.newPage()
+  const elsewhere = await browser.newPage({ baseURL: SITE })
   await elsewhere.route('**/api/v1/admin/**', (r) => r.fulfill({ status: 404, body: '' }))
   await signIn(elsewhere, '/admin')
   await expect(elsewhere.getByText('chỉ mở được ở địa chỉ riêng')).toBeVisible()
 })
 
-test('at the address for admins, pages and API share one host name', async ({ browser }) => {
-  const page = await browser.newPage({ baseURL: 'http://admin.localhost:3000' })
+test('at the address for admins, pages and API share one host name', async ({ page }) => {
   const hosts = new Set<string>()
   page.on('request', (r) => r.url().includes('/api/') && hosts.add(new URL(r.url()).host))
   await page.goto('/admin')
@@ -227,7 +229,7 @@ test('at the address for admins, pages and API share one host name', async ({ br
   await page.getByRole('button', { name: 'Đăng nhập' }).click()
   await expect(page.getByRole('heading', { name: 'Sự kiện' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Khoản chuyển lạc' })).toBeVisible()
-  expect([...hosts]).toEqual(['admin.localhost:3000'])
+  expect([...hosts]).toEqual([new URL(ADMIN_SITE).host])
 })
 
 test('an email the worker gave up on is tried again', async ({ page }) => {

@@ -40,7 +40,7 @@ jobs:
       - run: docker compose run --rm minio-init
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: shellcheck ops/deploy.sh
+      - run: shellcheck ops/deploy.sh web/e2e/*.sh
       - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
       - name: Models and migrations agree, and every migration can be undone
         run: |
@@ -134,6 +134,7 @@ jobs:
           test "$(status admin /api/v1/admin/events)" = 503
           # The website, under every name. Without the API its pages open all the same.
           for page in "tickets /" "tickets /events/0190a0a0-0000-7000-8000-000000000000" "admin /admin/orders"; do
+            # shellcheck disable=SC2086 # a host and a path
             at $page | tee page
             grep -q '<div id="root">' page
             grep -q 'property="og:title"' page # filled in by nginx
@@ -192,3 +193,30 @@ jobs:
         run: npm run api && git diff --exit-code src/api/schema.d.ts
       - run: npm test
       - run: npm run build
+  # A customer buys, an organizer sells, staff scan and an admin approves, in a browser, on the
+  # production stack.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: web/e2e/stack.sh
+      - run: STACK=1 npm run e2e # with the Chrome that GitHub's machine has
+        working-directory: web
+      - name: What the servers said
+        if: failure()
+        run: web/e2e/stack.sh logs --tail 200
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-tests
+          path: web/test-results

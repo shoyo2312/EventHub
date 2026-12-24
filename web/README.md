@@ -1,11 +1,13 @@
 # EventHub web
 
 The website where customers buy tickets, organizers sell them, gate staff scan them and admins look
-after it all, for the [EventHub](https://github.com/shoyo2312/EventHub) backend. React, TypeScript, Vite, TanStack Query, Tailwind. The interface is in Vietnamese.
+after it all, in front of the API in this repository. React, TypeScript, Vite, TanStack Query,
+Tailwind. The interface is in Vietnamese.
 
 ## Run it
 
-The backend's containers must be up (`docker compose up -d` in its folder). Then, in two terminals:
+The containers must be up (`docker compose up -d` at the root of the repository). Then, in this
+folder and two terminals:
 
 ```bash
 npm install
@@ -13,8 +15,7 @@ npm run backend   # API on :8010 and its worker, with a database of their own
 npm run dev       # http://localhost:3000
 ```
 
-`npm run backend` looks for the backend in `../EventHub`. Set `BACKEND=/path` for another folder. It
-uses made-up keys and a made-up bank account, never the backend's `.env`.
+`npm run backend` uses made-up keys and a made-up bank account (`e2e/app.env`), never your `.env`.
 
 `npm run seed` adds five events with pictures. Emails are at http://localhost:8025. Accounts for
 testing are made by registering on the site; the local admin is in `e2e/backend.sh`. An admin makes
@@ -30,6 +31,7 @@ to be hosted.
 | `npm test` | Unit tests |
 | `npm run build` | Type check, then the production files in `dist/` |
 | `npm run e2e` | Browser tests in Chrome, desktop and phone, against `npm run backend` |
+| `e2e/stack.sh && STACK=1 npm run e2e` | The same tests against the production stack: its images, nginx and database rights. CI runs these. `e2e/stack.sh down` removes it |
 
 The browser tests buy real tickets on the local backend and play the bank by sending the webhook
 SePay would send. They run against the built site, or against `npm run dev` if that is running
@@ -57,8 +59,8 @@ API, and the pages say so.
 
 ## When the API changes
 
-Copy the backend's new `openapi.json` here and run `npm run api`. The type check then points at
-every call that no longer fits.
+Run `npm run openapi && npm run api`. The type check then points at every call that no longer fits,
+and CI fails while `src/api/schema.d.ts` is not the one this API describes.
 
 ## Where things are
 
