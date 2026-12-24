@@ -99,6 +99,30 @@ test('at most 8 seats, a second tab finds the hold, and releasing it frees the s
   await expect(seat(page, 'A-1-1')).toBeEnabled()
 })
 
+test('a sold out show says so before anyone signs in, and shows a seat that comes back', async ({
+  page,
+}) => {
+  const event = await newEvent({
+    title: 'Hết vé rồi',
+    sections: [{ section: 'A', rows: [{ row_label: '1', seats: 2 }] }],
+    categories: [{ name: 'VIP', price: 500_000, sections: ['A'] }],
+  })
+  const kept = await holdAsSomeoneElse(event.showId, ['A-1-1', 'A-1-2'])
+  await expect(async () => {
+    await page.goto(`/events/${event.id}`) // its number of free seats is some seconds old
+    await expect(page.getByText('Hết vé', { exact: true })).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 15_000 })
+  const { token } = await newCustomer()
+  await page.evaluate((t) => localStorage.setItem('eventhub.token', t), token)
+  await page.reload()
+  await page.getByRole('link', { name: 'Xem ghế được trả lại' }).filter({ visible: true }).first().click()
+  await expect(page.getByText('Hiện không còn ghế trống')).toBeVisible()
+
+  await call('DELETE', `/holds/${kept.id}`, { token: kept.token })
+  await openSection(page, 'A')
+  await expect(seat(page, 'A-1-1')).toBeEnabled()
+})
+
 test('the waiting room is turned on, then off, in the middle of the sale', async ({ page }) => {
   const event = await newEvent({ title: 'Đông bất ngờ' })
   const turn = async (queue_enabled: boolean) => {

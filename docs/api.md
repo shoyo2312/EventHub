@@ -373,7 +373,7 @@ Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Con
 
 ### `GET /events/{event_id}` (US-02)
 
-An event with its shows and each show's ticket categories. `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
+An event with its shows, and each show's ticket categories and `available_seats` (as in `GET /shows`: a few seconds old, and seats on hold are not counted). `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
 
 ### `GET /shows/{show_id}/seats` (US-02)
 

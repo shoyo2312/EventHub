@@ -138,6 +138,7 @@ class ShowOut(BaseModel):
     cancelled_at: LocalDatetime | None
     venue: VenueBrief
     categories: list[CategoryOut]
+    available_seats: int
 
 
 class EventDetail(EventOut):
@@ -310,7 +311,7 @@ async def _has_ticket_holders(session: AsyncSession, show_id: uuid.UUID) -> bool
 
 
 async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
-    """Shows matching `where`, earliest first. Two queries, however many shows there are."""
+    """Shows matching `where`, earliest first. Three queries, however many shows there are."""
     rows = (
         await session.execute(
             select(Show, Venue)
@@ -326,6 +327,7 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
         .order_by(TicketCategory.id)
     ):
         categories[c.show_id].append(CategoryOut.model_validate(c))
+    available = await _available_seats(session, list(categories))
     return [
         ShowOut(
             id=show.id,
@@ -335,6 +337,7 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
             cancelled_at=show.cancelled_at,
             venue=VenueBrief.model_validate(venue),
             categories=categories[show.id],
+            available_seats=available[show.id],
         )
         for show, venue in rows
     ]

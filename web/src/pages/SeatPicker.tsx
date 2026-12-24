@@ -143,6 +143,14 @@ export function SeatPicker(props: {
       {live.isError && (
         <p className="mt-3 text-sm text-warn">Trạng thái ghế có thể đã cũ, đang kết nối lại…</p>
       )}
+      {!section && !picked.size && list.every((s) => !s.free) && (
+        <div className="mt-4">
+          <Notice tone="warn">
+            Hiện không còn ghế trống. Ghế có người giữ mà không thanh toán thì được bán lại: cứ mở trang
+            này, trang tự cập nhật.
+          </Notice>
+        </div>
+      )}
 
       {section ? (
         <SectionGrid

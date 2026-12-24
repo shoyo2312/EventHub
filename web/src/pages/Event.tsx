@@ -24,6 +24,8 @@ function saleState(show: Show, now: number): { label: string; tone: Tone; open: 
   if (show.sale_starts_at && Date.parse(show.sale_starts_at) > now)
     // The waiting room takes customers in before the sale starts.
     return { label: 'Sắp mở bán', tone: 'warn', open: show.queue_enabled }
+  // Still open: seats on hold that are not paid for go on sale again.
+  if (show.available_seats === 0) return { label: 'Hết vé', tone: 'bad', open: true }
   return { label: 'Đang mở bán', tone: 'good', open: true }
 }
 
@@ -48,12 +50,14 @@ export function EventPage() {
   const { title, description, poster_url, seat_map_url, genre, shows } = event.data
   const show =
     shows.find((s) => s.id === params.get('show')) ??
+    shows.find((s) => saleState(s, now).open && s.available_seats > 0) ??
     shows.find((s) => saleState(s, now).open) ??
     shows[0]
   const state = show && saleState(show, now)
   const buyPath = show && `/events/${eventId}/buy/${show.id}`
   const upcoming = show?.sale_starts_at && Date.parse(show.sale_starts_at) > now
-  const buyLabel = upcoming ? 'Vào phòng chờ' : 'Mua vé ngay'
+  const soldOut = !upcoming && show?.available_seats === 0
+  const buyLabel = upcoming ? 'Vào phòng chờ' : soldOut ? 'Xem ghế được trả lại' : 'Mua vé ngay'
 
   return (
     <div className="pb-24 lg:pb-0">
@@ -87,7 +91,7 @@ export function EventPage() {
                     {shows.map((s) => (
                       <option key={s.id} value={s.id}>
                         {dateTime(s.starts_at)}, {s.venue.city}
-                        {s.cancelled_at ? ' (đã huỷ)' : ''}
+                        {s.cancelled_at ? ' (đã huỷ)' : s.available_seats === 0 ? ' (hết vé)' : ''}
                       </option>
                     ))}
                   </select>
@@ -126,9 +130,16 @@ export function EventPage() {
                 )}
               </dl>
               {state?.open && buyPath ? (
-                <Link to={buyPath} className="btn btn-primary mt-6 w-full">
-                  {buyLabel}
-                </Link>
+                <>
+                  <Link to={buyPath} className="btn btn-primary mt-6 w-full">
+                    {buyLabel}
+                  </Link>
+                  {soldOut && (
+                    <p className="mt-3 text-sm leading-6 text-muted">
+                      Ghế có người giữ mà không thanh toán thì được bán lại, nên đôi khi vẫn còn chỗ.
+                    </p>
+                  )}
+                </>
               ) : (
                 <button type="button" className="btn btn-primary mt-6 w-full" disabled>
                   {state?.label}
