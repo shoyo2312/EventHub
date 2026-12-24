@@ -4,7 +4,7 @@ import { ApiError, type Schemas } from '../api/client'
 import { NotFound } from '../components/Layout'
 import { Badge, Countdown, Failure, Loading, Poster, SeatMapPicture, type Tone } from '../components/ui'
 import { clock, date, dateTime, GENRES, money } from '../lib/format'
-import { useEvent, useNow } from '../lib/hooks'
+import { useEvent, useMe, useNow } from '../lib/hooks'
 
 type Show = Schemas['ShowOut']
 
@@ -24,6 +24,7 @@ export function EventPage() {
   const [mapOpen, setMapOpen] = useState(false)
   const event = useEvent(eventId)
   const now = useNow()
+  const { data: me } = useMe()
 
   if (event.isPending) return <Loading />
   // 422: the ID in the address is not an ID.
@@ -57,6 +58,11 @@ export function EventPage() {
             <ShareButton title={title} />
           </div>
           <h1 className="mt-4 text-2xl font-bold">{title}</h1>
+          {me?.role === 'admin' && (
+            <Link to={`/admin/events/${eventId}`} className="link mt-2 inline-block">
+              Quản trị sự kiện này
+            </Link>
+          )}
           {show ? (
             <>
               {shows.length > 1 && (

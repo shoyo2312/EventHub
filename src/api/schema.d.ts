@@ -838,7 +838,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * User Detail
+         * @description Who an `organizer_id` or an `admin_id` is.
+         */
+        get: operations["user_detail_api_v1_admin_users__user_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2229,8 +2233,6 @@ export interface components {
             transfer_content: string;
             /** Qr Content */
             qr_content: string | null;
-            /** Qr Url */
-            qr_url: string;
             /** Expires At */
             expires_at: string;
         };
@@ -4184,6 +4186,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_detail_api_v1_admin_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
             };
             /** @description Validation Error */
             422: {

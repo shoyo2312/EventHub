@@ -1,6 +1,6 @@
 # Decisions to review
 
-Made while building the customer, organizer and gate parts (December 2026), without asking first. Each can be changed.
+Made while building the customer, organizer, gate and admin parts (December 2026), without asking first. Each can be changed.
 
 | Decision | Why | To change it |
 |---|---|---|
@@ -23,13 +23,19 @@ Made while building the customer, organizer and gate parts (December 2026), with
 | A refused ticket stays on the screen until someone taps "Quét vé tiếp"; a valid one makes way for the next | Staff must not miss a refusal while the queue moves | `Gate.tsx` |
 | Without a network nobody is let in: the gate shows "Chưa kiểm tra được" | Two gates that cannot reach the server would both accept the same ticket | Needs an offline list of tickets in the backend |
 | Only organizers see "Hoàn tác lượt quét" | It lets a second person in with the same ticket, and the backend allows only them | |
+| Admin pages are part of this site, and open only at the `admin.` address | One thing to build and host. The API for admins stays hidden from the customers' address | `src/pages/admin/` |
+| Marking an order as refunded sends no money. The admin sends it at the bank first, ticks a box and writes the bank's transaction number | The backend cannot send money, and the customer is told it is on its way | `Orders.tsx` |
+| What cannot be undone (cancelling a show or an order) needs a reason and a ticked box; the rest needs a second tap or a note | A slip there costs customers their tickets | `NoteAction` in `parts.tsx` |
+| An admin cannot edit an event while its organizer still can (draft or sent back) | It is how the backend works, so two people never overwrite each other | |
+| Admins do not see who came in at the gate, and cannot block seats, invite guests or choose gate staff | The backend gives these to the organizer only | |
+| A venue is typed as groups of alike rows and cannot be edited afterwards | Tickets refer to its seats. A mistake is fixed by deleting it before any show uses it | `Venues.tsx` |
+| Every order, transfer, event, show and user shows what admins did to it. There is no page with the whole log | The question is nearly always about one of them | `GET /admin/actions` without `target_id` |
 | iPhones read QR codes with jsQR (47 kB, loaded when the camera starts) | Safari has no reader of its own. Android's Chrome does, and does not load it | `scan.ts` |
 
 ## Not done yet
 
 - The terms and the data policy are placeholders until a lawyer writes them.
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
-- Pages for admins: reviewing events, venues, roles, refunds.
 - The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
   Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
 - Hosting, a Content-Security-Policy, error reports, and browser tests in CI.

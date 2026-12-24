@@ -19,6 +19,18 @@ export function letters(map: SeatMap): string {
     .join('')
 }
 
+/** The map with the statuses of /seats/status, which are newer. */
+export function withStatus(map: SeatMap, status: string): SeatMap {
+  let i = 0
+  return {
+    ...map,
+    sections: map.sections.map((s) => ({
+      ...s,
+      rows: s.rows.map((r) => ({ ...r, seats: r.seats.map((x) => ({ ...x, status: status[i++]! })) })),
+    })),
+  }
+}
+
 /** Each section with where its seats start in the status string, its price and seats left. */
 export function sections(map: SeatMap, status: string) {
   const categories = new Map(map.categories.map((c, i) => [c.id, { ...c, index: i }]))

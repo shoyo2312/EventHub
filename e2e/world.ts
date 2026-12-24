@@ -79,6 +79,8 @@ export type NewEvent = {
   seatMap?: Buffer
   sections?: { section: string; rows: { row_label: string; seats: number }[] }[]
   categories?: { name: string; price: number; sections: string[] }[]
+  /** Left for an admin to review. */
+  pending?: boolean
   /** Why an admin sent it back, instead of approving it. */
   rejected?: string
 }
@@ -137,7 +139,7 @@ export async function newEvent(e: NewEvent) {
       token: await admin(),
       json: { reason: e.rejected },
     })
-  else await approve(id)
+  else if (!e.pending) await approve(id)
   return { id: id as string, title, showId: shows[0].id as string, organizer: token }
 }
 
@@ -161,19 +163,26 @@ async function hold(token: string, showId: string, names: string[]) {
 export const holdAsSomeoneElse = async (showId: string, names: string[]) =>
   hold((await newCustomer()).token, showId, names)
 
-/** A new customer buys these seats. Returns their token and the codes of the tickets. */
-export async function buy(showId: string, names: string[]) {
-  const { token } = await newCustomer()
+/** A new customer orders these seats and has not paid yet. */
+export async function order(showId: string, names: string[]) {
+  const { token, email } = await newCustomer()
   const { id: hold_id } = await hold(token, showId, names)
   const order = await call('POST', '/orders', {
     token,
     headers: { 'Idempotency-Key': hold_id },
     json: { hold_id },
   })
-  await transfer(order.total, order.payment.transfer_content)
+  return { token, email, order, reference: order.payment.transfer_content as string }
+}
+
+/** A new customer buys these seats. Returns their token and the codes of the tickets. */
+export async function buy(showId: string, names: string[]) {
+  const { token, email, order: placed, reference } = await order(showId, names)
+  await transfer(placed.total, reference)
   for (let i = 0; i < 40; i++) {
-    const { tickets } = await call('GET', `/orders/${order.id}`, { token })
-    if (tickets.length) return { token, codes: tickets.map((t: any) => t.code as string) }
+    const { tickets } = await call('GET', `/orders/${placed.id}`, { token })
+    if (tickets.length)
+      return { token, email, reference, codes: tickets.map((t: any) => t.code as string) }
     await new Promise((r) => setTimeout(r, 250))
   }
   throw new Error('no tickets: is the worker running?')

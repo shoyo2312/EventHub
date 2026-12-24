@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { api, ApiError, body, fieldError, type Schemas } from '../../api/client'
-import { Badge, Failure, Field, Loading, Notice, Submit, type Tone } from '../../components/ui'
+import { Badge, Failure, Field, Loading, More, Notice, Submit, type Tone } from '../../components/ui'
 import { date, GENRES, type Genre } from '../../lib/format'
 import { usePages } from '../../lib/hooks'
 
@@ -89,15 +89,7 @@ export function MyEvents() {
             ))}
           </ul>
           {!items.length && <p className="py-10 text-center text-muted">Bạn chưa có sự kiện nào.</p>}
-          {query.hasNextPage && (
-            <button
-              className="btn btn-quiet mx-auto mt-8 flex"
-              disabled={query.isFetchingNextPage}
-              onClick={() => query.fetchNextPage()}
-            >
-              Xem thêm
-            </button>
-          )}
+          <More query={query} />
         </>
       )}
     </div>

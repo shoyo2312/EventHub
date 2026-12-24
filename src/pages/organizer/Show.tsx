@@ -3,10 +3,20 @@ import { memo, useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, body, explain, fieldError, type Schemas } from '../../api/client'
 import { NotFound } from '../../components/Layout'
-import { ConfirmButton, Failure, Field, Loading, Notice, SeatMapPicture, Submit } from '../../components/ui'
+import {
+  ConfirmButton,
+  Failure,
+  Field,
+  Loading,
+  More,
+  Notice,
+  SeatMapPicture,
+  Submit,
+  Tabs,
+} from '../../components/ui'
 import { clock, date, dateTime, duration, fromInput, money, seatName, toInput } from '../../lib/format'
 import { useEvent, usePages } from '../../lib/hooks'
-import { letters, sections, type SeatMap } from '../../lib/seats'
+import { letters, sections, withStatus, type SeatMap } from '../../lib/seats'
 
 type Event = Schemas['EventDetail']
 type Show = Schemas['ShowOut']
@@ -27,7 +37,8 @@ export function ManageShow() {
     )
   const show = event.data.shows.find((s) => s.id === showId)
   if (!show) return <NotFound />
-  const tab = params.get('tab') ?? 'sales'
+  const wanted = params.get('tab') ?? ''
+  const tab = wanted in TABS ? (wanted as keyof typeof TABS) : 'sales'
   return (
     <div className="page max-w-5xl pt-8">
       <title>{`${event.data.title} | Ban tổ chức`}</title>
@@ -43,18 +54,13 @@ export function ManageShow() {
           <Notice tone="bad">Suất diễn này đã bị huỷ.</Notice>
         </div>
       )}
-      <div className="mt-6 flex gap-1 overflow-x-auto border-b border-line" role="group" aria-label="Mục">
-        {Object.entries(TABS).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={id === tab}
-            className={`min-h-12 shrink-0 border-b-2 px-3 ${id === tab ? 'border-brand font-semibold' : 'border-transparent text-muted hover:text-ink'}`}
-            onClick={() => setParams({ tab: id }, { replace: true, preventScrollReset: true })}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="mt-6">
+        <Tabs
+          label="Mục"
+          tabs={TABS}
+          value={tab}
+          onChange={(id) => setParams({ tab: id }, { replace: true, preventScrollReset: true })}
+        />
       </div>
       <div className="mt-8">
         {tab === 'seats' ? (
@@ -73,7 +79,8 @@ export function ManageShow() {
 
 const cell = 'py-3 text-right tabular-nums'
 
-function Sales({ show }: { show: Show }) {
+/** `gate`: false for admins, who may not read who came in. */
+export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolean }) {
   const path = { params: { path: { show_id: show.id } } }
   const every = { refetchInterval: 60_000 }
   const revenue = useQuery({
@@ -89,10 +96,11 @@ function Sales({ show }: { show: Show }) {
   const gate = useQuery({
     queryKey: ['check-ins', show.id],
     queryFn: () => body(api.GET('/api/v1/shows/{show_id}/check-ins/summary', path)),
+    enabled: atGate,
     ...every,
   })
   const error = revenue.error ?? funnel.error ?? gate.error
-  if (!revenue.data || !funnel.data || !gate.data)
+  if (!revenue.data || !funnel.data || (atGate && !gate.data))
     return error ? <Failure error={error} /> : <Loading />
   const [r, f] = [revenue.data, funnel.data]
   const share = (pct: number | null, of: string) =>
@@ -123,7 +131,7 @@ function Sales({ show }: { show: Show }) {
               <th className="py-2 text-right font-normal">Doanh thu</th>
               <th className="py-2 text-right font-normal">Đã bán</th>
               <th className="py-2 text-right font-normal">Vé mời</th>
-              <th className="py-2 text-right font-normal">Đã vào cổng</th>
+              {gate.data && <th className="py-2 text-right font-normal">Đã vào cổng</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -133,11 +141,13 @@ function Sales({ show }: { show: Show }) {
                 <td className={cell}>{money(c.revenue)}</td>
                 <td className={cell}>{c.tickets_sold.toLocaleString('vi-VN')}</td>
                 <td className={cell}>{c.invitations.toLocaleString('vi-VN')}</td>
-                <td className={cell}>
-                  {(
-                    gate.data.categories.find((g) => g.category_id === c.category_id)?.checked_in ?? 0
-                  ).toLocaleString('vi-VN')}
-                </td>
+                {gate.data && (
+                  <td className={cell}>
+                    {(
+                      gate.data.categories.find((g) => g.category_id === c.category_id)?.checked_in ?? 0
+                    ).toLocaleString('vi-VN')}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -147,7 +157,9 @@ function Sales({ show }: { show: Show }) {
               <td className={cell}>{money(r.total_revenue)}</td>
               <td className={cell}>{r.total_tickets_sold.toLocaleString('vi-VN')}</td>
               <td className={cell}>{r.total_invitations.toLocaleString('vi-VN')}</td>
-              <td className={cell}>{gate.data.checked_in.toLocaleString('vi-VN')}</td>
+              {gate.data && (
+                <td className={cell}>{gate.data.checked_in.toLocaleString('vi-VN')}</td>
+              )}
             </tr>
           </tfoot>
         </table>
@@ -189,9 +201,18 @@ function Seats({ event, show }: { event: Event; show: Show }) {
   const key = ['organizer-seats', show.id]
   const map = useQuery({
     queryKey: key,
-    queryFn: () =>
-      body(api.GET('/api/v1/shows/{show_id}/seats', { params: { path: { show_id: show.id } } })),
-    staleTime: Infinity, // 2.7 MB for a stadium: read again only when asked to
+    queryFn: async () => {
+      const sent = { params: { path: { show_id: show.id } } }
+      // Once on sale the browser keeps the map a minute (2.7 MB for a stadium), so its statuses
+      // may be that old. The newest come separately.
+      const seats = await body(api.GET('/api/v1/shows/{show_id}/seats', sent))
+      if (event.status !== 'PUBLISHED') return seats
+      const { status } = await body(
+        api.GET('/api/v1/shows/{show_id}/seats/status', { ...sent, cache: 'no-store' }),
+      )
+      return withStatus(seats, status)
+    },
+    staleTime: Infinity, // read again only when asked to
   })
   const [open, setOpen] = useState<string | null>(null)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -271,6 +292,8 @@ function Seats({ event, show }: { event: Event; show: Show }) {
         `${gone.size} ghế vừa đổi trạng thái (có khách giữ hoặc đã bán) nên được bỏ ra. Chưa ghế nào thay đổi, hãy bấm lại.`,
       )
       map.refetch()
+      // A seat taken just now may still look free: the server keeps its answer for 2 seconds.
+      setTimeout(map.refetch, 4000)
     },
   })
 
@@ -581,15 +604,7 @@ function Guests(props: {
           </li>
         ))}
       </ul>
-      {query.hasNextPage && (
-        <button
-          className="btn btn-quiet mt-4"
-          disabled={query.isFetchingNextPage}
-          onClick={() => query.fetchNextPage()}
-        >
-          Xem thêm
-        </button>
-      )}
+      <More query={query} />
     </section>
   )
 }
@@ -603,12 +618,7 @@ function Settings({ event, show }: { event: Event; show: Show }) {
   const onSale =
     event.status === 'PUBLISHED' &&
     (!show.sale_starts_at || Date.parse(show.sale_starts_at) <= Date.now())
-  /** Written from the answer: a published event is read from a copy that is a few seconds old. */
-  const keep = (saved: Show) =>
-    client.setQueryData<Event>(
-      ['event', event.id],
-      (old) => old && { ...old, shows: old.shows.map((s) => (s.id === saved.id ? saved : s)) },
-    )
+  const keep = useKeepShow(event.id)
   const save = useMutation({
     mutationFn: (f: FormData) => {
       const starts = String(f.get('starts_at'))
@@ -637,17 +647,6 @@ function Settings({ event, show }: { event: Event; show: Show }) {
       await client.invalidateQueries({ queryKey: ['event', event.id] })
       navigate(`/organizer/events/${event.id}`, { replace: true })
     },
-  })
-  const category = useMutation({
-    mutationFn: ({ id, ...patch }: { id: string; name: string; price?: number }) =>
-      body(
-        api.PATCH('/api/v1/ticket-categories/{category_id}', {
-          params: { path: { category_id: id } },
-          body: patch,
-        }),
-      ),
-    onSuccess: (saved) =>
-      keep({ ...show, categories: show.categories.map((c) => (c.id === saved.id ? saved : c)) }),
   })
   if (show.cancelled_at) return <p className="text-muted">Suất diễn đã huỷ không sửa được nữa.</p>
   return (
@@ -692,54 +691,7 @@ function Settings({ event, show }: { event: Event; show: Show }) {
         <Submit busy={save.isPending}>Lưu thời gian</Submit>
       </form>
 
-      <section className="card">
-        <h2 className="mb-4 text-xl font-bold">Hạng vé</h2>
-        <ul className="space-y-5">
-          {show.categories.map((c) => (
-            <li key={c.id}>
-              <form
-                className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const f = new FormData(e.currentTarget)
-                  category.mutate({
-                    id: c.id,
-                    name: String(f.get('name')).trim(),
-                    ...(editable && { price: Number(f.get('price')) }),
-                  })
-                }}
-              >
-                <Field label="Tên" name="name" maxLength={100} required defaultValue={c.name} />
-                <Field
-                  label="Giá (đồng)"
-                  name="price"
-                  type="number"
-                  min={1}
-                  max={1e12}
-                  required
-                  disabled={!editable}
-                  defaultValue={c.price}
-                />
-                <button className="btn btn-quiet" disabled={category.isPending}>
-                  {category.isSuccess && category.variables.id === c.id ? 'Đã lưu' : 'Lưu'}
-                </button>
-              </form>
-            </li>
-          ))}
-        </ul>
-        {!editable && (
-          <p className="mt-4 text-sm text-muted">Giá vé chỉ quản trị đổi được sau khi đã gửi duyệt.</p>
-        )}
-        {category.error && (
-          <div className="mt-4">
-            <Notice tone="bad">
-              {category.error instanceof ApiError && category.error.code === 'VALIDATION_ERROR'
-                ? 'Suất diễn này đã có hạng vé cùng tên.'
-                : explain(category.error)}
-            </Notice>
-          </div>
-        )}
-      </section>
+      <Prices event={event} show={show} editable={editable} />
 
       {editable && (
         <section className="card space-y-3">
@@ -754,5 +706,86 @@ function Settings({ event, show }: { event: Event; show: Show }) {
         </section>
       )}
     </div>
+  )
+}
+
+/** Writes a show from the server's answer: a published event is read from a copy some seconds old. */
+export function useKeepShow(eventId: string) {
+  const client = useQueryClient()
+  return (saved: Partial<Show> & { id: string }) =>
+    client.setQueryData<Event>(
+      ['event', eventId],
+      (old) =>
+        old && { ...old, shows: old.shows.map((s) => (s.id === saved.id ? { ...s, ...saved } : s)) },
+    )
+}
+
+export function Prices(props: { event: Event; show: Show; editable: boolean; admin?: boolean }) {
+  const { event, show, editable, admin } = props
+  const client = useQueryClient()
+  const keep = useKeepShow(event.id)
+  const category = useMutation({
+    mutationFn: ({ id, ...patch }: { id: string; name: string; price?: number }) => {
+      const sent = { params: { path: { category_id: id } }, body: patch }
+      return body(
+        admin
+          ? api.PATCH('/api/v1/admin/ticket-categories/{category_id}', sent)
+          : api.PATCH('/api/v1/ticket-categories/{category_id}', sent),
+      )
+    },
+    onSuccess: (saved) => {
+      keep({ id: show.id, categories: show.categories.map((c) => (c.id === saved.id ? saved : c)) })
+      client.invalidateQueries({ queryKey: ['admin-log', saved.id] })
+    },
+  })
+  return (
+    <section className="card">
+      <h2 className="mb-4 text-xl font-bold">Hạng vé</h2>
+      <ul className="space-y-5">
+        {show.categories.map((c) => (
+          <li key={c.id}>
+            <form
+              className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const f = new FormData(e.currentTarget)
+                category.mutate({
+                  id: c.id,
+                  name: String(f.get('name')).trim(),
+                  ...(editable && { price: Number(f.get('price')) }),
+                })
+              }}
+            >
+              <Field label="Tên" name="name" maxLength={100} required defaultValue={c.name} />
+              <Field
+                label="Giá (đồng)"
+                name="price"
+                type="number"
+                min={1}
+                max={1e12}
+                required
+                disabled={!editable}
+                defaultValue={c.price}
+              />
+              <button className="btn btn-quiet" disabled={category.isPending}>
+                {category.isSuccess && category.variables.id === c.id ? 'Đã lưu' : 'Lưu'}
+              </button>
+            </form>
+          </li>
+        ))}
+      </ul>
+      {!editable && (
+        <p className="mt-4 text-sm text-muted">Giá vé chỉ quản trị đổi được sau khi đã gửi duyệt.</p>
+      )}
+      {category.error && (
+        <div className="mt-4">
+          <Notice tone="bad">
+            {category.error instanceof ApiError && category.error.code === 'VALIDATION_ERROR'
+              ? 'Suất diễn này đã có hạng vé cùng tên.'
+              : explain(category.error)}
+          </Notice>
+        </div>
+      )}
+    </section>
   )
 }

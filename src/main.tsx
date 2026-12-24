@@ -6,7 +6,7 @@ import './styles.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, Navigate } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { ApiError } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
@@ -35,6 +35,8 @@ const queryClient = new QueryClient({
     mutations: { networkMode: 'always' },
   },
 })
+
+const admin = () => import('./pages/admin')
 
 const router = createBrowserRouter([
   {
@@ -85,6 +87,31 @@ const router = createBrowserRouter([
           {
             path: '/gate/:showId',
             lazy: async () => ({ Component: (await import('./pages/Gate')).Gate }),
+          },
+          {
+            path: '/admin',
+            lazy: async () => ({ Component: (await admin()).AdminLayout }),
+            children: [
+              { index: true, element: <Navigate to="/admin/events" replace /> },
+              { path: 'events', lazy: async () => ({ Component: (await admin()).Events }) },
+              {
+                path: 'events/:eventId',
+                lazy: async () => ({ Component: (await admin()).EventReview }),
+              },
+              {
+                path: 'events/:eventId/shows/:showId',
+                lazy: async () => ({ Component: (await admin()).ShowAdmin }),
+              },
+              { path: 'orders', lazy: async () => ({ Component: (await admin()).Orders }) },
+              {
+                path: 'orders/:orderId',
+                lazy: async () => ({ Component: (await admin()).OrderAdmin }),
+              },
+              { path: 'payments', lazy: async () => ({ Component: (await admin()).Payments }) },
+              { path: 'venues', lazy: async () => ({ Component: (await admin()).Venues }) },
+              { path: 'users', lazy: async () => ({ Component: (await admin()).Users }) },
+              { path: 'outbox', lazy: async () => ({ Component: (await admin()).Outbox }) },
+            ],
           },
         ],
       },

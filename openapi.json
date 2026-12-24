@@ -2604,6 +2604,53 @@
             }
           }
         }
+      },
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "User Detail",
+        "description": "Who an `organizer_id` or an `admin_id` is.",
+        "operationId": "user_detail_api_v1_admin_users__user_id__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/users": {
@@ -6538,10 +6585,6 @@
             ],
             "title": "Qr Content"
           },
-          "qr_url": {
-            "type": "string",
-            "title": "Qr Url"
-          },
           "expires_at": {
             "type": "string",
             "title": "Expires At"
@@ -6556,7 +6599,6 @@
           "account_name",
           "transfer_content",
           "qr_content",
-          "qr_url",
           "expires_at"
         ],
         "title": "PaymentOut"

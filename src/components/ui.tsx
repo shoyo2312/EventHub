@@ -1,3 +1,4 @@
+import type { UseInfiniteQueryResult } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { explain } from '../api/client'
 import { duration } from '../lib/format'
@@ -43,6 +44,47 @@ export const Loading = ({ label = 'Đang tải…' }: { label?: string }) => (
   </p>
 )
 
+/** The button under a list that has another page. */
+export const More = ({
+  query,
+}: {
+  query: Pick<UseInfiniteQueryResult, 'hasNextPage' | 'isFetchingNextPage' | 'fetchNextPage'>
+}) =>
+  query.hasNextPage ? (
+    <button
+      type="button"
+      className="btn btn-quiet mx-auto mt-8 flex"
+      disabled={query.isFetchingNextPage}
+      onClick={() => query.fetchNextPage()}
+    >
+      Xem thêm
+    </button>
+  ) : null
+
+/** Buttons, not ARIA tabs: they work with Tab and Enter like everything else. */
+export function Tabs<T extends string>(props: {
+  label: string
+  tabs: Record<T, string>
+  value: T
+  onChange: (tab: T) => void
+}) {
+  return (
+    <div className="flex gap-1 overflow-x-auto border-b border-line" role="group" aria-label={props.label}>
+      {(Object.entries(props.tabs) as [T, string][]).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={id === props.value}
+          className={`min-h-12 shrink-0 border-b-2 px-3 ${id === props.value ? 'border-brand font-semibold' : 'border-transparent text-muted hover:text-ink'}`}
+          onClick={() => props.onChange(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 type FieldProps = ComponentProps<'input'> & { label: string; hint?: string; problem?: string }
 
 export function Field({ label, hint, problem, ...input }: FieldProps) {
@@ -81,12 +123,19 @@ export function ConfirmButton(props: {
   label: string
   question: string
   busy?: boolean
+  /** The page's main action: a button from the start, not a link. */
+  main?: boolean
   onConfirm: () => void
 }) {
   const [asking, setAsking] = useState(false)
   if (!asking)
     return (
-      <button type="button" className="link" disabled={props.busy} onClick={() => setAsking(true)}>
+      <button
+        type="button"
+        className={props.main ? 'btn btn-primary min-h-11' : 'link'}
+        disabled={props.busy}
+        onClick={() => setAsking(true)}
+      >
         {props.label}
       </button>
     )

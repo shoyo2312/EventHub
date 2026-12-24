@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, body, type Schemas } from '../api/client'
 import { TicketCard } from '../components/Ticket'
-import { Badge, Failure, Loading } from '../components/ui'
+import { Badge, Failure, Loading, More } from '../components/ui'
 import { dateTime, money } from '../lib/format'
 import { usePages } from '../lib/hooks'
 import { ORDER_STATUS } from './Order'
@@ -34,15 +34,7 @@ function List(props: {
         </div>
       )}
       {props.children}
-      {query.hasNextPage && (
-        <button
-          className="btn btn-quiet mx-auto mt-8 flex"
-          disabled={query.isFetchingNextPage}
-          onClick={() => query.fetchNextPage()}
-        >
-          Xem thêm
-        </button>
-      )}
+      <More query={query} />
     </div>
   )
 }

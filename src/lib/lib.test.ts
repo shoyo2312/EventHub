@@ -3,8 +3,9 @@ import { ApiError, explain, fieldError } from '../api/client'
 import { duration, fromInput, toInput } from './format'
 import { linkToken, safeNext } from './links'
 import { once } from './scan'
-import { letters, lost, sections, type SeatMap } from './seats'
+import { letters, lost, sections, withStatus, type SeatMap } from './seats'
 import { pricedSections } from './shows'
+import { venueSections } from './venues'
 
 const map: SeatMap = {
   show_id: 's',
@@ -112,4 +113,33 @@ test('a ticket held in front of the camera counts once, and again only after it 
   expect(fresh('b', 10_100, true)).toBe(false) // a refusal is still on the screen
   expect(fresh('b', 10_200, false)).toBe(true) // so this one was not lost
   expect(fresh('b', 13_500, false)).toBe(true) // gone for 3 seconds: maybe a copy
+})
+
+test('newer statuses replace those of the map, in the same order', () => {
+  const now = [...letters(map)].map((l) => (l === 'A' ? 'S' : 'A')).join('')
+  expect(letters(withStatus(map, now))).toBe(now)
+})
+
+describe('venueSections', () => {
+  const group = (section: string, from: string, to: string, seats = '20') => ({ section, from, to, seats })
+  test('numbers, letters and single rows, with a section in several lines', () => {
+    const v = venueSections([group('A', '9', '11'), group('B', 'a', 'C', '5'), group('A', 'Lô 1', '', '4')])
+    expect(v.problem).toBeNull()
+    expect(v.total).toBe(3 * 20 + 3 * 5 + 4)
+    expect(v.sections.map((s) => [s.section, s.rows.map((r) => r.row_label)])).toEqual([
+      ['A', ['9', '10', '11', 'LÔ 1']],
+      ['B', ['A', 'B', 'C']],
+    ])
+  })
+  test.each([
+    [[group('A', '5', '1')], 'Nhóm 1'],
+    [[group('A', '1', 'C')], 'Nhóm 1'],
+    [[group('A', '1', '10'), group('', '1', '2')], 'Nhóm 2'],
+    [[group('A', '1', '2', '0')], 'Nhóm 1'],
+    [[group('A', '1', '10'), group('A', '10', '12')], 'Khu A có hai hàng 10'],
+    [[group('A', '1', '201', '1')], 'quá 200 hàng'],
+    [Array.from({ length: 11 }, (_, i) => group(`${i}`, '1', '20', '500')), '100.000'],
+  ])('says what is wrong: %#', (groups, problem) => {
+    expect(venueSections(groups).problem).toContain(problem)
+  })
 })

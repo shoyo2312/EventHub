@@ -20,7 +20,7 @@ import { EVENT_STATUS, GenreSelect } from './Events'
 type Event = Schemas['EventDetail']
 const MAX_PICTURE = 5 * 1024 * 1024
 
-const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+export const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="card">
     <h2 className="mb-5 text-xl font-bold">{title}</h2>
     {children}
@@ -89,20 +89,31 @@ const useRefresh = (eventId: string) => {
   }
 }
 
-function Details({ event, editable }: { event: Event; editable: boolean }) {
+export function Details(props: { event: Event; editable: boolean; admin?: boolean }) {
+  const { event, editable, admin } = props
+  const client = useQueryClient()
   const save = useMutation({
-    mutationFn: (f: FormData) =>
-      body(
-        api.PATCH('/api/v1/events/{event_id}', {
-          params: { path: { event_id: event.id } },
-          body: {
-            title: String(f.get('title')).trim(),
-            genre: f.get('genre') as Genre,
-            description: String(f.get('description')),
-          },
-        }),
-      ),
-    onSuccess: useRefresh(event.id),
+    mutationFn: (f: FormData) => {
+      const sent = {
+        params: { path: { event_id: event.id } },
+        body: {
+          title: String(f.get('title')).trim(),
+          genre: f.get('genre') as Genre,
+          description: String(f.get('description')),
+        },
+      }
+      return body(
+        admin
+          ? api.PATCH('/api/v1/admin/events/{event_id}', sent)
+          : api.PATCH('/api/v1/events/{event_id}', sent),
+      )
+    },
+    // From the answer: a published event is read from a copy some seconds old.
+    onSuccess: (saved) => {
+      client.setQueryData<Event>(['event', event.id], (old) => old && { ...old, ...saved })
+      client.invalidateQueries({ queryKey: ['my-events'] })
+      client.invalidateQueries({ queryKey: ['admin-log', event.id] })
+    },
   })
   if (!editable)
     return (
@@ -152,7 +163,7 @@ function Details({ event, editable }: { event: Event; editable: boolean }) {
   )
 }
 
-function Picture(props: { event: Event; kind: 'poster' | 'seat-map'; editable: boolean }) {
+export function Picture(props: { event: Event; kind: 'poster' | 'seat-map'; editable: boolean }) {
   const { event, kind, editable } = props
   const refresh = useRefresh(event.id)
   const upload = useMutation({

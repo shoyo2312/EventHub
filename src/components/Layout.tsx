@@ -116,6 +116,11 @@ function Menu() {
             </NavLink>
           </>
         )}
+        {me?.role === 'admin' && (
+          <NavLink to="/admin" className={item}>
+            Quản trị
+          </NavLink>
+        )}
         <NavLink to="/account" className={item}>
           Tài khoản
         </NavLink>
@@ -153,7 +158,7 @@ function AccountNotices() {
   const row = 'page flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-sm'
   const action = 'min-h-8 font-semibold underline underline-offset-4 disabled:opacity-60'
   return (
-    <>
+    <aside aria-label="Việc cần làm với tài khoản">
       {!me.email_verified && (
         <div className={bar}>
           <p className={row}>
@@ -195,7 +200,7 @@ function AccountNotices() {
           </p>
         </div>
       )}
-    </>
+    </aside>
   )
 }
 

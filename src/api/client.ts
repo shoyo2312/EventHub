@@ -57,8 +57,14 @@ const auth: Middleware = {
   },
 }
 
+/**
+ * The host name for admins serves this website and the API together, behind Cloudflare Access.
+ * Access knows an admin by a cookie of that name, so its pages must call the API there.
+ */
+const onAdminHost = /^admin[.-]/.test(globalThis.location?.hostname)
+
 export const api = createClient<paths>({
-  baseUrl: import.meta.env.VITE_API_URL ?? 'http://localhost:8000',
+  baseUrl: onAdminHost ? '' : (import.meta.env.VITE_API_URL ?? 'http://localhost:8000'),
 })
 api.use(auth)
 
@@ -110,6 +116,9 @@ export function explain(error: unknown): string {
       ? `Mỗi người mua tối đa 8 vé cho một suất diễn. Bạn còn mua được ${left} vé.`
       : 'Bạn đã mua đủ 8 vé cho suất diễn này.'
   }
+  if (error.code === 'NETWORK' && onAdminHost)
+    // Access has sent the request to its own sign-in page, which a script may not follow.
+    return 'Không kết nối được máy chủ. Nếu mở trang này đã lâu, hãy tải lại trang để đăng nhập lại.'
   const known = MESSAGES[error.code]
   if (known) return known
   return `Có lỗi xảy ra. Vui lòng thử lại.${error.requestId ? ` Mã hỗ trợ: ${error.requestId}` : ''}`

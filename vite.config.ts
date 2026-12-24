@@ -7,7 +7,8 @@ export default defineConfig({
   // Found only when a gate opens its camera, which would reload every open page the first time.
   optimizeDeps: { include: ['jsqr'] },
   // The backend's FRONTEND_URL defaults to this port: links in its emails come here.
-  server: { port: 3000, strictPort: true },
+  // http://admin.localhost:3000 is the admin host: pages and API under one name, as nginx does it.
+  server: { port: 3000, strictPort: true, proxy: { '/api': 'http://localhost:8010' } },
   preview: { port: 3000, strictPort: true },
   test: { include: ['src/**/*.test.ts'] },
 })
