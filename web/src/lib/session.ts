@@ -43,7 +43,7 @@ export function setToken(token: string | null) {
   listeners.forEach((l) => l())
 }
 
-function subscribe(listener: () => void) {
+export function subscribe(listener: () => void) {
   listeners.add(listener)
   window.addEventListener('storage', listener) // signing in or out in another tab
   return () => {

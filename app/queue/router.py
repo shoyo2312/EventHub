@@ -319,12 +319,17 @@ async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user
         # for all of them at once, so polling later costs no place.
         turn_ms = int(result[0]) * 1000 / EARLY_POLLS_PER_SECOND
         return StatusOut(status="WAITING", poll_after_ms=int(max(1_000, wait_ms) + turn_ms))
-    if len(result) == 2:
+    if not show.queue_enabled:
+        # Turned off while they waited: newcomers go straight to the seats, and so does everyone.
+        admitted = datetime.now(UTC)
+    elif len(result) == 2:
         position = int(result[0]) - int(result[1])
         # About half the expected wait: often enough to notice the turn, no more.
         wait_ms = position * 500 / settings.queue_admit_per_second
         return StatusOut(status="WAITING", position=position, poll_after_ms=_clamp_ms(wait_ms))
-    expires = datetime.fromtimestamp(float(result[2]), UTC) + timedelta(minutes=ADMISSION_MINUTES)
+    else:
+        admitted = datetime.fromtimestamp(float(result[2]), UTC)
+    expires = admitted + timedelta(minutes=ADMISSION_MINUTES)
     if expires <= datetime.now(UTC):
         return StatusOut(status="EXPIRED")
     token = _sign({"typ": "admission", "sub": str(user_id), "show": str(show.id), "exp": expires})

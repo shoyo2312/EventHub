@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app import worker
+from app.catalog import router as catalog
 from app.db import SessionLocal
 from app.models import Outbox, ShowSeat, Ticket
 from app.ticketing import router as ticketing
@@ -90,6 +91,23 @@ async def test_an_invitation_is_emailed_again_a_few_times(client, published, gue
     await ticketing.process_outbox()
     assert [to for to, *_ in sent] == ["lan@example.com"] * 4
     assert all(lan["code"] in mail.text for _, mail, *_ in sent)  # the same ticket, not a new one
+
+
+async def test_an_organizer_sends_only_so_many_invitations_an_hour(
+    client, published, guests, monkeypatch
+):
+    """They go out with the same quota as the tickets of everyone else."""
+    monkeypatch.setattr(catalog, "INVITATIONS_PER_HOUR", 3)
+    show, org_h = published["show_id"], published["organizer"]
+    lan, _ = await guests("Lan", "Minh")
+    url = f"/shows/{show}/invitations"
+    r = await client.post(f"{url}/{lan['id']}/resend", headers=org_h)
+    assert r.status_code == 202  # counts as one more
+    await client.delete(f"{url}/{lan['id']}", headers=org_h)
+    again = {"seat_id": lan["seat_id"], "email": "lan@example.com", "full_name": "Lan"}
+    r = await client.post(url, json=again, headers=org_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (429, "RATE_LIMITED")
+    assert await _seat_status(lan["seat_id"]) == "BLOCKED"
 
 
 async def test_a_withdrawn_invitation_opens_no_gate_and_frees_its_seat(

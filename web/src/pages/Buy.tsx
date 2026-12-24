@@ -22,7 +22,8 @@ export function Buy() {
   const { eventId = '', showId = '' } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const event = useEvent(eventId)
+  // Not the browser's own copy: what the organizer changes during the sale counts here.
+  const event = useEvent(eventId, 'no-cache')
   const me = useMe()
   const [admission, setAdmission] = useState<Admission | null>(null)
   const [notice, setNotice] = useState('')
@@ -100,7 +101,12 @@ export function Buy() {
           <Notice tone="warn">Suất diễn này đã bắt đầu, nên không bán vé nữa.</Notice>
         ) : show.queue_enabled && !admission ? (
           <div aria-live="polite">
-            <WaitingRoom title={event.data.title} show={show} onAdmitted={setAdmission} />
+            <WaitingRoom
+              title={event.data.title}
+              show={show}
+              onAdmitted={setAdmission}
+              recheck={event.refetch}
+            />
           </div>
         ) : show.sale_starts_at && !opened ? (
           <div className="card max-w-xl">
@@ -121,6 +127,7 @@ export function Buy() {
             onExpelled={(why) => {
               setNotice(why)
               setAdmission(null)
+              event.refetch() // the waiting room may have been turned on during the sale
             }}
           />
         )}

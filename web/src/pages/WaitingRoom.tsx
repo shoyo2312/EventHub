@@ -12,8 +12,9 @@ export function WaitingRoom(props: {
   title: string
   show: Show
   onAdmitted: (a: Admission) => void
+  recheck: () => void
 }) {
-  const { title, show, onAdmitted } = props
+  const { title, show, onAdmitted, recheck } = props
   const opened = useIsPast(show.sale_starts_at)
   const early = !!show.sale_starts_at && !opened
   // Joining again gives the same place, so a reloaded page simply joins.
@@ -64,7 +65,11 @@ export function WaitingRoom(props: {
       Xếp hàng lại
     </button>
   )
-  if (place.error) return <Failure error={place.error} retry={place.refetch} />
+  if (place.error) {
+    // The waiting room may have been turned off, so the show is asked for again too.
+    const retry = () => Promise.all([recheck(), place.refetch()])
+    return <Failure error={place.error} retry={retry} />
+  }
   // The server lost the queue: joining again is the only way on.
   if (poll.error instanceof ApiError && poll.error.code === 'NOT_FOUND')
     return (

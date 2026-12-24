@@ -84,6 +84,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 53 | Huỷ một show đã bán vé (ví dụ ca sĩ ốm) | ✅ `POST /admin/shows/{id}/cancel`, trong một transaction: đơn có tiền thành `NEEDS_REFUND` và khách nhận email `MoneyToReturn`, đơn chưa có tiền thành `EXPIRED`, khách mời nhận email `ShowCancelled`. Tiền tới sau đó đều thành `NEEDS_REFUND`. (đã sửa) Khách checkout đúng lúc đó thì nhận 409 `SHOW_CANCELLED`, hoặc đơn vừa tạo thành `EXPIRED`. (đã sửa) Đơn vừa trả tiền mà chưa có vé vẫn được phát vé, hiện là đã huỷ và không gửi email, nên `check.sql` không báo động giả. Huỷ cả sự kiện là huỷ từng show | — |
 | 54 | Xem doanh thu show của mình, hoặc admin xem doanh thu bất kỳ | ✅ Chỉ tính đơn `PAID`, theo giá đã chốt lúc bán | — |
 | 55 | Xem doanh thu show của người khác | ✅ 404 | — |
+| 160 | Organizer tắt phòng chờ khi khách đang xếp hàng | ✅ (đã sửa 25/12/2026) Đã mở bán thì ai đang chờ được vào chọn ghế ngay ở lượt hỏi kế tiếp. Trước đó họ vẫn chờ tới lượt, còn người mới tới thì vào thẳng | — |
 
 ## 5. Admin: venue, duyệt sự kiện, role
 

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { FormEvent, ReactNode } from 'react'
 import { api, body, fieldError } from '../api/client'
 import { Failure, Field, Loading, Notice, Submit } from '../components/ui'
-import { useMe, useSignOut } from '../lib/hooks'
+import { signOut, useMe } from '../lib/hooks'
 import { setToken } from '../lib/session'
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -43,7 +43,7 @@ export function Account() {
   })
   const logOutAll = useMutation({
     mutationFn: () => api.POST('/api/v1/auth/logout-all'),
-    onSuccess: useSignOut(),
+    onSuccess: signOut,
   })
 
   if (!me.data)

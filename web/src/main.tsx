@@ -9,6 +9,7 @@ import { retry, retryDelay } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
 import { Loading } from './components/ui'
 import { report } from './lib/report'
+import { getToken, subscribe } from './lib/session'
 import { EventPage } from './pages/Event'
 import { Home } from './pages/Home'
 
@@ -30,6 +31,14 @@ const queryClient = new QueryClient({
     },
     mutations: { networkMode: 'always', retryDelay },
   },
+})
+
+// However a session ends, also in another tab: nothing it saw stays for the next account.
+let account = getToken()
+subscribe(() => {
+  const last = account
+  account = getToken()
+  if (last && last !== account) queryClient.removeQueries()
 })
 
 // Parts of the site that are loaded when they are first needed: a visitor who only looks at events

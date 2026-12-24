@@ -1,4 +1,4 @@
-import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, body } from '../api/client'
@@ -15,14 +15,10 @@ export function useMe() {
   })
 }
 
-/** Nothing of this account stays for whoever uses this browser next. */
-export function useSignOut() {
-  const client = useQueryClient()
-  return () => {
-    setToken(null)
-    inTab.clear()
-    client.clear()
-  }
+/** Nothing of this account stays for whoever uses this browser next. main.tsx drops the answers. */
+export function signOut() {
+  setToken(null)
+  inTab.clear()
 }
 
 /** What staging and production have different: the terms in force, and the key of the bot check. */

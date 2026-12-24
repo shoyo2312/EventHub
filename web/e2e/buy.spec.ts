@@ -1,5 +1,6 @@
+import type { Route } from '@playwright/test'
 import { expect, openSection, seat, signIn, test } from './test'
-import { holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
+import { call, holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
 
 test('a new customer registers, verifies, picks seats, pays and gets tickets', async ({ page }) => {
   const event = await newEvent({ title: `Đêm nhạc ${newEmail('x').slice(2, 10)}` })
@@ -107,6 +108,33 @@ test('at most 8 seats, a second tab finds the hold, and releasing it frees the s
   await page.getByRole('button', { name: 'Bỏ giữ và chọn ghế khác' }).click()
   await openSection(page, 'A')
   await expect(seat(page, 'A-1-1')).toBeEnabled()
+})
+
+test('the waiting room is turned on, then off, in the middle of the sale', async ({ page }) => {
+  const event = await newEvent({ title: 'Đông bất ngờ' })
+  const turn = async (queue_enabled: boolean) => {
+    const json = { queue_enabled }
+    await call('PATCH', `/shows/${event.showId}`, { token: event.organizer, json })
+    await page.waitForTimeout(2500) // the public copy of the event is up to 2 seconds old
+  }
+  const { token } = await newCustomer()
+  await signIn(page, `/events/${event.id}/buy/${event.showId}?section=A`, token)
+  await seat(page, 'A-2-1').click()
+  await turn(true)
+  await page.getByRole('button', { name: 'Giữ ghế' }).click()
+  // Refused, and a turn comes at once, because nobody else is waiting.
+  await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
+
+  const turnedOff = async (r: Route) => {
+    await turn(false)
+    await r.continue()
+  }
+  await page.route('**/queue', turnedOff, { times: 1 }) // just as the page joins again
+  await page.reload()
+  await page.getByRole('button', { name: 'Thử lại' }).click()
+  await seat(page, 'A-2-1').click()
+  await page.getByRole('button', { name: 'Giữ ghế' }).click()
+  await expect(page.getByRole('heading', { name: 'Ghế đang giữ cho bạn' })).toBeVisible()
 })
 
 test('the waiting room opens on time and lets the customer in', async ({ page }) => {

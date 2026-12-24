@@ -119,6 +119,7 @@ const MESSAGES: Record<string, string> = {
   CAPTCHA_UNAVAILABLE: 'Hệ thống xác nhận người thật đang lỗi. Vui lòng thử lại sau ít phút.',
   EMAIL_NOT_VERIFIED: 'Hãy xác minh email trước khi mua vé.',
   NOT_ADMITTED: 'Lượt vào mua vé đã hết. Vui lòng xếp hàng lại.',
+  QUEUE_DISABLED: 'Phòng chờ vừa được tắt. Bấm “Thử lại” để chọn ghế.',
   NOT_FOUND: 'Không tìm thấy nội dung này.',
   EMAIL_TAKEN: 'Email này đã có tài khoản.',
   SEAT_UNAVAILABLE: 'Ghế bạn chọn vừa có người khác giữ. Vui lòng chọn ghế khác.',

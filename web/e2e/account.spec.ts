@@ -1,5 +1,5 @@
 import { expect, test } from './test'
-import { call, mailedLink, newCustomer, newEmail, PASSWORD } from './world'
+import { call, mailedLink, newCustomer, newEmail, newEvent, order, PASSWORD } from './world'
 
 test('a forgotten password is reset from the emailed link', async ({ page }) => {
   const { email } = await newCustomer()
@@ -89,4 +89,30 @@ test('the bot check runs under the content policy, and the form waits for it', a
   await expect(submit).toBeDisabled()
   release()
   await expect(submit).toBeEnabled({ timeout: 20_000 })
+})
+
+test('nothing of an account is left for the next one, also when another tab signed out', async ({
+  page,
+  context,
+}) => {
+  const event = await newEvent({ title: 'Đơn của người trước' })
+  const { token, order: first } = await order(event.showId, ['A-1-1'])
+  const next = await newCustomer()
+  await page.goto('/')
+  await page.evaluate((t) => localStorage.setItem('eventhub.token', t), token)
+  await page.goto(`/orders/${first.id}`)
+  await expect(page.getByRole('heading', { name: event.title })).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto('/')
+  await other.getByText('Nguyễn Thị Lan').click()
+  await other.getByRole('button', { name: 'Đăng xuất' }).click()
+
+  await page.route('**/api/v1/orders/*', () => {}) // no answer: whatever shows now was kept
+  await page.getByLabel('Email').fill(next.email)
+  await page.getByLabel('Mật khẩu').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await expect(page).toHaveURL(new RegExp(`/orders/${first.id}$`))
+  await expect(page.getByText('Đang tải…')).toBeVisible()
+  await expect(page.getByText(event.title)).toBeHidden()
 })
