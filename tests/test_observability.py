@@ -25,6 +25,7 @@ async def test_request_id_is_in_the_response_and_the_log(client, caplog):
     r = await client.get("/shows", headers={"X-Request-ID": "nginx-abc.123"})
     assert r.headers["x-request-id"] == "nginx-abc.123"  # the one nginx logged
     assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-content-type-options"] == "nosniff"
     [line] = _requests(caplog)
     assert line.request_id == "nginx-abc.123"
     assert line.getMessage().startswith("GET /shows 200 ")
