@@ -23,7 +23,7 @@ export function Home() {
     ...(isGenre(genre) && { genre }),
     // Left out from today on: the CDN keeps one copy per URL, and the server starts at now anyway.
     ...(from > today() && { from: `${from}T00:00:00+07:00` }),
-    ...(to && { to: `${to}T23:59:00+07:00` }),
+    ...(to > '2000' && { to: `${to}T23:59:00+07:00` }), // while a year is typed, it is 0002 at first
   }
   const shows = useInfiniteQuery({
     queryKey: ['shows', query],
@@ -127,7 +127,6 @@ export function Home() {
               <p className="text-lg font-medium">
                 {filtered ? 'Không có suất diễn nào khớp.' : 'Chưa có suất diễn nào đang mở bán.'}
               </p>
-              {q && <p className="mt-2 text-muted">Hãy thử gõ đủ dấu, ví dụ “nhạc” thay cho “nhac”.</p>}
               {filtered && (
                 <Link to="/" className="btn btn-quiet mt-6">
                   Bỏ bộ lọc
@@ -198,10 +197,10 @@ function Featured({ shows }: { shows: Show[] }) {
     <section aria-label="Sự kiện nổi bật" className="bg-ink py-8 text-white">
       <div className="page">
         <ul ref={strip} className="flex snap-x snap-mandatory [scrollbar-width:none] gap-6 overflow-x-auto">
-          {featured.map((s) => (
+          {featured.map((s, i) => (
             <li key={s.event.id} className="w-full shrink-0 snap-center">
               <Link to={eventPath(s)} className="grid items-center gap-6 md:grid-cols-[3fr_2fr]">
-                <Poster url={s.event.poster_url} className="rounded-3xl" />
+                <Poster url={s.event.poster_url} first={!i} className="rounded-3xl" />
                 <div>
                   <p className="text-white/70">{date(s.starts_at)}</p>
                   <p className="mt-2 text-3xl font-bold text-balance">{s.event.title}</p>

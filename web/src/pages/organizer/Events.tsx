@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { api, ApiError, body, fieldError, type Schemas } from '../../api/client'
 import { Badge, Failure, Field, Loading, More, Notice, Submit, type Tone } from '../../components/ui'
@@ -14,6 +14,7 @@ export const EVENT_STATUS: Record<string, { label: string; tone: Tone }> = {
 
 export function MyEvents() {
   const navigate = useNavigate()
+  const client = useQueryClient()
   const { query, items } = usePages<Schemas['EventOut']>(['my-events'], (cursor) =>
     body(api.GET('/api/v1/me/events', { params: { query: { cursor } } })),
   )
@@ -24,7 +25,10 @@ export function MyEvents() {
           body: { title: String(f.get('title')).trim(), genre: f.get('genre') as Genre, description: '' },
         }),
       ),
-    onSuccess: (e) => navigate(`/organizer/events/${e.id}`),
+    onSuccess: (e) => {
+      client.invalidateQueries({ queryKey: ['my-events'] })
+      navigate(`/organizer/events/${e.id}`)
+    },
   })
   const outsider = query.error instanceof ApiError && query.error.code === 'FORBIDDEN'
   return (

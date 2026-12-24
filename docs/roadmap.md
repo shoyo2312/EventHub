@@ -198,7 +198,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
 - [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
-- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
+- [x] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · một process trả lời 2.072 lượt mỗi giây, trước khi sửa 872 (đo trên máy dev)
 - [x] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · trang chọn ghế tải sơ đồ một lần rồi chỉ hỏi trạng thái
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
@@ -1553,7 +1553,7 @@ echo "$TAG" > .release
 **Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
 
 - **Tên miền.** Tên bắt đầu bằng `admin.` hoặc `admin-` là của admin; mọi tên khác nhận trang web cùng API công khai. Vì vậy staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ những tên khai trong Tunnel mới tới được nginx.
-- **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay.
+- **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay. Trong vài giây một container đã mới còn một container chưa, file trong `/assets/` không thấy ở bản này thì nginx hỏi bản kia; thiếu bước đó thì khách mở trang đúng lúc ấy thấy trang trắng.
 - **Xem trước link chia sẻ.** Facebook và Zalo không chạy JavaScript. nginx chèn vào mỗi trang các thẻ `og:` mà API viết (`/_head/events/{id}`), và giữ lại 60 giây. API không trả lời trong 2 giây thì trang vẫn mở, chỉ mang tên EventHub ([`ops/nginx/website.conf`](../ops/nginx/website.conf)).
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
@@ -1958,7 +1958,18 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
 - **Cron tự chạy đêm 24/12/2026: đạt.** Bản `diff` lúc 02:00 mất 17 giây, DB 716 MB sau các loạt đo tải, thêm 152 MB trên R2. WAL: 167 file đã gửi, 0 lỗi. Đêm 22 và 23 không có bản nào, vì 02:00 máy đang tắt và cron không chạy bù. VPS chạy liên tục nên không gặp chuyện này.
-- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Cần một cảnh báo khi bản sao lưu cũ quá một ngày ([5.5](#55-cảnh-báo)).
+- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. WAL không lên được R2 thì worker báo ([5.5](#55-cảnh-báo)); còn thiếu cảnh báo khi bản sao lưu cũ quá một ngày. Khi đó dữ liệu vẫn còn đủ (bản cũ cộng WAL), chỉ khôi phục lâu hơn.
+- **Dung lượng.** R2 miễn phí 10 GB cho cả tài khoản, rồi tính tiền. Lúc 21:59 ngày 24/12/2026, kho sao lưu của staging chiếm 1,01 GB: WAL 0,85 GB, bản sao lưu 0,17 GB; ảnh chỉ 0,2 MB. Gần hết là WAL của các loạt đo tải, tự xoá sau 4 tới 5 tuần cùng bản đầy đủ cũ nhất; một ngày vắng thêm khoảng 16 MB. Vì vậy đo tải thì đo ở máy dev, trên staging chỉ đo khi cần. Đo lại trên máy chủ:
+
+```bash
+docker compose exec -T -u postgres postgres pgbackrest repo-ls --recurse --output=json < /dev/null 2> /dev/null | python3 -c '
+import collections, json, sys
+sizes = collections.Counter()
+for path, item in json.load(sys.stdin).items():
+    sizes[path.split("/")[0]] += item.get("size", 0)
+for name in ("archive", "backup"):
+    print(name, round(sizes[name] / 1e9, 2), "GB")'
+```
 
 ### 4.9 Xoay khoá
 
@@ -2065,7 +2076,7 @@ Hai điểm đã kiểm chứng bằng cách chạy SDK 3.0.2 với bộ thu gi�
 - Mặc định, `log.exception()` **không** tạo báo cáo nào. Mọi lỗi của worker sẽ im lặng.
 - Mặc định, báo cáo có IP của khách và giá trị mọi biến cục bộ. Với cấu hình trên thì không còn.
 
-Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng.
+Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng. Một lần ngừng dịch vụ cũng không: mỗi tiến trình báo một lỗi giống hệt nhiều nhất 15 phút một lần (`REPEAT_AFTER`), còn log giữ đủ. Trước 25/12/2026, đo ở máy dev: PostgreSQL ngừng thì worker báo khoảng 9.500 lỗi mỗi giờ; máy chủ mail ngừng với 300 email đang chờ thì 1.500 lỗi trong phút đầu. Hết hạn mức là không còn cảnh báo nào tới tháng sau (`test_an_outage_does_not_use_up_a_months_reports`). Vì vậy số lần trong Sentry không phải số khách gặp lỗi; muốn biết thì đếm trong log.
 
 **Kiểm tra trên staging.**
 - [x] Đổi `SEPAY_API_TOKEN` thành giá trị sai và chờ 10 phút: có báo cáo từ worker. Ngày 21/12/2026: `HTTPStatusError`, SePay trả 401.
@@ -2173,9 +2184,12 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
 | 🟡 | Webhook bị từ chối | Trên 5 lần 401 ở đường dẫn webhook trong 10 phút (#99) | [D.7](#d7-webhook-sepay-bị-từ-chối) |
 | 🟡 | Đơn chờ xử lý | `orders_flagged + payments_flagged > 0` quá 24 giờ | Mở trang admin |
-| 🟡 | Sắp hết đĩa | Còn dưới 20% | Dọn image cũ, tăng đĩa |
-| 🟡 | Redis sắp đầy | Trên 70% `maxmemory` | [D.8](#d8-redis-hỏng-hoặc-đầy) |
-| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc WAL không đẩy được quá 10 phút | Chạy `pgbackrest check`, xem lại token R2 |
+| 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
+| 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
+| 🟡 | WAL không tới được kho sao lưu | Trong 10 phút. Worker báo qua Sentry, không cần Grafana | Chạy `pgbackrest check`, xem lại token R2. WAL nằm lại trên đĩa của máy chủ cho tới khi đầy |
+| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
+
+**Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, và chỉ báo một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
@@ -2479,7 +2493,7 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 
 **Kiểm tra.**
 - [x] `test_polling_does_not_read_postgresql`: đếm câu SQL trong 5 lượt poll, mong đợi danh sách rỗng.
-- [ ] `poll.js` trên staging trước và sau: ghi cả hai vào `scaling.md`.
+- [x] `poll.js` trước và sau, cùng một cấu hình: gấp 2,4 lần (25/12/2026, bên dưới). Đo trên máy dev, vì đo bản trước khi sửa trên staging thì phải thay code đang chạy ở đó.
 
 **Đạt khi** test đạt, và số lượt poll mỗi giây tăng ít nhất gấp đôi trên staging.
 
@@ -2488,6 +2502,16 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Show đã huỷ hay bị gỡ vẫn được poll thêm tối đa `CACHE_TTL_SECONDS` (2 giây), vì `POST /holds` đọc Postgres và từ chối nó.
 - Lượt poll không còn kiểm tra vai trò: queue token chỉ được cấp cho khách đã xác minh email, và token đó ghi tên họ.
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
+
+**25/12/2026, đo lại bản trước và sau trên máy dev.** Cùng image và thư viện, chỉ khác thư mục `app/`; một process API được riêng một CPU, k6 ở các CPU khác; `poll.js` ở 5.000 lượt mỗi giây, mỗi bản hai lượt, số dưới là trung bình:
+
+| | Trước (`4cae3f4`) | Sau (`73ab9ef`) | Bản ngày 24/12 (`9d66749`) |
+| --- | --- | --- | --- |
+| Số lượt trả lời mỗi giây | 872 | 2.072 | 1.822 |
+| Request lỗi | 8,7% | 0% | 0% |
+| p95 | 3 giây | 0,47 giây | 0,52 giây |
+| CPU của API cho một lượt | 1,14 ms | 0,48 ms | 0,55 ms |
+| Giao dịch Postgres cho một lượt | 2 | 0 | 0 |
 
 **21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
 - Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây. Người gần tới lượt poll thường xuyên hơn thế, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).

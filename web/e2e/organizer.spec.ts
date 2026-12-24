@@ -1,10 +1,6 @@
-import { expect, test, type Page } from './test'
+import { expect, signIn, test } from './test'
 import { approve, buy, call, newCustomer, newEmail, newEvent, newOrganizer, newVenue } from './world'
 
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
 const inDays = (d: number, time: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(Date.now() + d * 864e5) +
   `T${time}`
@@ -67,6 +63,56 @@ test('an organizer makes an event, sends it for review, and it goes on sale', as
   await expect(page.getByText('Dòng một')).toBeVisible()
 })
 
+test('what was typed and not saved is still there after leaving the page', async ({ page }) => {
+  const { token } = await newOrganizer()
+  await signIn(page, '/organizer', token)
+  await page.getByLabel('Tên sự kiện mới').fill('Viết dở')
+  await page.getByRole('button', { name: 'Tạo sự kiện' }).click()
+  const text = page.getByLabel('Mô tả')
+  await text.fill('Viết nửa chừng')
+  await page.getByRole('link', { name: '← Sự kiện của tôi' }).click()
+  await page.getByRole('link', { name: 'Viết dở' }).click() // made just now, and in the list
+  await expect(text).toHaveValue('Viết nửa chừng')
+  await expect(page.getByText('chưa lưu')).toBeVisible()
+  await page.getByRole('button', { name: 'Lưu nội dung' }).click()
+  await expect(page.getByText('Đã lưu.')).toBeVisible()
+  await expect(page.getByText('chưa lưu')).toHaveCount(0)
+  await text.fill('Viết thêm')
+  await expect(page.getByText('Đã lưu.')).toHaveCount(0)
+
+  await page.reload()
+  await expect(text).toHaveValue('Viết thêm')
+  await page.getByRole('button', { name: 'Dùng bản đã lưu' }).click()
+  await expect(text).toHaveValue('Viết nửa chừng')
+  await page.reload()
+  await expect(text).toHaveValue('Viết nửa chừng')
+})
+
+test('a photo straight from a camera is made small before it is sent', async ({ page }) => {
+  const event = await newEvent({ title: 'Ảnh lớn', rejected: 'Thiếu ảnh' })
+  await signIn(page, `/organizer/events/${event.id}`, event.organizer)
+  // 4,000 pixels wide, grainy: more than the 5 MB the server takes.
+  const photo = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    ;[canvas.width, canvas.height] = [4000, 2250]
+    const draw = canvas.getContext('2d')!
+    const grain = draw.createImageData(4000, 2250)
+    for (let i = 0; i < grain.data.length; i++) grain.data[i] = i % 4 === 3 ? 255 : Math.random() * 90 + (i % 97)
+    draw.putImageData(grain, 0, 0)
+    return canvas.toDataURL('image/jpeg', 0.95).split(',')[1]!
+  })
+  const buffer = Buffer.from(photo, 'base64')
+  expect(buffer.length).toBeGreaterThan(5 * 1024 * 1024)
+  const [sent] = await Promise.all([
+    page.waitForRequest('**/poster'),
+    page.getByLabel('Chọn ảnh poster').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer }),
+  ])
+  const poster = page.getByRole('img', { name: 'Poster hiện tại' })
+  await expect(poster).toBeVisible()
+  await expect.poll(() => poster.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600)
+  expect((await sent.sizes()).requestBodySize).toBeLessThan(2 * 1024 * 1024)
+})
+
 test('a rejected event says why, is corrected, and goes back for review', async ({ page }) => {
   const reason = 'Mô tả còn sơ sài'
   const event = await newEvent({ title: 'Bị trả lại', rejected: reason })
@@ -77,6 +123,7 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await page.goto(`/organizer/events/${event.id}/shows/${event.showId}?tab=settings`)
   await page.getByLabel('Giá (đồng)').first().fill('3000000')
   await page.getByRole('button', { name: 'Lưu', exact: true }).first().click()
+  await expect(page.getByRole('button', { name: 'Đã lưu' })).toBeVisible()
   await page.goto(`/organizer/events/${event.id}`)
   await expect(page.getByText('VIP 3.000.000')).toBeVisible()
 
@@ -92,7 +139,7 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await expect(page.getByLabel('Mô tả')).toHaveCount(0) // shown as text until there is an answer
 })
 
-test('a show is deleted only after a second click', async ({ page }) => {
+test('a show is deleted only after a second click', async ({ page, context }) => {
   const event = await newEvent({ title: 'Xoá suất', days: [150, 151], rejected: 'Thừa suất' })
   await signIn(page, `/organizer/events/${event.id}/shows/${event.showId}?tab=settings`, event.organizer)
   const shows = async () =>
@@ -100,9 +147,18 @@ test('a show is deleted only after a second click', async ({ page }) => {
   await page.getByRole('button', { name: 'Xoá suất diễn' }).click()
   await expect(page.getByText('Xoá rồi không lấy lại được.')).toBeVisible()
   expect(await shows()).toBe(2)
+  await page.evaluate(() =>
+    new MutationObserver(() => {
+      if (document.body.innerText.includes('Không tìm thấy')) document.body.dataset.lost = ''
+    }).observe(document.body, { childList: true, subtree: true }),
+  )
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 8 }) // a slow phone
   await page.getByRole('button', { name: 'Xoá suất diễn' }).click()
   await expect(page).toHaveURL(new RegExp(`/organizer/events/${event.id}$`))
+  await expect(page.getByRole('link', { name: 'Quản lý' })).toHaveCount(1)
   expect(await shows()).toBe(1)
+  await expect(page.locator('[data-lost]')).toHaveCount(0) // not even for a moment
 })
 
 test('seats are blocked, a guest is invited and withdrawn, and sales are counted', async ({ page }) => {

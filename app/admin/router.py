@@ -5,7 +5,6 @@ import logging
 import uuid
 from typing import Literal
 
-import sentry_sdk
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import BigInteger, and_, delete, exists, func, insert, select, text, update
@@ -46,6 +45,7 @@ from app.models import (
     User,
     Venue,
 )
+from app.observability import alert
 from app.payments.router import (
     _lock_order,
     accept_short_order,
@@ -461,9 +461,7 @@ async def set_role(
     audit("set_role", user_id, role=body.role)
     await session.commit()
     if body.role == "admin":
-        with sentry_sdk.new_scope() as scope:
-            scope.fingerprint = [uuid.uuid4().hex]  # its own issue: only a new one sends an alert
-            log.error("User %s was made an admin by %s. Not you? Take it back", user_id, admin.id)
+        alert(log, "User %s was made an admin by %s. Not you? Take it back", user_id, admin.id)
     return user
 
 

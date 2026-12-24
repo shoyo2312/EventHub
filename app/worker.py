@@ -6,17 +6,20 @@ Every job uses conditional writes or SKIP LOCKED, so running several workers at 
 import asyncio
 import faulthandler
 import logging
+import shutil
+from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 
 from prometheus_client import start_http_server
 from sentry_sdk.crons import monitor
 from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import observability
 from app.admin.router import FLAGGED_ORDERS, FLAGGED_PAYMENTS
 from app.booking.router import EXPIRE_BATCH, expire_holds
-from app.db import SessionLocal
+from app.db import SessionLocal, redis_client
 from app.models import Order, Outbox, PasswordResetToken, PaymentEvent
 from app.payments.router import reconcile_payments, sweep_transfers
 from app.ticketing.router import HANDLERS, process_outbox
@@ -96,19 +99,49 @@ _ATTENTION = select(
 _reported: dict[str, int] = {}
 
 
+# What fills up or stops without a sound, until sales stop too: how many measurements in a row each
+# has been true. One may be a blip, so the tenth is reported, once.
+_lasting: Counter[str] = Counter()
+LASTING = 10
+
+# The last try to send a file to the backup, against the last one that worked.
+_BACKUP_FAILS = text(
+    "SELECT last_failed_time > coalesce(last_archived_time, '-infinity') FROM pg_stat_archiver"
+)
+
+
+async def _running_out(session: AsyncSession) -> dict[str, bool]:
+    disk = shutil.disk_usage("/")  # the server's own disk, from inside a container too
+    memory = await redis_client.info("memory")
+    limit = memory["maxmemory"]  # 0 without one, as in development
+    return {
+        "PostgreSQL cannot send its changes to the backup: roadmap 4.8": bool(
+            await session.scalar(_BACKUP_FAILS)
+        ),
+        "Less than 20% of the server's disk is free: roadmap 5.5": disk.free < 0.2 * disk.total,
+        "Redis is over 70% full: roadmap D.8": 0 < 0.7 * limit < memory["used_memory"],
+    }
+
+
 async def measure() -> int:
-    """Sets the gauges the dashboards and alerts read. Wrong sales data is also logged as an error,
-    so Sentry raises the alert without Grafana (roadmap 5.5)."""
+    """Sets the gauges the dashboards and alerts read. Wrong sales data, and what is running out,
+    is also logged as an error, so Sentry raises the alert without Grafana (roadmap 5.5)."""
     async with SessionLocal() as session:
         counts = (await session.execute(_ATTENTION)).mappings().one()
         checks = (await session.execute(CHECKS)).all()
+        running_out = await _running_out(session)
+    for problem, lasts in running_out.items():
+        _lasting[problem] = _lasting[problem] + 1 if lasts else 0
+        if _lasting[problem] == LASTING:
+            observability.alert(log, problem)
     for name, value in counts.items():
         observability.ATTENTION[name].set(value)
     for problem, value in checks:
         observability.INVARIANTS.labels(problem).set(value)
         # Each event given up on logged its own error, and stopping the sale sends no email.
         if problem != "outbox events given up on" and value > _reported.get(problem, 0):
-            log.error("check.sql: %d %s. Stop the sale: roadmap D.5", value, problem)
+            message = "check.sql: %d %s. Stop the sale: roadmap D.5"
+            observability.alert(log, message, value, problem)
         _reported[problem] = value
     return 0
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, ApiError, body, fieldError, type Schemas } from '../../api/client'
 import { NotFound } from '../../components/Layout'
@@ -15,6 +15,8 @@ import {
 } from '../../components/ui'
 import { dateTime, GENRES, money, type Genre } from '../../lib/format'
 import { useEvent } from '../../lib/hooks'
+import { shrink } from '../../lib/pictures'
+import { inTab } from '../../lib/session'
 import { EVENT_STATUS, GenreSelect } from './Events'
 
 type Event = Schemas['EventDetail']
@@ -92,6 +94,16 @@ const useRefresh = (eventId: string) => {
 export function Details(props: { event: Event; editable: boolean; admin?: boolean }) {
   const { event, editable, admin } = props
   const client = useQueryClient()
+  // Kept while the tab is open: leaving the page, or a session that ends, would lose a long text.
+  const draftKey = `eventhub.draft.${event.id}`
+  const [draft, setDraft] = useState<Pick<Event, 'title' | 'genre' | 'description'> | null>(() =>
+    JSON.parse(inTab.get(draftKey) ?? 'null'),
+  )
+  const [form, setForm] = useState(0) // changes when the fields must be filled in again
+  const dropDraft = () => {
+    inTab.set(draftKey, null)
+    setDraft(null)
+  }
   const save = useMutation({
     mutationFn: (f: FormData) => {
       const sent = {
@@ -110,6 +122,7 @@ export function Details(props: { event: Event; editable: boolean; admin?: boolea
     },
     // From the answer: a published event is read from a copy some seconds old.
     onSuccess: (saved) => {
+      dropDraft()
       client.setQueryData<Event>(['event', event.id], (old) => old && { ...old, ...saved })
       client.invalidateQueries({ queryKey: ['my-events'] })
       client.invalidateQueries({ queryKey: ['admin-log', event.id] })
@@ -124,26 +137,49 @@ export function Details(props: { event: Event; editable: boolean; admin?: boolea
         </p>
       </Section>
     )
+  const { title, genre, description } = draft ?? event
   return (
     <Section title="Nội dung">
+      {draft && (
+        <div className="mb-4">
+          <Notice tone="warn">
+            Đây là nội dung bạn gõ lần trước, chưa lưu.{' '}
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => {
+                dropDraft()
+                setForm(form + 1)
+              }}
+            >
+              Dùng bản đã lưu
+            </button>
+          </Notice>
+        </div>
+      )}
       <form
+        key={form}
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
           save.mutate(new FormData(e.currentTarget))
+        }}
+        onInput={(e) => {
+          inTab.set(draftKey, JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))))
+          if (save.isSuccess) save.reset()
         }}
       >
         <Field
           label="Tên sự kiện"
           name="title"
           maxLength={200}
-          defaultValue={event.title}
+          defaultValue={title}
           required
           problem={fieldError(save.error, 'title')}
         />
         <label className="block">
           <span className="mb-1.5 block font-medium">Thể loại</span>
-          <GenreSelect value={event.genre} />
+          <GenreSelect value={genre} />
         </label>
         <label className="block">
           <span className="mb-1.5 block font-medium">Mô tả</span>
@@ -151,7 +187,7 @@ export function Details(props: { event: Event; editable: boolean; admin?: boolea
             name="description"
             rows={8}
             maxLength={10_000}
-            defaultValue={event.description}
+            defaultValue={description}
             className="input py-3 leading-7"
           />
         </label>
@@ -167,14 +203,16 @@ export function Picture(props: { event: Event; kind: 'poster' | 'seat-map'; edit
   const { event, kind, editable } = props
   const refresh = useRefresh(event.id)
   const upload = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (chosen: File) => {
+      // The seats' picture has small print, and people zoom in on it.
+      const file = await shrink(chosen, kind === 'poster' ? 1600 : 2400)
       if (file.size > MAX_PICTURE) throw new ApiError(422, 'FILE_TOO_LARGE', '')
       const sent = {
         params: { path: { event_id: event.id } },
         body: { file: '' }, // replaced by the form below
         bodySerializer: () => {
           const form = new FormData()
-          form.set('file', file)
+          form.set('file', file, 'picture')
           return form
         },
       }

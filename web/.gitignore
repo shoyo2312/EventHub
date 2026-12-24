@@ -3,3 +3,4 @@ dist
 openapi.json
 test-results
 playwright-report
+!src/lib/

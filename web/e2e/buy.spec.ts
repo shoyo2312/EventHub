@@ -1,16 +1,5 @@
-import { expect, test, type Page } from './test'
+import { expect, openSection, seat, signIn, test } from './test'
 import { holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
-
-const seat = (page: Page, name: string) => {
-  const [section, row, number] = name.split('-')
-  return page.getByRole('button', { name: `Khu ${section}, hàng ${row}, ghế ${number}`, exact: true })
-}
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
-const openSection = (page: Page, name: string) =>
-  page.getByRole('button', { name: new RegExp(`^Khu ${name} `) }).click()
 
 test('a new customer registers, verifies, picks seats, pays and gets tickets', async ({ page }) => {
   const event = await newEvent({ title: `Đêm nhạc ${newEmail('x').slice(2, 10)}` })
@@ -113,8 +102,10 @@ test('the waiting room opens on time and lets the customer in', async ({ page })
   const saleStartsAt = new Date(Date.now() + 12_000).toISOString()
   const event = await newEvent({ title: 'Có phòng chờ', queue: true, saleStartsAt })
   const { token } = await newCustomer()
+  const map = page.waitForResponse(`**/shows/${event.showId}/seats`)
   await signIn(page, `/events/${event.id}/buy/${event.showId}`, token)
   await expect(page.getByRole('heading', { name: 'Bạn đang ở phòng chờ' })).toBeVisible()
+  await map // comes while there is time: for a stadium it takes seconds on a slow phone
   await expect(page.getByText('bốc thăm ngẫu nhiên')).toBeVisible()
   await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible({ timeout: 25_000 })
   await openSection(page, 'A')
