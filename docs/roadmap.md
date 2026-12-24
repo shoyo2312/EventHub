@@ -2026,13 +2026,13 @@ _HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
-        "checkin_margin": 3, "max_runtime": 5, "failure_issue_threshold": 3,
+        "checkin_margin": 2, "max_runtime": 5, "failure_issue_threshold": 3,
     },
 )
 JOBS = [..., (_HEARTBEAT(reconcile_payments), 60), ...]
 ```
 
-   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
+   Nhịp được gửi cả khi không có đơn nào quá hạn, nên lúc vắng khách không có báo động giả. Lần gửi đầu tiên tự tạo monitor trong Sentry nhờ `monitor_config`, nên không phải tạo tay. Đối soát mà lỗi thì nhịp báo `error`, và 3 lần liên tiếp cũng thành cảnh báo. Sentry chỉ ghi một nhịp lỡ sau `checkin_margin` phút, nên worker ngừng thì 5 tới 7 phút sau mới đủ 3 nhịp lỡ. Ban đầu đặt 3 phút, thành 8 tới 10 phút, sát mốc 10 phút ở dưới (sửa ngày 24/12/2026). Test: `test_reconciliation_checks_in_with_sentry_every_run`. Không có `SENTRY_DSN` thì không gửi gì.
 
 3. Docker tự khởi động lại worker khi nó thoát, nhưng **không** khởi động lại container chỉ vì `unhealthy`. Worker bị treo thì tự bỏ lượt chạy đó hoặc tự thoát ([1.4](#14-worker-mỗi-việc-một-vòng-lặp)). Worker không khởi động nổi thì chỉ mục 2 báo cho bạn biết.
 

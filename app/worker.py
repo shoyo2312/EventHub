@@ -116,7 +116,7 @@ _HEARTBEAT = monitor(
     monitor_slug="reconcile-payments",
     monitor_config={
         "schedule": {"type": "interval", "value": 1, "unit": "minute"},
-        "checkin_margin": 3,  # minutes
+        "checkin_margin": 2,  # minutes: a dead worker is reported after 5 to 7 (at 3: 8 to 10)
         "max_runtime": 5,
         "failure_issue_threshold": 3,
     },
