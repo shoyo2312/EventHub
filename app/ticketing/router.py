@@ -21,6 +21,7 @@ from app.auth.router import (
     email_changed,
     email_password_reset,
     email_verification,
+    password_changed,
 )
 from app.auth.security import get_current_user, require_role
 from app.db import SessionLocal, get_session, rate_limit
@@ -430,6 +431,7 @@ HANDLERS = {
     "EmailVerificationRequested": email_verification,
     "EmailChangeRequested": email_change_link,
     "EmailChanged": email_changed,
+    "PasswordChanged": password_changed,
 }
 
 

@@ -28,6 +28,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password?token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
 | 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay. (đã sửa) Link đặt lại mật khẩu gửi trước thời điểm đó cũng bị từ chối, kể cả khi đang được dùng đúng lúc chủ tài khoản đổi mật khẩu | Nếu kẻ gian còn đọc được hộp thư thì vẫn xin được link mới: phải bảo vệ hộp thư trước |
 | 162 | Kẻ lạ đăng ký bằng email của người khác, tên là một đoạn quảng cáo kèm link | ✅ (đã sửa) Email xác minh, email đổi địa chỉ và email đặt lại mật khẩu không in tên nữa. Tên chỉ có một dòng, không nhận link và ký tự điều khiển. Trước khi sửa, người lạ nhận được nguyên đoạn đó từ tên miền của EventHub | — |
+| 163 | Kẻ gian đổi được mật khẩu của khách | ✅ (đã sửa) Email của tài khoản được báo ngay, dù đổi bằng mật khẩu cũ hay bằng link đặt lại; địa chỉ gửi được chốt lúc đổi, nên đổi email ngay sau đó cũng không giấu được. Địa chỉ chưa xác minh hoặc bị trả thư thì không gửi | — |
 
 ## 2. Token và phân quyền (`app/auth/security.py`)
 

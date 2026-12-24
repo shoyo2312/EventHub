@@ -239,7 +239,7 @@ Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-res
 { "token": "x9F2...", "new_password": "a new long password" }
 ```
 
-`204` on success, and every device is signed out. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used, or if the password was changed or every device signed out since the link was sent.
+`204` on success, and every device is signed out. The account's address is told that the password changed, unless it was never verified or emails to it bounce. `422 INVALID_RESET_TOKEN` if the token is wrong, expired or used, or if the password was changed or every device signed out since the link was sent.
 
 ### `POST /auth/verify-email`
 
@@ -299,7 +299,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "current_password": "the old password", "new_password": "a new long password" }
 ```
 
-`200` with a new token, as `POST /auth/token` returns. Every other device is signed out; this one keeps working with the new token. `422 WRONG_PASSWORD` if `current_password` is wrong. `429 RATE_LIMITED` after 10 attempts in 15 minutes.
+`200` with a new token, as `POST /auth/token` returns. Every other device is signed out; this one keeps working with the new token. The account's address is told, as after a reset. `422 WRONG_PASSWORD` if `current_password` is wrong. `429 RATE_LIMITED` after 10 attempts in 15 minutes.
 
 ### `PATCH /admin/users/{user_id}` (Admin)
 
@@ -307,7 +307,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "role": "organizer" }
 ```
 
-Only a user who verified their email can become organizer or admin, otherwise `409 INVALID_STATE`: whoever registered an address first may not be its owner. Going back to `customer` asks nothing.
+Only a user who verified their email can become organizer or admin, otherwise `409 INVALID_STATE`: whoever registered an address first may not be its owner. Going back to `customer` asks nothing. Every admin role given is logged as an error, so that Sentry sends an alert.
 
 An admin cannot remove their own admin role (`409 INVALID_STATE`), so only another admin can, and there is always one left. Of two admins removing each other's role at once, one succeeds and the other gets `403 FORBIDDEN`.
 

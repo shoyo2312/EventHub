@@ -940,6 +940,48 @@ def test_the_first_admin_needs_a_good_password_too(monkeypatch, password):
         seed.main()
 
 
+@pytest.mark.parametrize("path", ["/me/password", "/auth/password-reset/confirm"])
+async def test_the_owner_hears_of_a_new_password(client, make_user, monkeypatch, path):
+    links = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    if path != "/me/password":
+        body = {"token": await _reset_link(client, user, links), "new_password": "a new password"}
+    sent = []
+    monkeypatch.setattr(auth_router, "send_email", lambda to, mail, **_: sent.append((to, mail)))
+    refused = {"current_password": "wrong", "token": "wrong"}
+    assert (await client.post(path, json=body | refused, headers=h)).status_code == 422
+    assert await worker.send_emails() == 0
+
+    assert (await client.post(path, json=body, headers=h)).is_success
+    # Told at the address the account had then, whatever a thief does next.
+    async with SessionLocal() as session:
+        moved = update(User).where(User.id == user.id).values(email="thief@example.com")
+        await session.execute(moved)
+        await session.commit()
+    assert await worker.send_emails() == 1
+    [(to, mail)] = sent
+    assert to == user.email and mail.subject == "Mật khẩu EventHub đã được đổi"
+    for body in (mail.text, mail.html):
+        assert "Nếu không phải bạn" in body and "://" not in body
+
+
+@pytest.mark.parametrize("missing", ["confirmed", "deliverable"])
+async def test_no_word_of_a_new_password_to_an_address_that_may_be_a_strangers(
+    client, make_user, missing
+):
+    user, h = await make_user()
+    change = {"email_verified_at": None}
+    if missing == "deliverable":
+        change = {"email_undeliverable_at": func.now()}
+    async with SessionLocal() as session:
+        await session.execute(update(User).where(User.id == user.id).values(**change))
+        await session.commit()
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    assert (await client.post("/me/password", json=body, headers=h)).status_code == 200
+    assert await worker.send_emails() == 0
+
+
 # ---------- consent to the terms (3.6) ----------
 
 
