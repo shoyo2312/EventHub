@@ -156,11 +156,11 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
 - [ ] [2.2](#22-ci) CI 🔴 · CI trên `dev` đã xanh; còn thử một pull request có test hỏng
-- [ ] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · `.gitignore` và `dependabot.yml` xong; còn ruleset cho `main` và Advanced Security trên GitHub
+- [x] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · ruleset cho `main`, Dependabot alerts, CodeQL và environment `production` đã bật ngày 24/12/2026
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
-- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, upload qua API trên staging đạt; còn nối lại tên miền ảnh của staging, vì bản ghi DNS không còn
+- [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10, webhook tới staging đạt (204); còn `GET /me` với tài khoản có địa chỉ bị trả về, cần frontend
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo; còn thử ở staging, cần frontend
@@ -182,7 +182,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; 413 và gzip đạt ở staging; còn IP thật từ điện thoại
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
-- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; còn đường tự động tới máy ở nhà, Environments trên GitHub và năm mục kiểm tra
+- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
 - [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [ ] [4.9](#49-xoay-khoá) Xoay khoá 🔴
@@ -197,7 +197,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
-- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 100.000 người chưa đạt; chạy lại bài này khi có VPS production
+- [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
 - [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
@@ -276,7 +276,7 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 | Chạy ở | Máy của bạn, `docker-compose.yml` | Máy ở nhà, cạnh Coolify, `compose.prod.yml` ([4.1](#41-máy-chủ)) | VPS lớn, `compose.prod.yml` |
 | API | `localhost:8000` | `api-staging.<domain>` | `api.<domain>` |
 | API cho admin | như trên | `admin-staging.<domain>` | `admin.<domain>` |
-| Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `media-staging.<domain>` | R2, `media.<domain>` |
+| Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `eventhub-media-staging.<domain>` | R2, `media.<domain>` |
 | Email | Mailpit | Resend, gửi từ `mail-staging.<domain>` | Resend, gửi từ `mail.<domain>` |
 | SePay | Chế độ Test | Chế độ Test | Chế độ Live |
 | Ai vào được | Bạn | Bạn (qua Cloudflare Access) | Mọi người |
@@ -818,10 +818,15 @@ updates:
 ```
 
 **Kiểm tra.**
-- [ ] `touch .env.postgres && git status --short` không hiện file đó.
-- [ ] `git push origin main` trực tiếp bị từ chối.
+- [x] `touch .env.postgres && git status --short` không hiện file đó.
+- [x] `git push origin main` trực tiếp bị từ chối.
 
 **Đạt khi** hai điều trên đúng.
+
+**Kết quả (24/12/2026).** Đọc lại qua API của GitHub, chưa thử push thật lên `main`: ruleset đang Active, chỉ áp vào `main`, bắt buộc pull request, bắt buộc `test` và `image` đạt, cấm force push và xoá nhánh, không ai được bỏ qua. Ba chỗ dễ sai khi tạo lại:
+- Nhánh mặc định của repo là `dev`, nên chọn nhánh bằng "Include by pattern" với `main`. "Include default branch" sẽ khoá nhầm `dev`.
+- Chọn check `test` và `image`. `ci / test` và `ci / image` chỉ chạy sau khi gộp vào `main`, nên bắt buộc chúng thì pull request chờ mãi.
+- Để trống "Require branches to be up to date before merging": `dev` không có các merge commit của `main`, nên pull request nào cũng sẽ bị chặn.
 
 ### 2.4 README
 
@@ -905,17 +910,18 @@ boto3.client(
 Chưa có dữ liệu thật nên không cần chuyển poster cũ.
 
 **Kiểm tra.**
-- [ ] Test với client giả: `put_object` được gọi với đúng `ContentType` và `CacheControl`; thay poster thì `delete_object` được gọi với key cũ, **sau** khi commit.
-- [ ] Test client báo lỗi: API trả 503, `poster_url` trong DB không đổi.
-- [ ] Test sự kiện bị gửi duyệt trong lúc đang đẩy ảnh: trả 409, file vừa đẩy bị xoá.
-- [ ] Trên staging: upload một ảnh, rồi chạy hai lần:
+- [x] Test với client giả: `put_object` được gọi với đúng `ContentType` và `CacheControl`; thay poster thì `delete_object` được gọi với key cũ, **sau** khi commit.
+- [x] Test client báo lỗi: API trả 503, `poster_url` trong DB không đổi.
+- [x] Test sự kiện bị gửi duyệt trong lúc đang đẩy ảnh: trả 409, file vừa đẩy bị xoá.
+- [x] Trên staging: upload một ảnh, rồi chạy hai lần:
 
 ```bash
-curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cache-control|cf-cache-status|content-type'
+curl -sI https://eventhub-media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cache-control|cf-cache-status|content-type'
 ```
 
    Lần hai phải có `cf-cache-status: HIT`.
-  - 24/12/2026: upload qua API trên staging và khởi động lại cả bốn API đạt, ảnh còn nguyên trong bucket. Chưa xem được từ ngoài: `media-staging.<domain>` không còn bản ghi DNS.
+  - 24/12/2026: **đạt.** Upload qua API trên staging, khởi động lại cả bốn API: ảnh còn nguyên. Qua tên miền ảnh: đúng từng byte, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`.
+  - **Lỗi tìm thấy cùng ngày:** mọi poster trên staging hỏng, vì `MEDIA_BASE_URL` ghi `media-staging.<domain>`, còn tên miền nối vào bucket là `eventhub-media-staging.<domain>`. Upload vẫn trả 200, vì API không bao giờ đọc lại ảnh qua tên miền đó. Đặt biến này thì chép đúng tên trong **R2 → bucket → Settings → Custom Domains**, rồi upload một ảnh và mở thử. Đổi tên miền sau này thì `poster_url` đã lưu vẫn giữ tên cũ.
   - 19/12/2026: chưa có máy chủ staging, nên chạy `save_public` từ máy dev với token và bucket staging. Ảnh xem được qua tên miền riêng, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`; `delete_public` xoá được. Token staging nhận `AccessDenied` ở bucket production. Còn upload qua API khi có máy chủ.
 
 **Đạt khi** poster hiện đúng ở staging sau khi khởi động lại cả hai container API.
@@ -2326,7 +2332,7 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 - **10.000 khách tới trong 5 giây: đạt cả ba lượt.** Mỗi lượt 10.000 người có vé, 0 lỗi trên khoảng 203.000 request. Lượt tệ nhất: p95 giữ ghế 122 ms, tạo đơn 66 ms, webhook 73 ms, poll 154 ms, sơ đồ ghế 166 ms.
 - **Cùng bài đó trên 4 luồng (2 nhân thật): đạt, nhưng sát ngưỡng** (một lượt). 10.000 người có vé, 0 lỗi, p95 giữ ghế 407 ms, poll 496 ms; trước các bản sửa là 9.084 người và 2,2 giây. Vài khách vẫn chờ tới 20 giây.
 - **100.000 người chờ, thêm 2.000 người mua show khác: chưa đạt** (một lượt). Lỗi 0,69% (trước là 13,3%), 98,4% vào được hàng (trước là 86%), p95 poll trước giờ mở bán 4 ms, trong 30 giây đầu 4 giây. Nhóm mua: 1.616 người có vé, 1,36% lỗi, p95 giữ ghế 1,9 giây. Lần này k6 còn dư CPU.
-- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nghi do mỗi process chỉ được mở 1.024 file; chưa chứng minh.
+- Trong phút mở bán của bài đó, bốn API dùng hết CPU và ngắt 13.980 kết nối. Nguyên nhân: mỗi process chỉ được mở 1.024 file. Hết số đó thì uvicorn đóng mọi kết nối đang chờ, tới khoảng 2.000 cái một lần, và không ghi log. Đã thử lại trong một container riêng với 3.000 kết nối cùng lúc: giới hạn 1.024 thì 1.990 kết nối bị đóng, giới hạn 8.192 thì không kết nối nào.
 - `check.sql` toàn số 0, không container nào khởi động lại ở cả năm lượt.
 
 **Đã sửa nhịp poll, chỗ nghẽn 4 (24/12/2026):**
@@ -2344,6 +2350,23 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 | p95 poll trong 30 giây đầu | 5,97 giây | 5 ms |
 | Tổng số request | 437.533 | 142.477 |
 | Giây cao điểm | 7.328 request | 2.938 request |
+
+**50.000 người chờ trên staging: đạt, trừ một mốc** (sáng 24/12/2026, commit `851ec43`, bốn API trên 8 luồng, hai lượt). Cách đo giống bài 100.000 người, gồm cả 2.000 người mua show khác, chỉ bớt một nửa số người chờ:
+
+| | Mốc | 100.000 người, đêm 24/12 | 50.000 người, lượt 1 | 50.000 người, lượt 2 |
+| --- | --- | --- | --- | --- |
+| Request lỗi: người chờ, người mua | Dưới 1% | 0,69% và 1,36% | 0 và 0 | 0 và 0 |
+| Vào được hàng | | 98,4% | 100% | 100% |
+| Người mua có vé | 2.000 | 1.616 | 2.000 | 2.000 |
+| p95 giữ ghế | 500 ms | 1.940 ms | 403 ms | 296 ms |
+| p95 poll của người mua | 500 ms | 3.280 ms | 426 ms | 422 ms |
+| p95 vào hàng | 500 ms | 742 ms | 109 ms | 87 ms |
+| p95 poll của người chờ, 30 giây đầu | 200 ms | 3.990 ms | **477 ms** | **490 ms** |
+| p95 poll của người chờ, sau đó | 200 ms | 1.140 ms | 55 ms | 44 ms |
+
+- Mốc chưa đạt là của người đang chờ, không phải người đang mua: trong 30 giây đầu họ biết số của mình sau khoảng nửa giây, lâu nhất 2,2 giây. Bốn API dùng hết CPU khoảng 26 giây sau giờ mở bán (bài 100.000 người: khoảng 70 giây), vì 2.000 người mua vào cùng lúc trong 5 giây.
+- Lượt 1 giữ giới hạn 1.024 file mở, lượt 2 nâng tạm lên 8.192 trong tiến trình đang chạy. Kết quả như nhau, vì một API chỉ mở nhiều nhất 645 file. Giới hạn này chỉ chạm tới khi đông hơn, hoặc khi API chậm hơn máy này.
+- `check.sql` toàn số 0, không container nào khởi động lại ở cả hai lượt.
 
 **Kiểm tra.**
 - [x] Mọi ngưỡng đạt ở cả ba lần.
@@ -2849,7 +2872,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `TURNSTILE_SECRET_KEY` | ✅ | 3.4 | 🔑 Từ chối khoá thử `1x`, `2x`, `3x` |
 | `S3_ENDPOINT_URL`, `S3_BUCKET` | ✅ | 3.1 | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `eventhub-media` |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | ✅ | 3.1 | 🔑 Chỉ bucket ảnh |
-| `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>` |
+| `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>`, đúng tên ở Custom Domains của bucket ảnh |
 | `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` | ✅ | | 🔑 |
 | `SEPAY_API_URL` | | 1.2 | Mặc định `https://userapi.sepay.vn/v2`. Staging với SePay chế độ Test: `https://userapi-sandbox.sepay.vn/v2`, cùng một token tạo trong Test mode (menu API Access). Token và địa chỉ phải cùng môi trường: lệch thì nhận 401, hoặc 200 với danh sách rỗng, và đối soát im lặng không thấy gì |
 | `BANK_CODE`, `BANK_ACCOUNT_NUMBER`, `BANK_ACCOUNT_NAME` | ✅ | | BIDV cá nhân: điền số VA |
