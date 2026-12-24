@@ -365,6 +365,9 @@ async def reschedule_show(
         raise not_found("Show")
     if show.cancelled_at is not None:
         raise show_cancelled()
+    if body.starts_at == show.starts_at:  # sent twice: nobody hears of a move that is none
+        [out] = await _shows_out(session, Show.id == show_id)
+        return out
     _future(body.starts_at)
     before = show.starts_at.isoformat()
     show.starts_at = body.starts_at

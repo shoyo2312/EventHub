@@ -1480,6 +1480,12 @@ async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
     assert sorted(to for to, *_ in sent) == sorted([buyer.email, "guest@example.com"])
     assert all("đổi giờ" in mail.text for _, mail, *_ in sent)
     assert all("Vé của bạn vẫn dùng được" in mail.text for _, mail, *_ in sent)
+
+    sent.clear()  # pressed twice, or sent again after a timeout: it has not moved
+    r = await client.patch(f"/admin/shows/{show}", json={"starts_at": later}, headers=admin_h)
+    assert r.status_code == 200
+    await ticketing.process_outbox()
+    assert sent == []
     [action] = (
         await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
     ).json()["items"]
