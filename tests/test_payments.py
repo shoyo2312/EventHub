@@ -1268,6 +1268,25 @@ async def test_cancel_and_payment_at_the_same_moment(client, make_user, show):
         assert await seat_status(show, seat) == "SOLD"
 
 
+async def test_an_order_read_while_its_payment_is_saved_does_not_ask_for_nothing(
+    client, make_user, published, monkeypatch
+):
+    """The order is read first, its transfers second. A payment saved in between gave PENDING with 0
+    VND to pay, or less than 0, and a QR for it."""
+    show, read = published["show_id"], payments._received
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+
+    async def paid_just_before(session, order_id):
+        monkeypatch.setattr(payments, "_received", read)
+        await pay(client, order)
+        return await read(session, order_id)
+
+    monkeypatch.setattr(payments, "_received", paid_just_before)
+    seen = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (seen["status"], seen["payment"]) == ("PAID", None)
+
+
 # ---------- our own transfer QR (roadmap 3.13) ----------
 
 

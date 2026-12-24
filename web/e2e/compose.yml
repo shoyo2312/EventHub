@@ -20,7 +20,8 @@ services:
   migrate:
     env_file: !override [web/e2e/app.env]
     environment: { APP_ENV: development }
-  web: { build: web }
+  web_a: { build: web }
+  web_b: { build: web }
   postgres:
     env_file: !reset []
     environment: { POSTGRES_USER: eventhub, POSTGRES_PASSWORD: e2e, POSTGRES_DB: eventhub }

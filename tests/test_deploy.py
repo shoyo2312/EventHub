@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "ops/deploy.sh"
-SERVICES = {"old": ["api_a", "api_b"], "new": ["api_a", "api_b", "api_c", "web"]}
+SERVICES = {"old": ["api_a", "api_b"], "new": ["api_a", "api_b", "api_c", "web_a", "web_b"]}
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     **{f"GIT_{who}_{what}": "t@t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
@@ -72,7 +72,7 @@ class Server:
     def steps(self):
         """What was migrated and which containers were replaced, in order."""
         found = re.findall(
-            r"^(\w+) compose (?:up|run|exec) .*?(migrate|api_[a-z]|web|worker|reload)$",
+            r"^(\w+) compose (?:up|run|exec) .*?(migrate|(?:api|web)_[a-z]|worker|reload)$",
             self.calls.read_text(),
             re.M,
         )
@@ -108,7 +108,7 @@ def test_migrates_then_replaces_one_container_at_a_time(server):
         "run .* migrate",
         "up .* api_a",
         "exec .*api_a",
-        "up .* web",
+        "up .* web_a",
         "up .* worker",
         "reload",
     ],
@@ -137,11 +137,11 @@ def test_never_touches_the_database_or_redis(server):
     """Compose restarts whatever a command depends on if its settings changed, under load."""
     server.deploy(server.new)
     starting = re.findall(r"^\w+ compose (?:up|run) .*$", server.calls.read_text(), re.M)
-    assert len(starting) == 7
+    assert len(starting) == 8
     assert all("--no-deps" in command for command in starting), starting
 
 
-def test_every_copy_of_the_api_gets_customers_and_is_watched():
+def test_every_copy_gets_customers_and_is_watched():
     """nginx and Alloy list the copies too: one left out would sit idle, or fail unseen."""
 
     def copies(path, pattern):
@@ -154,6 +154,11 @@ def test_every_copy_of_the_api_gets_customers_and_is_watched():
     )
     assert copies("ops/nginx/nginx.conf", r"^ +server (api_[a-z]+):8000 .* backup;") == api
     assert copies("ops/alloy/config.alloy", r'"(api_[a-z]+):8000"') == api
+    web = copies("compose.prod.yml", r"^  (web_[a-z]+):")
+    assert len(web) >= 2, "one copy cannot be replaced without taking the website away"
+    assert (
+        copies("ops/nginx/nginx.conf", r"^ +server (web_[a-z]+):8080 resolve max_fails=1 ") == web
+    )
 
 
 def test_no_service_can_take_over_the_server():
