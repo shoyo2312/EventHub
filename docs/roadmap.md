@@ -160,7 +160,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
-- [ ] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴 · bucket, tên miền ảnh và token của staging, production đã tạo, upload qua API trên staging đạt; còn nối lại tên miền ảnh của staging, vì bản ghi DNS không còn
+- [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
 - [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10, webhook tới staging đạt (204); còn `GET /me` với tài khoản có địa chỉ bị trả về, cần frontend
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo; còn thử ở staging, cần frontend
@@ -276,7 +276,7 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 | Chạy ở | Máy của bạn, `docker-compose.yml` | Máy ở nhà, cạnh Coolify, `compose.prod.yml` ([4.1](#41-máy-chủ)) | VPS lớn, `compose.prod.yml` |
 | API | `localhost:8000` | `api-staging.<domain>` | `api.<domain>` |
 | API cho admin | như trên | `admin-staging.<domain>` | `admin.<domain>` |
-| Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `media-staging.<domain>` | R2, `media.<domain>` |
+| Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `eventhub-media-staging.<domain>` | R2, `media.<domain>` |
 | Email | Mailpit | Resend, gửi từ `mail-staging.<domain>` | Resend, gửi từ `mail.<domain>` |
 | SePay | Chế độ Test | Chế độ Test | Chế độ Live |
 | Ai vào được | Bạn | Bạn (qua Cloudflare Access) | Mọi người |
@@ -905,17 +905,18 @@ boto3.client(
 Chưa có dữ liệu thật nên không cần chuyển poster cũ.
 
 **Kiểm tra.**
-- [ ] Test với client giả: `put_object` được gọi với đúng `ContentType` và `CacheControl`; thay poster thì `delete_object` được gọi với key cũ, **sau** khi commit.
-- [ ] Test client báo lỗi: API trả 503, `poster_url` trong DB không đổi.
-- [ ] Test sự kiện bị gửi duyệt trong lúc đang đẩy ảnh: trả 409, file vừa đẩy bị xoá.
-- [ ] Trên staging: upload một ảnh, rồi chạy hai lần:
+- [x] Test với client giả: `put_object` được gọi với đúng `ContentType` và `CacheControl`; thay poster thì `delete_object` được gọi với key cũ, **sau** khi commit.
+- [x] Test client báo lỗi: API trả 503, `poster_url` trong DB không đổi.
+- [x] Test sự kiện bị gửi duyệt trong lúc đang đẩy ảnh: trả 409, file vừa đẩy bị xoá.
+- [x] Trên staging: upload một ảnh, rồi chạy hai lần:
 
 ```bash
-curl -sI https://media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cache-control|cf-cache-status|content-type'
+curl -sI https://eventhub-media-staging.<domain>/posters/<tên file> | grep -iE 'HTTP|cache-control|cf-cache-status|content-type'
 ```
 
    Lần hai phải có `cf-cache-status: HIT`.
-  - 24/12/2026: upload qua API trên staging và khởi động lại cả bốn API đạt, ảnh còn nguyên trong bucket. Chưa xem được từ ngoài: `media-staging.<domain>` không còn bản ghi DNS.
+  - 24/12/2026: **đạt.** Upload qua API trên staging, khởi động lại cả bốn API: ảnh còn nguyên. Qua tên miền ảnh: đúng từng byte, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`.
+  - **Lỗi tìm thấy cùng ngày:** mọi poster trên staging hỏng, vì `MEDIA_BASE_URL` ghi `media-staging.<domain>`, còn tên miền nối vào bucket là `eventhub-media-staging.<domain>`. Upload vẫn trả 200, vì API không bao giờ đọc lại ảnh qua tên miền đó. Đặt biến này thì chép đúng tên trong **R2 → bucket → Settings → Custom Domains**, rồi upload một ảnh và mở thử. Đổi tên miền sau này thì `poster_url` đã lưu vẫn giữ tên cũ.
   - 19/12/2026: chưa có máy chủ staging, nên chạy `save_public` từ máy dev với token và bucket staging. Ảnh xem được qua tên miền riêng, đúng `Content-Type` và `Cache-Control`; lần một `MISS`, lần hai và ba `HIT`; `delete_public` xoá được. Token staging nhận `AccessDenied` ở bucket production. Còn upload qua API khi có máy chủ.
 
 **Đạt khi** poster hiện đúng ở staging sau khi khởi động lại cả hai container API.
@@ -2848,7 +2849,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `TURNSTILE_SECRET_KEY` | ✅ | 3.4 | 🔑 Từ chối khoá thử `1x`, `2x`, `3x` |
 | `S3_ENDPOINT_URL`, `S3_BUCKET` | ✅ | 3.1 | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `eventhub-media` |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | ✅ | 3.1 | 🔑 Chỉ bucket ảnh |
-| `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>` |
+| `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>`, đúng tên ở Custom Domains của bucket ảnh |
 | `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` | ✅ | | 🔑 |
 | `SEPAY_API_URL` | | 1.2 | Mặc định `https://userapi.sepay.vn/v2`. Staging với SePay chế độ Test: `https://userapi-sandbox.sepay.vn/v2`, cùng một token tạo trong Test mode (menu API Access). Token và địa chỉ phải cùng môi trường: lệch thì nhận 401, hoặc 200 với danh sách rỗng, và đối soát im lặng không thấy gì |
 | `BANK_CODE`, `BANK_ACCOUNT_NUMBER`, `BANK_ACCOUNT_NAME` | ✅ | | BIDV cá nhân: điền số VA |
