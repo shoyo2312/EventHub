@@ -1778,6 +1778,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 | Quay lui về bản trước đó hai migration | 64 giây, DB giữ nguyên bản mới | 0 trên 3.874 |
 | Trở lại bản mới | 58 giây | 0 trên 3.550 |
 | Merge bản cố ý hỏng kèm một migration (PR #20) | Migration chạy, `api_a` mới không khởi động được, `deploy.sh` nhận ra sau 5 giây và đưa bản cũ trở lại; cả lần chạy hết 27 giây. Workflow đỏ, `production` bị bỏ qua, `/health/live` luôn trả mã cũ | 0 trên 4.302 |
+| Merge bản gỡ phần hỏng (PR #22) | Bản mới trả lời sau 4 phút 46 giây | 0 trên 4.837 |
 
 - Bản hỏng phải là bản **CI không thấy được**. CI có khởi động thử image, nên một dòng `raise RuntimeError` trơn sẽ bị chặn từ trước khi deploy.
 - Migration rỗng `f8754100da74` của lần thử đó phải giữ lại mãi, vì DB của staging đang ở đúng bản đó.
@@ -1979,7 +1980,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 ### Cổng 4
 
 - [ ] Staging chạy liên tục 7 ngày, không phải sửa tay.
-- [ ] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui. Tới 24/12/2026: 4 lần, đã có cả lần hỏng và lần quay lui ([4.6](#46-deploy-tự-động-và-quay-lui)).
+- [x] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui. Đủ 5 lần ngày 24/12/2026 ([4.6](#46-deploy-tự-động-và-quay-lui)).
 - [ ] Đã khôi phục dữ liệu thành công trên máy mới.
 
 ---
@@ -3210,7 +3211,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 
 - Toàn bộ sửa đổi của giai đoạn 1 (trừ 1.12 và `GET /admin/actions` ở 1.8), cùng 3.5 (trừ thời hạn token riêng cho nhân viên), 3.7, phần CORS của 3.10, phần header của 4.5, 5.1, 5.2 và 6.3: **105 test đạt**, gồm 77 test có sẵn, trong đó vài test được sửa theo giao diện mới. `alembic check` không lệch.
 - Các test mới về mailer, worker, đăng nhập, dữ liệu xấu, quá tải, health và khoá sự kiện đã được chạy riêng trên code gốc, và trượt đúng như mong muốn.
-- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026). Workflow deploy vào staging từ GitHub, bốn lần (24/12/2026).
+- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026). Workflow deploy vào staging từ GitHub, năm lần (24/12/2026).
 - k6: 100 và 1.000 khách trọn luồng; 6.000 và 14.000 lượt poll mỗi giây.
 - pgBackRest 2.60.1: sao lưu và khôi phục theo thời điểm, với một máy chủ tương thích S3 cục bộ.
 - PgBouncer 1.26.1 chế độ `transaction`: cả bộ test đạt, không sửa app.
