@@ -10,6 +10,7 @@ import { createBrowserRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { ApiError } from './api/client'
 import { Crashed, Layout, NotFound, RequireAuth } from './components/Layout'
+import { Loading } from './components/ui'
 import { Account } from './pages/Account'
 import { ForgotPassword, Login, Register } from './pages/Auth'
 import { Buy } from './pages/Buy'
@@ -30,6 +31,8 @@ const queryClient = new QueryClient({
           ? error.retryAfter * 1000
           : 1000 * 2 ** count * (0.5 + Math.random()), // spread out: everyone failed at once
     },
+    // Without a network, say so at once. The default waits in silence until it is back.
+    mutations: { networkMode: 'always' },
   },
 })
 
@@ -37,6 +40,7 @@ const router = createBrowserRouter([
   {
     element: <Layout />,
     errorElement: <Crashed />,
+    hydrateFallbackElement: <Loading />,
     children: [
       { path: '/', element: <Home /> },
       { path: '/events/:eventId', element: <EventPage /> },
@@ -57,6 +61,31 @@ const router = createBrowserRouter([
           { path: '/orders/:orderId', element: <OrderPage /> },
           { path: '/tickets', element: <MyTickets /> },
           { path: '/account', element: <Account /> },
+          // Loaded only by the people who work here: customers do not pay for it.
+          {
+            path: '/organizer',
+            lazy: async () => ({ Component: (await import('./pages/organizer/Events')).MyEvents }),
+          },
+          {
+            path: '/organizer/events/:eventId',
+            lazy: async () => ({ Component: (await import('./pages/organizer/Event')).EditEvent }),
+          },
+          {
+            path: '/organizer/events/:eventId/shows/new',
+            lazy: async () => ({ Component: (await import('./pages/organizer/NewShow')).NewShow }),
+          },
+          {
+            path: '/organizer/events/:eventId/shows/:showId',
+            lazy: async () => ({ Component: (await import('./pages/organizer/Show')).ManageShow }),
+          },
+          {
+            path: '/gate',
+            lazy: async () => ({ Component: (await import('./pages/Gate')).GateShows }),
+          },
+          {
+            path: '/gate/:showId',
+            lazy: async () => ({ Component: (await import('./pages/Gate')).Gate }),
+          },
         ],
       },
       { path: '*', element: <NotFound /> },

@@ -83,6 +83,10 @@ const MESSAGES: Record<string, string> = {
   HOLD_NOT_ACTIVE: 'Lượt giữ ghế này không còn hiệu lực.',
   HOLD_EXPIRED: 'Đã hết thời gian giữ ghế. Vui lòng chọn lại.',
   ORDER_ALREADY_EXISTS: 'Lượt giữ ghế này đã có đơn hàng.',
+  SHOW_HAS_SALES: 'Suất diễn này đã có người mua hoặc khách mời, nên không xoá được.',
+  SEAT_NOT_BLOCKED: 'Ghế này chưa được khoá, hoặc đã có khách mời.',
+  FILE_TOO_LARGE: 'Ảnh phải nhỏ hơn 5 MB.',
+  UNSUPPORTED_FILE: 'Ảnh phải là JPEG, PNG hoặc WebP.',
   SHOW_CANCELLED: 'Suất diễn này đã bị huỷ.',
   INVALID_STATE: 'Thao tác này không còn thực hiện được. Hãy tải lại trang để xem trạng thái mới.',
   INVALID_RESET_TOKEN: 'Link đặt lại mật khẩu không đúng, đã hết hạn hoặc đã dùng.',
@@ -116,6 +120,8 @@ const FIELDS: Record<string, string> = {
   password: 'Mật khẩu cần ít nhất 10 ký tự và không quá dễ đoán.',
   new_password: 'Mật khẩu cần ít nhất 10 ký tự và không quá dễ đoán.',
   full_name: 'Họ tên không được để trống, chứa link hay xuống dòng.',
+  starts_at: 'Giờ diễn phải ở tương lai, trong vòng 5 năm tới.',
+  sale_starts_at: 'Giờ mở bán phải trước giờ diễn.',
   terms_version: 'Điều khoản vừa thay đổi. Hãy tải lại trang rồi đồng ý lại.',
 }
 

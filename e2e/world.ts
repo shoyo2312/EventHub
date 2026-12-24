@@ -56,16 +56,15 @@ export async function newCustomer(email = newEmail(), full_name = 'Nguyễn Th�
 }
 
 const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
-let staff: Promise<{ admin: string; organizer: string }> | undefined
+export const admin = () => login('web-admin@example.com', 'local admin for tests')
 
-const getStaff = () =>
-  (staff ??= (async () => {
-    const admin = await login('web-admin@example.com', 'local admin for tests')
-    const { email, token } = await newCustomer(newEmail('btc'), 'Ban tổ chức')
-    const { id } = await call('GET', '/me', { token })
-    await call('PATCH', `/admin/users/${id}`, { token: admin, json: { role: 'organizer' } })
-    return { admin, organizer: await login(email) }
-  })())
+export async function newOrganizer() {
+  const { email, token } = await newCustomer(newEmail('btc'), 'Ban tổ chức')
+  const { id } = await call('GET', '/me', { token })
+  await call('PATCH', `/admin/users/${id}`, { token: await admin(), json: { role: 'organizer' } })
+  return { email, token: await login(email) }
+}
+let organizer: ReturnType<typeof newOrganizer> | undefined
 
 export type NewEvent = {
   title: string
@@ -80,6 +79,8 @@ export type NewEvent = {
   seatMap?: Buffer
   sections?: { section: string; rows: { row_label: string; seats: number }[] }[]
   categories?: { name: string; price: number; sections: string[] }[]
+  /** Why an admin sent it back, instead of approving it. */
+  rejected?: string
 }
 
 const picture = (data: Buffer) => {
@@ -88,10 +89,9 @@ const picture = (data: Buffer) => {
   return form
 }
 
-export async function newEvent(e: NewEvent) {
-  const { admin, organizer: token } = await getStaff()
-  const venue = await call('POST', '/admin/venues', {
-    token: admin,
+export async function newVenue(e: Pick<NewEvent, 'venue' | 'city' | 'sections'> = {}) {
+  return call('POST', '/admin/venues', {
+    token: await admin(),
     json: {
       name: e.venue ?? 'Nhà hát Thử Nghiệm',
       city: e.city ?? 'Hà Nội',
@@ -102,6 +102,14 @@ export async function newEvent(e: NewEvent) {
       ],
     },
   })
+}
+
+export const approve = async (eventId: string) =>
+  call('POST', `/admin/events/${eventId}/approve`, { token: await admin() })
+
+export async function newEvent(e: NewEvent) {
+  const { token } = await (organizer ??= newOrganizer())
+  const venue = await newVenue(e)
   const { title, genre = 'MUSIC', description = 'Một đêm diễn để thử.' } = e
   const { id } = await call('POST', '/events', { token, json: { title, genre, description } })
   if (e.poster) await call('POST', `/events/${id}/poster`, { token, body: picture(e.poster) })
@@ -124,13 +132,17 @@ export async function newEvent(e: NewEvent) {
       }),
     )
   await call('POST', `/events/${id}/submit`, { token })
-  await call('POST', `/admin/events/${id}/approve`, { token: admin })
-  return { id: id as string, title, showId: shows[0].id as string }
+  if (e.rejected)
+    await call('POST', `/admin/events/${id}/reject`, {
+      token: await admin(),
+      json: { reason: e.rejected },
+    })
+  else await approve(id)
+  return { id: id as string, title, showId: shows[0].id as string, organizer: token }
 }
 
-/** Another customer holds these seats, given as "A-1-3". */
-export async function holdAsSomeoneElse(showId: string, names: string[]) {
-  const { token } = await newCustomer()
+/** Holds these seats, given as "A-1-3". */
+async function hold(token: string, showId: string, names: string[]) {
   const map = await call('GET', `/shows/${showId}/seats`)
   const seat_ids = map.sections.flatMap((s: any) =>
     s.rows.flatMap((r: any) =>
@@ -144,6 +156,27 @@ export async function holdAsSomeoneElse(showId: string, names: string[]) {
     headers: { 'Idempotency-Key': randomUUID() },
     json: { show_id: showId, seat_ids },
   })
+}
+
+export const holdAsSomeoneElse = async (showId: string, names: string[]) =>
+  hold((await newCustomer()).token, showId, names)
+
+/** A new customer buys these seats. Returns their token and the codes of the tickets. */
+export async function buy(showId: string, names: string[]) {
+  const { token } = await newCustomer()
+  const { id: hold_id } = await hold(token, showId, names)
+  const order = await call('POST', '/orders', {
+    token,
+    headers: { 'Idempotency-Key': hold_id },
+    json: { hold_id },
+  })
+  await transfer(order.total, order.payment.transfer_content)
+  for (let i = 0; i < 40; i++) {
+    const { tickets } = await call('GET', `/orders/${order.id}`, { token })
+    if (tickets.length) return { token, codes: tickets.map((t: any) => t.code as string) }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  throw new Error('no tickets: is the worker running?')
 }
 
 /** The bank tells the backend that money arrived, signed the way SePay signs. */

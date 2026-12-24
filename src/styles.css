@@ -54,7 +54,7 @@
     @apply border border-line bg-white text-ink hover:bg-wash;
   }
   .input {
-    @apply min-h-12 w-full rounded-xl border border-line bg-white px-4 aria-invalid:border-bad;
+    @apply min-h-12 w-full rounded-xl border border-line bg-white px-4 aria-invalid:border-bad disabled:cursor-not-allowed disabled:bg-wash disabled:text-muted;
   }
   .card {
     @apply rounded-3xl border border-line bg-white p-6;

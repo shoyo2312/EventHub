@@ -76,6 +76,41 @@ export function Submit({ busy, children, ...button }: ComponentProps<'button'> &
   )
 }
 
+/** For what cannot be taken back: the first press only asks. */
+export function ConfirmButton(props: {
+  label: string
+  question: string
+  busy?: boolean
+  onConfirm: () => void
+}) {
+  const [asking, setAsking] = useState(false)
+  if (!asking)
+    return (
+      <button type="button" className="link" disabled={props.busy} onClick={() => setAsking(true)}>
+        {props.label}
+      </button>
+    )
+  return (
+    <span className="flex flex-wrap items-center gap-3">
+      <span>{props.question}</span>
+      <button
+        type="button"
+        className="btn btn-primary min-h-10 px-4"
+        disabled={props.busy}
+        onClick={() => {
+          setAsking(false)
+          props.onConfirm()
+        }}
+      >
+        {props.label}
+      </button>
+      <button type="button" className="btn btn-quiet min-h-10 px-4" onClick={() => setAsking(false)}>
+        Thôi
+      </button>
+    </span>
+  )
+}
+
 /** Counts down to `until`. The server decides when time is really up: `onEnd` should ask it. */
 export function Countdown({ until, onEnd }: { until: string; onEnd?: () => void }) {
   const left = (Date.parse(until) - useNow()) / 1000

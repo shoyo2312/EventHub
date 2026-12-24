@@ -1,6 +1,6 @@
 # Decisions to review
 
-Made while building the customer part (December 2026), without asking first. Each can be changed.
+Made while building the customer, organizer and gate parts (December 2026), without asking first. Each can be changed.
 
 | Decision | Why | To change it |
 |---|---|---|
@@ -16,10 +16,20 @@ Made while building the customer part (December 2026), without asking first. Eac
 | Search needs Vietnamese accents | Plain title match in the database | `unaccent` in the backend |
 | The organizer's name is not shown | The API does not return it: today it is a person's name | A public name for organizers |
 | Vietnamese only | | |
+| Organizers and gate staff use the same site as customers | One login and one thing to host. The API decides who may do what, the pages only hide what would be refused | Separate address in `main.tsx` |
+| A missing poster or description is pointed out, but does not stop an event from being sent for review | The backend asks only for a show. Whether the rest is good enough is the admin's call | `Event.tsx` |
+| Every section belongs to exactly one ticket category | The backend can price single rows and leave seats out. Sections cover the usual hall, and seats can be blocked afterwards | `NewShow.tsx` |
+| A guest gets one seat at a time, and the seat must be blocked first | It is how the backend works | A list of guests needs a new endpoint |
+| A refused ticket stays on the screen until someone taps "Quét vé tiếp"; a valid one makes way for the next | Staff must not miss a refusal while the queue moves | `Gate.tsx` |
+| Without a network nobody is let in: the gate shows "Chưa kiểm tra được" | Two gates that cannot reach the server would both accept the same ticket | Needs an offline list of tickets in the backend |
+| Only organizers see "Hoàn tác lượt quét" | It lets a second person in with the same ticket, and the backend allows only them | |
+| iPhones read QR codes with jsQR (47 kB, loaded when the camera starts) | Safari has no reader of its own. Android's Chrome does, and does not load it | `scan.ts` |
 
 ## Not done yet
 
 - The terms and the data policy are placeholders until a lawyer writes them.
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
-- Pages for organizers, gate staff and admins.
+- Pages for admins: reviewing events, venues, roles, refunds.
+- The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
+  Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
 - Hosting, a Content-Security-Policy, error reports, and browser tests in CI.

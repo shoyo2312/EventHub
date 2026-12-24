@@ -9,6 +9,7 @@ const day = new Intl.DateTimeFormat('vi-VN', {
   timeZone: TZ,
 })
 const time = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: TZ })
+const timeSeconds = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', timeZone: TZ })
 const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }) // yyyy-mm-dd
 
 export const money = (amount: number) => vnd.format(amount)
@@ -17,7 +18,15 @@ export const date = (iso: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 export const clock = (iso: string) => time.format(new Date(iso))
+export const clockSeconds = (iso: string) => timeSeconds.format(new Date(iso))
 export const dateTime = (iso: string) => `${clock(iso)}, ${date(iso)}`
+/** For <input type="datetime-local">, in Vietnam's time wherever the browser is. */
+export const toInput = (iso: string) => {
+  const parts = isoDay.format(new Date(iso))
+  return `${parts}T${clock(iso)}`
+}
+/** Vietnam has no daylight saving time, so its offset is always the same. */
+export const fromInput = (value: string) => `${value}:00+07:00`
 export const today = () => isoDay.format(new Date())
 
 export function duration(seconds: number): string {

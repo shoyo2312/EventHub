@@ -1,25 +1,12 @@
-import { useInfiniteQuery, type UseInfiniteQueryResult } from '@tanstack/react-query'
+import type { UseInfiniteQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, body, type Schemas } from '../api/client'
 import { TicketCard } from '../components/Ticket'
 import { Badge, Failure, Loading } from '../components/ui'
 import { dateTime, money } from '../lib/format'
-import { useToken } from '../lib/session'
+import { usePages } from '../lib/hooks'
 import { ORDER_STATUS } from './Order'
-
-type Page<T> = { items: T[]; next_cursor?: string | null }
-
-function usePages<T>(name: string, load: (cursor?: string) => Promise<Page<T>>) {
-  const token = useToken()
-  const query = useInfiniteQuery({
-    queryKey: [name, token],
-    queryFn: ({ pageParam }) => load(pageParam || undefined),
-    initialPageParam: '',
-    getNextPageParam: (page) => page.next_cursor,
-  })
-  return { query, items: query.data?.pages.flatMap((p) => p.items) ?? [] }
-}
 
 function List(props: {
   title: string
@@ -61,7 +48,7 @@ function List(props: {
 }
 
 export function MyTickets() {
-  const { query, items } = usePages<Schemas['MyTicketOut']>('my-tickets', (cursor) =>
+  const { query, items } = usePages<Schemas['MyTicketOut']>(['my-tickets'], (cursor) =>
     body(api.GET('/api/v1/me/tickets', { params: { query: { limit: 50, cursor } } })),
   )
   const shows = new Map<string, typeof items>()
@@ -93,7 +80,7 @@ export function MyTickets() {
 }
 
 export function MyOrders() {
-  const { query, items } = usePages<Schemas['MyOrderOut']>('my-orders', (cursor) =>
+  const { query, items } = usePages<Schemas['MyOrderOut']>(['my-orders'], (cursor) =>
     body(api.GET('/api/v1/me/orders', { params: { query: { limit: 20, cursor } } })),
   )
   return (

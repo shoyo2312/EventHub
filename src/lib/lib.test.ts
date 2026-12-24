@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import { ApiError, explain, fieldError } from '../api/client'
-import { duration } from './format'
+import { duration, fromInput, toInput } from './format'
 import { linkToken, safeNext } from './links'
+import { once } from './scan'
 import { letters, lost, sections, type SeatMap } from './seats'
+import { pricedSections } from './shows'
 
 const map: SeatMap = {
   show_id: 's',
@@ -79,4 +81,35 @@ test('errors are explained in Vietnamese, with the wait or the seats left', () =
   })
   expect(fieldError(invalid, 'password')).toContain('10 ký tự')
   expect(fieldError(invalid, 'email')).toBeUndefined()
+})
+
+describe('organizer', () => {
+  test('a time typed in a form is Vietnam time, and comes back the same', () => {
+    expect(new Date(fromInput('2027-01-02T20:00')).toISOString()).toBe('2027-01-02T13:00:00.000Z')
+    expect(toInput('2027-01-02T17:30:00Z')).toBe('2027-01-03T00:30')
+  })
+
+  test('every section belongs to one category, the first unless chosen', () => {
+    const two = [
+      { name: ' VIP ', price: '200' },
+      { name: 'Thường', price: '100' },
+    ]
+    const ok = pricedSections(two, ['A', 'B', 'C'], { B: 1 })
+    expect(ok.problem).toBeNull()
+    expect(ok.categories).toEqual([
+      { name: 'VIP', price: 200, sections: ['A', 'C'] },
+      { name: 'Thường', price: 100, sections: ['B'] },
+    ])
+    expect(pricedSections(two, ['A'], {}).problem).toContain('Thường')
+    expect(pricedSections([two[0]!, two[0]!], ['A', 'B'], { B: 1 }).problem).toContain('cùng tên')
+  })
+})
+
+test('a ticket held in front of the camera counts once, and again only after it was gone', () => {
+  const fresh = once()
+  expect(fresh('a', 0, false)).toBe(true)
+  for (let t = 100; t <= 10_000; t += 100) expect(fresh('a', t, false)).toBe(false)
+  expect(fresh('b', 10_100, true)).toBe(false) // a refusal is still on the screen
+  expect(fresh('b', 10_200, false)).toBe(true) // so this one was not lost
+  expect(fresh('b', 13_500, false)).toBe(true) // gone for 3 seconds: maybe a copy
 })

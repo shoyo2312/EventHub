@@ -106,6 +106,16 @@ function Menu() {
         <NavLink to="/orders" end className={item}>
           Đơn hàng
         </NavLink>
+        {me?.role === 'organizer' && (
+          <>
+            <NavLink to="/organizer" className={item}>
+              Ban tổ chức
+            </NavLink>
+            <NavLink to="/gate" className={item}>
+              Soát vé
+            </NavLink>
+          </>
+        )}
         <NavLink to="/account" className={item}>
           Tài khoản
         </NavLink>
@@ -193,7 +203,11 @@ const Footer = () => (
   <footer className="mt-20 border-t border-line bg-wash">
     <div className="page flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-muted">
       <p>EventHub, nền tảng bán vé sự kiện</p>
-      <nav aria-label="Pháp lý" className="flex gap-6">
+      <nav aria-label="Cuối trang" className="flex flex-wrap gap-6">
+        {/* For gate staff: their accounts are ordinary ones, so the menu cannot tell. */}
+        <Link to="/gate" className="hover:underline">
+          Soát vé
+        </Link>
         <Link to="/terms" className="hover:underline">
           Điều khoản sử dụng
         </Link>

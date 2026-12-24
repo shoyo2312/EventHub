@@ -1,6 +1,6 @@
 # EventHub web
 
-The website where customers buy tickets, for the [EventHub](https://github.com/shoyo2312/EventHub)
+The website where customers buy tickets, organizers sell them and gate staff scan them, for the [EventHub](https://github.com/shoyo2312/EventHub)
 backend. React, TypeScript, Vite, TanStack Query, Tailwind. The interface is in Vietnamese.
 
 ## Run it
@@ -17,7 +17,12 @@ npm run dev       # http://localhost:3000
 uses made-up keys and a made-up bank account, never the backend's `.env`.
 
 `npm run seed` adds five events with pictures. Emails are at http://localhost:8025. Accounts for
-testing are made by registering on the site; the local admin is in `e2e/backend.sh`.
+testing are made by registering on the site; the local admin is in `e2e/backend.sh`. An admin makes
+an account an organizer with `PATCH /api/v1/admin/users/{id}` and `{"role": "organizer"}`: there is
+no page for it yet.
+
+Phones open the camera only on `https://` or `localhost`, so scanning on a real phone needs the site
+to be hosted.
 
 ## Checks
 
@@ -55,6 +60,8 @@ every call that no longer fits.
 | `src/api/client.ts` | The API client, error codes and their Vietnamese messages |
 | `src/pages/Buy.tsx` | Waiting room, seats, checkout |
 | `src/pages/Order.tsx` | Payment and the order's state |
-| `src/lib/` | Session, dates and money, seat map logic |
+| `src/pages/organizer/` | Events, shows, seats, guests, gate staff, sales |
+| `src/pages/Gate.tsx` | Scanning tickets at the gate |
+| `src/lib/` | Session, dates and money, seat map logic, reading QR codes |
 | `e2e/` | Browser tests, demo data, the local backend |
 | `docs/decisions.md` | Choices made while building, to be reviewed |
