@@ -403,8 +403,8 @@ async def test_only_public_pages_may_be_cached(client, published, monkeypatch):
     public = {
         "/shows": browsing,
         f"/events/{event_id}": browsing,
-        f"/shows/{show}/seats": "public, max-age=2",  # no older: customers pick seats from it
-        f"/shows/{show}/seats/status": "public, max-age=2",
+        f"/shows/{show}/seats": "public, max-age=60",  # loaded once, then the next one is polled
+        f"/shows/{show}/seats/status": "public, max-age=2",  # customers pick seats from it
     }
     # Cloudflare gives one copy to everyone, whoever asked first: here nobody in a browser, then
     # (from Redis) a page with a cookie.

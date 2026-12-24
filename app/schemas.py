@@ -5,10 +5,14 @@ import binascii
 import json
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, Field, PlainSerializer
+from sqlalchemy import Row, Select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.config import LOCAL_TZ
 from app.errors import validation_error
@@ -40,12 +44,12 @@ class Page[T](BaseModel):
     next_cursor: str | None
 
 
-def encode_cursor(sort_value: datetime, row_id: uuid.UUID) -> str:
+def _encode_cursor(sort_value: datetime, row_id: uuid.UUID) -> str:
     raw = json.dumps({"s": sort_value.isoformat(), "i": str(row_id)}).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         data = json.loads(raw)
@@ -54,3 +58,25 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
         raise validation_error(
             "Invalid cursor.", [{"loc": ["query", "cursor"], "message": "invalid"}]
         ) from exc
+
+
+async def paginate(
+    session: AsyncSession,
+    stmt: Select,
+    sort: InstrumentedAttribute[datetime],
+    cursor: str | None,
+    limit: int,
+    newest_first: bool = False,
+) -> tuple[Sequence[Row], str | None]:
+    """One page of `stmt` and the cursor of the next, None after the last. `sort` is a time column
+    of the first model `stmt` selects; the model's id orders rows of the same time."""
+    key = (sort, sort.class_.id)
+    if cursor is not None:
+        after = tuple_(*_decode_cursor(cursor))
+        stmt = stmt.where(tuple_(*key) < after if newest_first else tuple_(*key) > after)
+    stmt = stmt.order_by(*(column.desc() if newest_first else column for column in key))
+    rows = (await session.execute(stmt.limit(limit + 1))).all()  # one more: is there a next page?
+    if len(rows) <= limit:
+        return rows, None
+    last = rows[limit - 1][0]
+    return rows[:limit], _encode_cursor(getattr(last, sort.key), last.id)

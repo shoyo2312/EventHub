@@ -6,7 +6,7 @@ on:
     - cron: "0 2 * * 1"
   workflow_dispatch:
   pull_request:
-    paths: [Dockerfile, uv.lock, compose.prod.yml, ops/alloy/**, ops/postgres/**, .trivyignore.yaml, .github/workflows/scan.yml]
+    paths: [Dockerfile, uv.lock, web/Dockerfile, compose.prod.yml, ops/alloy/**, ops/postgres/**, .trivyignore.yaml, .github/workflows/scan.yml]
 permissions:
   contents: read
 jobs:
@@ -19,12 +19,13 @@ jobs:
           persist-credentials: false
       - run: docker build --pull -t eventhub:scan .
       - run: docker build --pull -t eventhub-postgres:scan ops/postgres
+      - run: docker build --pull -t eventhub-web:scan web
       - name: Known vulnerabilities with a fix, in every production image (Trivy 0.77.0)
         run: |
           mkdir scan # Trivy sees this directory only: neither docker.sock nor the repository
           cp .trivyignore.yaml scan/
           failed=0
-          for image in eventhub:scan eventhub-postgres:scan $(grep -oE '[^ ]+@sha256:[0-9a-f]{64}' compose.prod.yml); do
+          for image in eventhub:scan eventhub-postgres:scan eventhub-web:scan $(grep -oE '[^ ]+@sha256:[0-9a-f]{64}' compose.prod.yml); do
             echo "== $image"
             docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
             docker save "$image" -o scan/image.tar

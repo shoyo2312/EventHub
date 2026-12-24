@@ -17,7 +17,6 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
-from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Request
@@ -28,7 +27,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
-from app.booking.router import TICKET_LIMIT, lock_customer_show
+from app.booking.router import TICKET_LIMIT, lock_customer_show, tickets_taken
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
 from app.errors import (
@@ -67,9 +66,7 @@ class PaymentOut(BaseModel):
     account_number: str
     account_name: str
     transfer_content: str
-    # The text of the QR; the frontend draws it. Unlike qr_url, no other service is involved.
-    qr_content: str | None
-    qr_url: str
+    qr_content: str | None  # the text of the QR; the frontend draws it
     expires_at: LocalDatetime
 
 
@@ -169,17 +166,13 @@ async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
 
 async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
     received = await _received(session, order.id)
+    if order.status == "PENDING" and received >= order.total:  # paid since the order was read
+        await session.refresh(order)
     payment = None
     if order.status == "PENDING":
         expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
         account = settings.bank_account_number
         due = order.total - received  # after a partial transfer, only the rest is asked for
-        qr = {
-            "acc": account,
-            "bank": settings.bank_code,
-            "amount": due,
-            "des": order.payment_reference,
-        }
         payment = PaymentOut(
             reference=order.payment_reference,
             amount=due,
@@ -190,7 +183,6 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
             qr_content=vietqr(settings.bank_bin, account, due, order.payment_reference)
             if settings.bank_bin
             else None,
-            qr_url=f"https://vietqr.app/img?{urlencode(qr)}",
             expires_at=expires_at,
         )
     return OrderOut(
@@ -484,14 +476,7 @@ async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
         return False
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
-    taken = await session.scalar(
-        select(func.coalesce(func.sum(Hold.qty), 0)).where(
-            Hold.user_id == order.user_id,
-            Hold.show_id == order.show_id,
-            Hold.status.in_(("HELD", "PAYING", "CONFIRMED")),
-        )
-    )
-    if taken + hold.qty > TICKET_LIMIT:
+    if await tickets_taken(session, order.user_id, order.show_id) + hold.qty > TICKET_LIMIT:
         return False
     seats = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
     free = (
@@ -694,7 +679,10 @@ async def find_transfers(since: datetime) -> AsyncIterator[list[Transfer]]:
     }
     headers = {"Authorization": f"Bearer {settings.sepay_api_token}"}
     page = 0
-    async with httpx.AsyncClient(timeout=10) as client:
+    # Retries only what never reached SePay. A name server slower than Docker's 4 seconds leaves an
+    # IPv6 address alone, which containers cannot reach; asked again, it has the answer.
+    connection = httpx.AsyncHTTPTransport(retries=2)
+    async with httpx.AsyncClient(timeout=10, transport=connection) as client:
         while True:
             page += 1
             async with _sepay_turn:

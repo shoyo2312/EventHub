@@ -7,6 +7,7 @@ import hmac
 import itertools
 import json
 import re
+import socket
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -139,7 +140,7 @@ async def test_checkout_then_webhook_replayed_20_times_pays_once(
     payment = order["payment"]
     assert re.fullmatch(r"EVH[A-HJ-NP-Z2-9]{7}", payment["reference"])
     assert payment["transfer_content"] == payment["reference"]
-    assert "amount=5000000" in payment["qr_url"] and payment["reference"] in payment["qr_url"]
+    assert payment["amount"] == 5_000_000
     assert payment["expires_at"].endswith("+07:00")
     assert await db(select(Hold.status).where(Hold.id == order["hold_id"])) == "PAYING"
 
@@ -278,7 +279,7 @@ async def test_short_transfer_is_flagged_when_the_order_expires(
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert (r["status"], r["amount_received"]) == ("PENDING", 1_000)
     due = order["total"] - 1_000  # only the rest is asked for, in the QR code too
-    assert r["payment"]["amount"] == due and f"amount={due}&" in r["payment"]["qr_url"]
+    assert r["payment"]["amount"] == due
     assert (await statuses(client, show))[0] == "HELD"
 
     await overdue(order["hold_id"], extensions=3)  # never topped up
@@ -471,7 +472,7 @@ async def test_reconciliation_expires_holds_while_sepay_is_down(
 def sepay_api(monkeypatch, handler) -> None:
     """`handler` answers instead of SePay's transactions API."""
     real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=mock, **kw))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(**kw | {"transport": mock}))
     monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
 
 
@@ -1035,6 +1036,37 @@ async def test_find_transfers_reads_every_page_of_sepay_v2(monkeypatch):
     }
 
 
+async def test_a_slow_name_server_does_not_fail_a_call_to_sepay(monkeypatch):
+    """Seen on staging: the answer with the IPv4 address came too late, so the only address was an
+    IPv6 one, which containers cannot reach. The next question gets both."""
+
+    async def sepay(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n" + b'{"data":[]}')
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(sepay, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    real, asked = socket.getaddrinfo, []
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host not in ("sepay.test", b"sepay.test"):
+            return real(host, *args, **kwargs)
+        asked.append(host)
+        if len(asked) == 1:
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(payments.settings, "sepay_api_token", "test-token")
+    monkeypatch.setattr(payments.settings, "sepay_api_url", f"http://sepay.test:{port}")
+    async with server:
+        found = [page async for page in payments.find_transfers(datetime.now(UTC))]
+    assert found == [[]]
+    assert len(asked) == 2
+
+
 async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):
     """The same key sent at the same moment for two shows races on the unique constraint."""
     from tests.test_catalog import make_event, make_venue
@@ -1234,6 +1266,25 @@ async def test_cancel_and_payment_at_the_same_moment(client, make_user, show):
         # Whichever came first, the seat was still free, so the money buys it.
         assert await db(select(Order.status).where(Order.id == order["id"])) == "PAID"
         assert await seat_status(show, seat) == "SOLD"
+
+
+async def test_an_order_read_while_its_payment_is_saved_does_not_ask_for_nothing(
+    client, make_user, published, monkeypatch
+):
+    """The order is read first, its transfers second. A payment saved in between gave PENDING with 0
+    VND to pay, or less than 0, and a QR for it."""
+    show, read = published["show_id"], payments._received
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+
+    async def paid_just_before(session, order_id):
+        monkeypatch.setattr(payments, "_received", read)
+        await pay(client, order)
+        return await read(session, order_id)
+
+    monkeypatch.setattr(payments, "_received", paid_just_before)
+    seen = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (seen["status"], seen["payment"]) == ("PAID", None)
 
 
 # ---------- our own transfer QR (roadmap 3.13) ----------

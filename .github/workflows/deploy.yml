@@ -45,6 +45,14 @@ jobs:
           build-args: RELEASE=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web
+          push: true
+          # A tag of the same package, so a server that may pull the API may pull this too.
+          tags: ghcr.io/${{ github.repository_owner }}/eventhub:web-${{ github.sha }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
   staging:
     needs: build
     if: ${{ !cancelled() && vars.DEPLOY_STAGING == 'true' && (needs.build.result == 'success' || inputs.sha) }}

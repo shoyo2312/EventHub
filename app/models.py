@@ -27,6 +27,8 @@ from app.db import Base
 
 ROLES = ("customer", "organizer", "admin")
 EVENT_STATUSES = ("DRAFT", "PENDING_REVIEW", "PUBLISHED", "REJECTED")
+# The tabs of the website's home page. The website translates them.
+GENRES = ("MUSIC", "FAN_MEETING", "THEATER", "SPORTS", "COMMUNITY", "OTHER")
 # BLOCKED: kept off sale by the organizer. INVITED: a BLOCKED seat given away as an invitation.
 SEAT_STATUSES = ("AVAILABLE", "HELD", "SOLD", "BLOCKED", "INVITED")
 HOLD_STATUSES = ("HELD", "PAYING", "CONFIRMED", "EXPIRED", "RELEASED")
@@ -156,12 +158,16 @@ class Event(Base):
     status: Mapped[str] = mapped_column(Text, server_default="DRAFT")
     reject_reason: Mapped[str | None] = mapped_column(Text)
     poster_url: Mapped[str | None] = mapped_column(Text)
+    # A picture of the stage and its sections, drawn by the organizer.
+    seat_map_url: Mapped[str | None] = mapped_column(Text)
+    genre: Mapped[str] = mapped_column(Text, server_default="OTHER")
     published_at: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
     __table_args__ = (
         CheckConstraint(_in("status", EVENT_STATUSES), name="status"),
+        CheckConstraint(_in("genre", GENRES), name="genre"),
         CheckConstraint("status <> 'REJECTED' OR reject_reason IS NOT NULL", name="reject_reason"),
         # The admin's list for every status, the review queue included (US-04).
         Index("ix_events_status_created", "status", "created_at", "id"),

@@ -40,7 +40,7 @@ jobs:
       - run: docker compose run --rm minio-init
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: shellcheck ops/deploy.sh
+      - run: shellcheck ops/deploy.sh web/e2e/*.sh
       - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
       - name: Models and migrations agree, and every migration can be undone
         run: |
@@ -69,6 +69,7 @@ jobs:
           zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git /repo --no-banner --redact
       - run: docker build -t eventhub:ci .
+      - run: docker build -t eventhub-web:ci web
       - name: The image starts without a database and answers
         run: |
           docker run -d --name app -p 8000:8000 -e JWT_SECRET=ci-only-secret-that-is-at-least-32-chars eventhub:ci
@@ -115,16 +116,38 @@ jobs:
           done
           test "$(status -X POST localhost:2375/containers/create)" = 403
           test "$(status -X POST "localhost:2375/containers/$id/exec")" = 403
-      - name: nginx starts with its config and hides the internal paths
+      - name: nginx shows the website, passes on the API and hides the internal paths
         run: |
-          docker run -d --name nginx -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
+          docker network create site
+          docker run -d --name web_a --network site --user nginx --read-only --tmpfs /tmp --cap-drop ALL \
+            -e MEDIA_BASE_URL=https://media.example.com eventhub-web:ci
+          docker run -d --name nginx --network site -p 8080:80 -v "$PWD/ops/nginx:/etc/nginx/eventhub:ro" \
             "$(grep -oE 'nginx:[^ ]+@sha256:[0-9a-f]+' compose.prod.yml)" nginx -c /etc/nginx/eventhub/nginx.conf -g "daemon off;"
-          status() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.example.com' "localhost:8080$1"; }
-          curl -s --retry 5 --retry-all-errors -H 'Host: api.example.com' localhost:8080/metrics
+          curl -s --retry 5 --retry-all-errors -o /dev/null localhost:8080/metrics # until it is up
+          at() { curl -s -H "Host: $1.example.com" "${@:3}" "localhost:8080$2"; }
+          status() { at "$1" "$2" -o /dev/null -w '%{http_code}'; }
           for path in /metrics /docs /redoc /openapi.json /api/v1/admin/events; do
-            test "$(status $path)" = 404
+            test "$(status tickets $path)" = 404
           done
-          test "$(status /health/live)" = 503 # passed on to the API, which is not running here
+          # The API is not running here: what nginx passes on to it gets a 503.
+          test "$(status tickets /health/live)" = 503
+          test "$(status admin /api/v1/admin/events)" = 503
+          # The website, under every name. Without the API its pages open all the same.
+          for page in "tickets /" "tickets /events/0190a0a0-0000-7000-8000-000000000000" "admin /admin/orders"; do
+            # shellcheck disable=SC2086 # a host and a path
+            at $page | tee page
+            grep -q '<div id="root">' page
+            grep -q 'property="og:title"' page # filled in by nginx
+          done
+          at tickets / -D - -o /dev/null | grep -i '^content-security-policy: .*script-src .self. https://challenges.cloudflare.com;.* img-src .self. https://media.example.com;'
+          script=$(at tickets / | grep -oE '/assets/[^"]+\.js' | head -1)
+          at tickets "$script" -D - -o /dev/null -H 'Accept-Encoding: gzip' > headers
+          grep -qi '^cache-control: public, max-age=31536000, immutable' headers
+          grep -qi '^content-encoding: gzip' headers
+          test "$(status tickets /assets/of-an-older-release.js)" = 404 # not the home page
+          test "$(status tickets /_head/)" = 404
+          docker stop web_a # and there is no web_b
+          test "$(status tickets /)" = 503
           # nginx made that 503 itself: a browser may read when to retry and the request ID.
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)
           grep -qi '^access-control-expose-headers: retry-after, x-request-id' <<< "$headers"
@@ -145,3 +168,55 @@ jobs:
           done > uploads
           wait
           test "$(grep -cx 429 uploads)" = 2
+  web:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run: { working-directory: web }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openapi
+          path: web
+      - name: The website's API client is the one this API describes
+        run: npm run api && git diff --exit-code src/api/schema.d.ts
+      - run: npm test
+      - run: npm run build
+  # A customer buys, an organizer sells, staff scan and an admin approves, in a browser, on the
+  # production stack.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: web/e2e/stack.sh
+      - run: STACK=1 npm run e2e # with the Chrome that GitHub's machine has
+        working-directory: web
+      - name: What the servers said
+        if: failure()
+        run: web/e2e/stack.sh logs --tail 200
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-tests
+          path: web/test-results

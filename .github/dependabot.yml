@@ -4,12 +4,16 @@ updates:
     directory: /
     schedule: { interval: weekly }
     groups: { python: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    groups: { website: { patterns: ["*"] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
   # Add /ops/pgbouncer here once its Dockerfile exists (step 8.3).
   - package-ecosystem: docker
-    directories: [/, /ops/postgres]
+    directories: [/, /ops/postgres, /web]
     schedule: { interval: weekly }
     ignore: # a new major version cannot read the old data directory: upgrade by hand
       - dependency-name: postgres

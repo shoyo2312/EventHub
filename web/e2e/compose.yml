@@ -1,0 +1,44 @@
+# compose.prod.yml for the browser tests (stack.sh): the same images, nginx and database rights,
+# with made-up keys, and Mailpit and MinIO in place of Resend and R2. Paths start at the repository.
+x-app: &app
+  build: .
+  env_file: !override [web/e2e/app.env]
+  environment:
+    APP_ENV: development
+    DATABASE_URL: postgresql+asyncpg://eventhub_app:e2e@postgres:5432/eventhub
+    REDIS_URL: redis://default:e2e@redis:6379/0
+    FRONTEND_URL: http://localhost:18080
+    SMTP_HOST: mailpit
+    S3_ENDPOINT_URL: http://minio:9000
+    MEDIA_BASE_URL: http://localhost:29000/eventhub-media
+services:
+  api_a: *app
+  api_b: *app
+  api_c: *app
+  api_d: *app
+  worker: *app
+  migrate:
+    env_file: !override [web/e2e/app.env]
+    environment: { APP_ENV: development }
+  web_a: { build: web }
+  web_b: { build: web }
+  postgres:
+    env_file: !reset []
+    environment: { POSTGRES_USER: eventhub, POSTGRES_PASSWORD: e2e, POSTGRES_DB: eventhub }
+    command: !override [postgres, -c, shared_buffers=128MB]
+  nginx:
+    ports: ["127.0.0.1:18080:80"]
+  mailpit:
+    extends: { file: docker-compose.yml, service: mailpit }
+    ports: !override ["127.0.0.1:28025:8025"]
+    networks: [app]
+  minio:
+    extends: { file: docker-compose.yml, service: minio }
+    ports: !override ["127.0.0.1:29000:9000"]
+    volumes: !reset []
+    networks: [app]
+  minio-init:
+    extends: { file: docker-compose.yml, service: minio-init }
+    networks: [app]
+    profiles: [ops]
+  alloy: { env_file: !reset [] }

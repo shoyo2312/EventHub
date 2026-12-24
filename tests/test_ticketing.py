@@ -150,6 +150,41 @@ async def test_the_gate_scans_from_6_hours_before_the_show_to_12_hours_after(
     assert (await scan(late))["valid"] is True
 
 
+async def test_tickets_scanned_before_their_show_moved_to_another_day_open_the_gate_then(
+    client, make_user, published, monkeypatch
+):
+    """It rains, the gates are open, and the show moves to tomorrow. The email says that the tickets
+    still work."""
+    capture_emails(monkeypatch)
+    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+    _, h = await make_user()
+    await pay(
+        client, await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    )
+    await ticketing.process_outbox()
+    [ticket] = (await client.get("/me/tickets", headers=h)).json()["items"]
+
+    async def scan() -> dict:
+        body = {"code": ticket["code"], "show_id": show}
+        return (await client.post("/check-ins", json=body, headers=org_h)).json()
+
+    async def move(hours: int) -> dict:
+        body = {"starts_at": (datetime.now(UTC) + timedelta(hours=hours)).isoformat()}
+        r = await client.patch(f"/admin/shows/{show}", json=body, headers=admin_h)
+        assert r.status_code == 200, r.text
+        done = await client.get("/admin/actions", params={"target_id": show}, headers=admin_h)
+        return done.json()["items"][0]["details"]
+
+    await _starts_in(show, 1)
+    assert (await scan())["valid"]
+    # A few hours late: whoever was scanned is inside, and must not let a second person in.
+    assert (await move(5))["scans_cleared"] == 0
+    assert (await scan())["reason"] == "ALREADY_CHECKED_IN"
+    assert (await move(25))["scans_cleared"] == 1
+    await _starts_in(show, 1)
+    assert (await scan())["valid"]
+
+
 async def test_a_scan_records_who_made_it_and_the_organizer_can_undo_it(
     client, make_user, published, monkeypatch
 ):

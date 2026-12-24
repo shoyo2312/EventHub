@@ -244,6 +244,15 @@ async def test_admin_finds_a_user_by_email(client, make_user):
     assert r.json() == []
 
 
+async def test_admin_reads_who_an_id_is(client, make_user):
+    admin, admin_h = await make_user("admin")
+    _, h = await make_user("organizer")
+    r = await client.get(f"/admin/users/{admin.id}", headers=admin_h)
+    assert (r.json()["email"], r.json()["role"]) == (admin.email, "admin")
+    assert (await client.get(f"/admin/users/{uuid.uuid4()}", headers=admin_h)).status_code == 404
+    assert (await client.get(f"/admin/users/{admin.id}", headers=h)).status_code == 403
+
+
 async def test_admin_finds_users_by_the_start_of_their_email(client, make_user):
     _, admin_h = await make_user("admin")
     for email in ("Lan.Nguyen@example.com", "lan.tran@example.com", "minh@example.com"):
@@ -558,6 +567,16 @@ async def test_event_whose_shows_have_all_started_is_not_approved(client, make_u
         f"/admin/events/{event_id}/reject", json={"reason": "Too late"}, headers=admin_h
     )
     assert r.json()["status"] == "REJECTED"  # the way out
+
+
+async def test_event_whose_shows_are_all_cancelled_is_not_approved(client, make_user):
+    org_h, event_id, show, _ = await _draft_with_one_show(client, make_user)
+    _, admin_h = await make_user("admin")
+    assert (await client.post(f"/events/{event_id}/submit", headers=org_h)).is_success
+    url = f"/admin/shows/{show['id']}/cancel"
+    assert (await client.post(url, json={"reason": "x"}, headers=admin_h)).is_success
+    r = await client.post(f"/admin/events/{event_id}/approve", headers=admin_h)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
 
 
 async def test_admin_fixes_the_text_of_a_published_event(client, make_user):

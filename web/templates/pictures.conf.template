@@ -1,0 +1,2 @@
+# Filled in when the container starts: where event pictures come from. `https:` is anywhere.
+map "" $pictures { default "${MEDIA_BASE_URL}"; }
