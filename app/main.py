@@ -8,10 +8,16 @@ from app.admin.router import router as admin_router
 from app.auth.router import router as auth_router
 from app.booking.router import router as booking_router
 from app.catalog.router import router as catalog_router
+from app.config import settings
 from app.db import engine, redis_client
 from app.payments.router import router as payments_router
 from app.queue.router import router as queue_router
 from app.ticketing.router import router as ticketing_router
+
+# Broken on purpose, and only on staging, where CI cannot see it: the deploy must fail and go back
+# to the release before it by itself (roadmap 4.6). The next pull request takes this out.
+if settings.sentry_environment == "staging":
+    raise RuntimeError("This release fails on purpose (roadmap 4.6).")
 
 
 @asynccontextmanager
