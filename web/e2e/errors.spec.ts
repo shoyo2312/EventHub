@@ -43,6 +43,7 @@ test('without a network a page not loaded yet says so, and opens when it is back
 }) => {
   const { token } = await newOrganizer()
   await signIn(page, '/', token)
+  await expect(page.locator('a[href="/organizer"]')).toBeAttached() // the menu knows who this is
   await context.setOffline(true)
   await openPart(page)
   await expect(page.getByRole('heading', { name: 'Chưa tải được trang này' })).toBeVisible()
