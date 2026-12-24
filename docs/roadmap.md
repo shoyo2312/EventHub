@@ -155,13 +155,13 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 2: Docker, CI, README** (2 ngày)
 - [x] [2.1](#21-dockerfile) Dockerfile 🔴 🧪
-- [ ] [2.2](#22-ci) CI 🔴 · hai trên ba mục kiểm tra đã đạt; còn thử một pull request có test hỏng
+- [x] [2.2](#22-ci) CI 🔴 · hai job xanh dưới 5 phút; một test hỏng làm CI đỏ và chặn gộp vào `main`
 - [x] [2.3](#23-bảo-vệ-repo) Bảo vệ repo 🔴 · ruleset cho `main`, Dependabot alerts, CodeQL và environment `production` đã bật ngày 24/12/2026
 - [x] [2.4](#24-readme) README 🔴 · RPO và RTO cập nhật sau 4.8
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
 - [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
-- [ ] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · code và test xong (mọi email qua outbox, mẫu tiếng Việt, khoá chống gửi trùng, webhook thư bị trả về); tên miền và DNS trong Resend xong, thư thử đạt 10/10, webhook tới staging đạt (204); còn `GET /me` với tài khoản có địa chỉ bị trả về, cần frontend
+- [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
 - [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; còn đăng ký thật từ frontend
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
@@ -189,10 +189,10 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 5: Theo dõi hệ thống** (3 ngày)
 - [x] [5.1](#51-log-có-cấu-trúc-và-mã-request) Log có cấu trúc và mã request 🔴 🧪 · đã thử ở staging
-- [ ] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · ba mục kiểm tra đã đạt; còn xem email của một lỗi mới có tới trong 2 phút không
+- [x] [5.2](#52-sentry-báo-lỗi-mà-không-lộ-dữ-liệu-khách) Sentry: báo lỗi mà không lộ dữ liệu khách 🔴 🧪 · báo cáo không có dữ liệu khách; email của một lỗi mới tới trong vòng 1 tới 2 phút
 - [x] [5.3](#53-kiểm-tra-từ-bên-ngoài) Kiểm tra từ bên ngoài 🔴 · thử ở staging: API mất đường ra ngoài thì email tới sau khoảng 4 phút, worker ngừng thì sau khoảng 6 phút
 - [ ] [5.4](#54-số-liệu-và-bảng-theo-dõi) Số liệu và bảng theo dõi 🟡 · code, test và file Alloy xong; còn Grafana Cloud, ba bảng theo dõi và chạy thử ở staging
-- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · cảnh báo API và worker đã kêu thật ở staging; còn gây thử "lỗi mới" và "dữ liệu bán vé sai"
+- [ ] [5.5](#55-cảnh-báo) Cảnh báo 🔴 · bốn cảnh báo 🔴 đều đã kêu thật ở staging; còn theo dõi một tuần xem có dưới 3 cảnh báo không, và các cảnh báo 🟡 cần Grafana
 - [ ] [5.6](#56-theo-dõi-việc-bán-vé) Theo dõi việc bán vé 🟡 · code và test xong, số liệu đúng sau bài k6 1.000 khách; còn đối chiếu một ngày với SePay ở staging
 
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
@@ -779,7 +779,7 @@ Mọi action đều ghim theo **mã commit**, không theo nhãn phiên bản. L�
 **Kiểm tra.**
 - [x] Trước khi push: `docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12` không báo gì. Chạy lại ngày 24/12/2026: sạch.
 - [x] Push lên `dev`: cả hai job xanh, dưới 5 phút. Hai lần push ngày 24/12/2026: 2 phút 56 giây và 4 phút 12 giây.
-- [ ] Cố ý làm hỏng một test trong một pull request thử: CI phải đỏ. Ngày 23/12/2026 một pull request đã đỏ vì `shellcheck`, bước nằm cùng job với pytest; chưa thử với một test hỏng.
+- [x] Cố ý làm hỏng một test trong một pull request thử: CI phải đỏ. Ngày 24/12/2026, PR #18: 1 test hỏng, 346 đạt, job `test` đỏ và GitHub chặn gộp vào `main`. PR đã đóng, nhánh đã xoá.
 
 **Đạt khi** ba điều trên đúng.
 
@@ -999,8 +999,8 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 - [x] Ở dev: mua một vé, mở `http://localhost:8025`, xem email trên khổ điện thoại. Ngày 24/12/2026, khổ 390 px: chữ không tràn, hai mã QR hiện đủ, kèm tên ghế, hạng vé và giá.
 - [x] Ở staging: gửi tới địa chỉ do https://www.mail-tester.com cấp, đạt từ 9/10. Gửi tới một hộp Gmail thật: thư vào hộp chính, mục "Hiển thị thư gốc" ghi SPF, DKIM và DMARC đều `PASS`.
   - 19/12/2026: gửi bằng `send_email` từ máy dev, dùng khoá và tên miền gửi của staging. mail-tester 10/10; thư vào hộp chính của Gmail, cả ba đều `PASS`. Resend cấp một CNAME `send` tới hạ tầng Forge của họ thay cho MX và TXT; phải để "DNS only". Từ 02/01/2027, báo cáo không có gì lạ thì đổi `p=none` thành `p=quarantine`.
-- [ ] Ở staging: gửi tới `bounced@resend.dev`, sau ít giây `GET /me` của tài khoản đó trả `email_undeliverable: true`.
-  - 21/12/2026: phần webhook đạt. Thư gửi qua API Resend tới `bounced@resend.dev` làm Resend gửi `email.bounced` tới staging; chữ ký đúng, app trả 204. Còn phần `GET /me`: chưa có tài khoản nào dùng địa chỉ đó, vì đăng ký cần token Turnstile, tức cần frontend.
+- [x] Ở staging: gửi tới `bounced@resend.dev`, sau ít giây `GET /me` của tài khoản đó trả `email_undeliverable: true`.
+  - 24/12/2026: đạt. Tài khoản được tạo thẳng trong DB, vì đăng ký cần token Turnstile. Email xác minh đi qua Resend thật, webhook `email.bounced` về với chữ ký đúng (204), và `GET /me` đổi từ `false` sang `true` sau 8 giây.
 
 **Đạt khi** mọi mục trên đúng. Đổi #15, #16, #141, #142 thành ✅.
 
@@ -2003,7 +2003,7 @@ Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đ
 - [x] Dừng Postgres 10 giây rồi gọi API: có báo cáo, đúng mã commit. Ngày 21/12/2026: `OperationalError` từ worker, `the database system is shutting down`.
 - [x] Mở từng báo cáo, xem mục Request và Stack: không có email, IP, token, mật khẩu. Ngày 24/12/2026: gây lại đúng hai lỗi trên ở máy dev với cấu hình thật của `start_sentry()`, rồi xem trọn gói tin mà SDK định gửi. Không có email, số điện thoại, mật khẩu, token hay IP của khách; không có mục Request, không có biến cục bộ. Địa chỉ gọi SePay có trong thông báo lỗi, chỉ gồm ngày và loại giao dịch.
 
-**Đạt khi** ba điều trên đúng, và báo cáo tới email hoặc điện thoại của bạn trong 2 phút.
+**Đạt khi** ba điều trên đúng, và báo cáo tới email hoặc điện thoại của bạn trong 2 phút. Ngày 24/12/2026: một lỗi thật ở staging lúc 12:57:28 (không nối được tới SePay trong chốc lát) có email ngay trong phút 12:57. Lỗi thử lúc 12:32:31 thì email ghi 12:34. Hai lỗi tới sát nhau thì lỗi sau nằm trong thư kế tiếp, chậm thêm vài phút.
 
 **Kết quả (18/12/2026).** Code và test xong (`tests/test_observability.py`, với một transport giả giữ lại báo cáo). `SENTRY_DSN` bắt buộc khi `APP_ENV=production`; trống ở dev thì không gửi gì. Thêm so với kế hoạch:
 - `data_collection` tắt thêm cookie, query string (`?email=`) và tham số SQL.
@@ -2110,7 +2110,14 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
 - Lúc viết code, tìm ra một báo động giả. Dòng `sold seats without a ticket` lớn hơn 0 trong **mọi** đợt bán: ghế thành `SOLD` cùng lúc với thanh toán, còn vé do worker phát vài giây sau từ sự kiện `OrderPaid`. Cảnh báo `> 0` với lời dặn "dừng bán" sẽ kêu đúng lúc bán đông nhất. Dòng này giờ bỏ qua ghế có sự kiện `OrderPaid` đang chờ xử lý. Ghế vẫn bị đếm nếu sự kiện đã xử lý mà không có vé, như lỗi huỷ show đã sửa ở [3.12](#312-huỷ-show-và-đổi-giờ-diễn), hoặc nếu sự kiện đã bỏ cuộc. Test: `test_seats_waiting_for_their_tickets_raise_no_alarm`. Với `check.sql` cũ, test thấy 2 ghế "sai" ngay sau khi trả tiền.
 
-**Kiểm tra.** Gây từng sự cố 🔴 trên staging và xác nhận điện thoại báo.
+**Kiểm tra.** Gây từng sự cố 🔴 trên staging và xác nhận điện thoại báo. Ngày 24/12/2026:
+
+| Cảnh báo | Gây ra bằng cách | Lúc | Email tới |
+| --- | --- | --- | --- |
+| API không trả lời | Dừng `cloudflared` | 10:59:45 | 11:03 |
+| Đối soát ngừng chạy | Dừng worker | 12:20:45 | 12:26 |
+| Lỗi mới | Một `log.error` thử trong container worker | 12:32:31 | 12:34 |
+| Dữ liệu bán vé sai | Đổi một ghế của show thử thành `SOLD` mà không có vé; worker báo lúc 12:57:31, rồi trả ghế lại như cũ | 12:56:58 | 12:59 |
 
 **Đạt khi** mọi cảnh báo 🔴 đã kêu thật ít nhất một lần, và một tuần bình thường có dưới 3 cảnh báo.
 
@@ -2152,7 +2159,7 @@ Giá phải trả: 16 khách mua liên tục cùng một show, mỗi lượt gi�
 
 ### Cổng 5
 
-- [ ] Bạn đã tự gây ít nhất ba sự cố ở staging, và cả ba lần đều biết qua cảnh báo chứ không phải do tự mở ra xem. Tới 24/12/2026 có hai loại: API mất đường ra ngoài, và worker ngừng.
+- [x] Bạn đã tự gây ít nhất ba sự cố ở staging, và cả ba lần đều biết qua cảnh báo chứ không phải do tự mở ra xem. Ngày 24/12/2026: API mất đường ra ngoài, worker ngừng, dữ liệu bán vé sai ([5.5](#55-cảnh-báo)).
 
 ---
 
