@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import errors, health, observability
+from app import errors, health, observability, site
 from app.admin.router import router as admin_router
 from app.auth.router import router as auth_router
 from app.booking.router import router as booking_router
@@ -51,8 +51,10 @@ for r in (
     payments_router,
     ticketing_router,
     queue_router,
+    site.router,
 ):
     api.include_router(r)
 app.include_router(api)
 app.include_router(health.router)
+app.include_router(site.head_router)
 app.add_api_route("/metrics", observability.metrics, include_in_schema=False)
