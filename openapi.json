@@ -4328,6 +4328,28 @@
         }
       }
     },
+    "/api/v1/config": {
+      "get": {
+        "tags": [
+          "site"
+        ],
+        "summary": "Site Config",
+        "description": "The settings the website's registration page needs. None of them is a secret.",
+        "operationId": "site_config_api_v1_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/live": {
       "get": {
         "tags": [
@@ -7196,6 +7218,31 @@
         },
         "type": "object",
         "title": "ShowPatch"
+      },
+      "SiteConfig": {
+        "properties": {
+          "terms_version": {
+            "type": "string",
+            "title": "Terms Version"
+          },
+          "turnstile_site_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnstile Site Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "terms_version",
+          "turnstile_site_key"
+        ],
+        "title": "SiteConfig"
       },
       "StaffIn": {
         "properties": {

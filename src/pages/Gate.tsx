@@ -294,13 +294,19 @@ function Camera({ onCode, onFail }: { onCode: (code: string) => void; onFail: ()
       if (stopped) awake?.release()
     }
     const run = async () => {
+      // First, so that a camera is never on for nothing. iPhones load it from the server.
+      const read = await qrReader().catch(() => null)
+      if (stopped) return
+      if (!read)
+        return setProblem(
+          'Không tải được bộ đọc mã QR. Hãy kiểm tra mạng rồi tải lại trang, hoặc nhập mã ở dưới.',
+        )
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 } },
       })
       if (stopped) return stream.getTracks().forEach((t) => t.stop())
       video.current!.srcObject = stream
       await video.current!.play()
-      const read = await qrReader()
       while (!stopped) {
         const code = await read(video.current!).catch(() => null)
         if (code && !stopped) seen(code)

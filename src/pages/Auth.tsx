@@ -1,10 +1,10 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { api, ApiError, body, fieldError } from '../api/client'
-import { TERMS_VERSION } from '../components/Layout'
-import { captchaNeeded, Turnstile } from '../components/Turnstile'
+import { Turnstile } from '../components/Turnstile'
 import { Failure, Field, Notice, Submit } from '../components/ui'
+import { siteConfig } from '../lib/hooks'
 import { safeNext } from '../lib/links'
 import { setToken, useToken } from '../lib/session'
 
@@ -71,14 +71,20 @@ export function Login() {
 function useCaptcha(action: 'register' | 'password-reset') {
   const [token, setCaptcha] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const config = useQuery(siteConfig)
+  const siteKey = config.data?.turnstile_site_key
   return {
     token,
-    missing: captchaNeeded && !token,
+    missing: !config.data || (!!siteKey && !token),
     renew: () => {
       setCaptcha('')
       setAttempt((n) => n + 1)
     },
-    widget: <Turnstile key={attempt} action={action} onToken={setCaptcha} />,
+    widget: siteKey ? (
+      <Turnstile key={attempt} siteKey={siteKey} action={action} onToken={setCaptcha} />
+    ) : (
+      <Failure error={config.error} retry={config.refetch} />
+    ),
   }
 }
 
@@ -86,6 +92,7 @@ export function Register() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const captcha = useCaptcha('register')
+  const { data: config } = useQuery(siteConfig)
   const next = safeNext(params.get('next'))
   const register = useMutation({
     mutationFn: async (f: Record<string, string>) => {
@@ -96,7 +103,7 @@ export function Register() {
           email,
           password: f.password!,
           full_name: f.full_name!.trim(),
-          terms_version: TERMS_VERSION,
+          terms_version: config!.terms_version,
         },
       })
       // The account exists now: if signing in fails, the login page is the way on, not this form.

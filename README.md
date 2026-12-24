@@ -32,34 +32,28 @@ to be hosted.
 | `npm run e2e` | Browser tests in Chrome, desktop and phone, against `npm run backend` |
 
 The browser tests buy real tickets on the local backend and play the bank by sending the webhook
-SePay would send.
+SePay would send. They run against the built site, or against `npm run dev` if that is running
+already: quicker while writing a test, but without the content policy.
 
 ## Settings
 
-Read when the site is built, so changing one means building again. They are public: never put a
-secret here. See `.env.example`.
+None at build time: one build runs anywhere. The pages call the API at their own address
+(`/api/v1`), so the server that hosts them passes that path on to the backend. What staging and
+production have different, the terms in force and the key of the bot check, the pages ask the
+backend for (`GET /api/v1/config`).
 
-| Variable | Meaning |
-|---|---|
-| `VITE_API_URL` | Address of the backend, without `/api/v1` |
-| `VITE_TERMS_VERSION` | Must equal the backend's `TERMS_VERSION`, or nobody can register |
-| `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile, in `.env.staging` and `.env.production`. Empty: no bot check, for development only |
+The Turnstile widget must list the site's host name in Cloudflare, or nobody can register (error
+110200). The backend must have this site's address in `FRONTEND_URL`, for the links in its emails.
 
-`npm run build` makes the production site, `npm run build -- --mode staging` the staging one. The
-Turnstile widget must list the site's host name in Cloudflare, or nobody can register (error 110200).
-
-The backend must list this site's address in `CORS_ORIGINS` and `FRONTEND_URL`.
+The pages run under a strict Content-Security-Policy. The one the browser tests use is in
+`vite.config.ts`: whatever a page starts to load from elsewhere has to be allowed there, and on the
+server.
 
 ## The admin pages
 
-They are at `/admin`, in the same build. Once hosted, they work only at the backend's own admin
-address, `https://admin.<domain>/admin`: elsewhere the backend hides its admin API, and the pages say
-so. There, nginx takes the pages from this website and serves them together with the API, all behind
-Cloudflare Access. For that the server's `.env` needs `FRONTEND_URL`, the address of this website
-(besides the one in `.env.app`), and then `docker compose up -d --no-deps nginx`.
-
-On your own computer both http://localhost:3000/admin and http://admin.localhost:3000/admin work. The
-second is like the hosted one: pages and API under one name, through the proxy in `vite.config.ts`.
+They are at `/admin`, in the same build. Once hosted, they work only on the admin host name,
+`https://admin.<domain>/admin`, behind Cloudflare Access: everywhere else the server hides the admin
+API, and the pages say so.
 
 ## When the API changes
 

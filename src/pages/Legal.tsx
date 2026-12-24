@@ -1,7 +1,7 @@
 import { Notice } from '../components/ui'
 
 // The text comes from a lawyer (backend roadmap 7.2). When it changes, change
-// VITE_TERMS_VERSION here and TERMS_VERSION on the backend together, and keep the old text.
+// the server's TERMS_VERSION, and keep the old text.
 const Pending = ({ title }: { title: string }) => (
   <div className="page max-w-3xl pt-14">
     <title>{`${title} | EventHub`}</title>
