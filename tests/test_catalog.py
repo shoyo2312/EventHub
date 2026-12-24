@@ -481,6 +481,52 @@ async def test_a_mistyped_year_is_refused(client, published):
     assert (await client.get("/shows")).status_code == 200
 
 
+async def test_shows_are_found_by_title_and_genre(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    ids = {}
+    for title, genre in (("Đêm nhạc 100% Trịnh", "MUSIC"), ("Kịch nói", "THEATER")):
+        ids[genre], _ = await make_event(client, org_h, venue["id"])
+        body = {"title": title, "genre": genre}
+        r = await client.patch(f"/events/{ids[genre]}", json=body, headers=org_h)
+        assert r.json()["genre"] == genre
+        await publish(client, ids[genre], org_h, admin_h)
+
+    async def found(**params) -> list[str]:
+        r = await client.get("/shows", params=params)
+        assert r.status_code == 200, r.text
+        return [i["event"]["genre"] for i in r.json()["items"]]
+
+    assert await found() == ["MUSIC", "THEATER"]
+    assert await found(genre="THEATER") == ["THEATER"]
+    assert await found(q="  ĐÊM   nhạc ") == ["MUSIC"]
+    assert await found(q="100%") == ["MUSIC"]
+    assert await found(q="%") == ["MUSIC"]  # a character to look for, not a wildcard
+    assert await found(q="_") == []
+    assert await found(q="nhạc", genre="THEATER") == []
+    assert await found(q="   ") == ["MUSIC", "THEATER"]
+    assert (await client.get("/shows", params={"genre": "OPERA"})).status_code == 422
+    assert (await client.get("/shows", params={"q": "x" * 101})).status_code == 422
+
+    show = (await client.get("/shows", params={"q": "kịch"})).json()["items"][0]
+    assert show["venue"]["address"] == VENUE["address"]
+
+
+async def test_a_search_cannot_be_served_another_searchs_page(client, monkeypatch):
+    """The city and the title are free text: neither may spell the other's cache key."""
+    keys = []
+
+    async def record(key, *_):
+        keys.append(key)
+        return {"items": [], "next_cursor": None}
+
+    monkeypatch.setattr(catalog, "cached", record)
+    for params in ({"city": "a", "q": "b:c"}, {"city": "a:b", "q": "c"}, {"city": "a':'b:c"}):
+        await client.get("/shows", params=params)
+    assert len(set(keys)) == 3
+
+
 async def test_a_city_longer_than_any_venues_is_refused(client):
     assert (await client.get("/shows", params={"city": "x" * 100})).status_code == 200
     assert (await client.get("/shows", params={"city": "x" * 101})).status_code == 422
@@ -541,6 +587,22 @@ async def test_new_poster_replaces_and_deletes_the_old_one(client, make_user):
     assert got.status_code == 200 and got.headers["content-type"] == "image/jpeg"
     event = (await client.get(f"/events/{event_id}", headers=org_h)).json()
     assert event["poster_url"] == new
+
+
+async def test_a_seat_map_picture_is_kept_apart_from_the_poster(client, make_user):
+    _, org_h = await make_user("organizer")
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    poster = (await _upload(client, event_id, org_h)).json()["poster_url"]
+    files = {"file": ("m.png", PNG, "image/png")}
+    r = await client.post(f"/events/{event_id}/seat-map", files=files, headers=org_h)
+    assert r.status_code == 200, r.text
+    seat_map = r.json()["seat_map_url"]
+    assert seat_map.startswith(f"{settings.media_base_url}/seat-maps/{event_id}-")
+    assert (await _fetch(seat_map)).status_code == 200
+
+    event = (await client.get(f"/events/{event_id}", headers=org_h)).json()
+    assert (event["poster_url"], event["seat_map_url"]) == (poster, seat_map)
+    assert (await _fetch(poster)).status_code == 200
 
 
 async def test_poster_storage_down_keeps_the_old_poster(client, make_user, monkeypatch):

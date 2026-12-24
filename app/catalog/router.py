@@ -5,6 +5,7 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
@@ -41,6 +42,7 @@ from app.errors import (
     validation_error,
 )
 from app.models import (
+    GENRES,
     Event,
     EventStaff,
     Hold,
@@ -74,6 +76,7 @@ EDITABLE = ("DRAFT", "REJECTED")
 MAX_AHEAD = timedelta(days=5 * 365)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_POSTER_BYTES = 5 * 1024 * 1024
+Genre = Literal[GENRES]
 POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
@@ -83,11 +86,13 @@ POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 class EventIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=10_000)
+    genre: Genre = "OTHER"
 
 
 class EventPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=10_000)
+    genre: Genre | None = None
 
 
 class EventOut(BaseModel):
@@ -97,9 +102,11 @@ class EventOut(BaseModel):
     organizer_id: uuid.UUID
     title: str
     description: str
+    genre: Genre
     status: str
     reject_reason: str | None
     poster_url: str | None
+    seat_map_url: str | None
     published_at: LocalDatetime | None
     created_at: LocalDatetime
 
@@ -118,6 +125,7 @@ class VenueBrief(BaseModel):
     id: uuid.UUID
     name: str
     city: str
+    address: str
 
 
 class ShowOut(BaseModel):
@@ -137,6 +145,7 @@ class EventDetail(EventOut):
 class EventBrief(BaseModel):
     id: uuid.UUID
     title: str
+    genre: Genre
     poster_url: str | None
 
 
@@ -183,7 +192,6 @@ class SectionCount(BaseModel):
 
 
 class VenueOut(VenueBrief):
-    address: str
     sections: list[SectionCount]
     total_seats: int
 
@@ -421,6 +429,8 @@ async def _available_seats(
 @router.get("/shows", response_model=Page[ShowListItem])
 async def list_shows(
     city: str | None = Query(default=None, max_length=100),  # no venue's is longer
+    q: str | None = Query(default=None, max_length=100),
+    genre: Genre | None = None,
     from_: AwareDatetime | None = Query(default=None, alias="from"),
     to: AwareDatetime | None = None,
     limit: int = Query(default=20, ge=1, le=50),
@@ -430,9 +440,11 @@ async def list_shows(
     # To the minute, so a website that sends the time now shares the cached page.
     from_, to = (t and t.replace(second=0, microsecond=0) for t in (from_, to))
     city = city and city.lower()  # #28, ix_venues_city
+    q = " ".join(q.lower().split()) if q else None
     return await cached(
-        f"shows:{city}:{from_}:{to}:{limit}:{cursor}",
-        lambda: _show_page(session, city, from_, to, limit, cursor),
+        # !r: text the caller chose must not be able to spell the key of another page.
+        f"shows:{city!r}:{q!r}:{genre}:{from_}:{to}:{limit}:{cursor!r}",
+        lambda: _show_page(session, city, q, genre, from_, to, limit, cursor),
         session,
         STALE_OK,
     )
@@ -441,6 +453,8 @@ async def list_shows(
 async def _show_page(
     session: AsyncSession,
     city: str | None,
+    q: str | None,
+    genre: str | None,
     from_: datetime | None,
     to: datetime | None,
     limit: int,
@@ -467,6 +481,12 @@ async def _show_page(
         stmt = stmt.where(Show.starts_at <= to)
     if city is not None:
         stmt = stmt.where(func.lower(Venue.city) == city)
+    if q:
+        # ponytail: reads every upcoming show's title, and needs the accents typed. A few hundred
+        # shows are fine; add unaccent and a pg_trgm index beyond that.
+        stmt = stmt.where(func.lower(Event.title).contains(q, autoescape=True))
+    if genre is not None:
+        stmt = stmt.where(Event.genre == genre)
     if cursor is not None:
         stmt = stmt.where(tuple_(Show.starts_at, Show.id) > tuple_(*decode_cursor(cursor)))
     rows = (await session.execute(stmt)).all()
@@ -475,7 +495,9 @@ async def _show_page(
         ShowListItem(
             show_id=show.id,
             starts_at=show.starts_at,
-            event=EventBrief(id=event.id, title=event.title, poster_url=event.poster_url),
+            event=EventBrief(
+                id=event.id, title=event.title, genre=event.genre, poster_url=event.poster_url
+            ),
             venue=VenueBrief.model_validate(venue),
             min_price=price,
             available_seats=available[show.id],
@@ -737,34 +759,59 @@ async def upload_poster(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    return {"poster_url": await _replace_picture(session, event_id, user, file, "poster")}
+
+
+@router.post("/events/{event_id}/seat-map")
+async def upload_seat_map(
+    event_id: uuid.UUID,
+    file: UploadFile = File(),
+    user: User = Depends(organizer),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A picture of the stage and its sections. Customers pick seats from GET /shows/{id}/seats."""
+    return {"seat_map_url": await _replace_picture(session, event_id, user, file, "seat_map")}
+
+
+async def _replace_picture(
+    session: AsyncSession,
+    event_id: uuid.UUID,
+    user: User,
+    file: UploadFile,
+    kind: Literal["poster", "seat_map"],
+) -> str:
+    name = {"poster": "poster", "seat_map": "seat map"}[kind]
+    column = f"{kind}_url"
+    refused = f"The {name} can only be changed while the event is DRAFT or REJECTED."
     event = await _owned_event(session, event_id, user)
-    # A new poster must go through review again, like any other edit (US-04).
+    # A new picture must go through review again, like any other edit (US-04).
     if event.status not in EDITABLE:
-        raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
-    old_url = event.poster_url
+        raise invalid_state(refused)
+    old_url = getattr(event, column)
     await session.commit()  # no connection is held while the file goes over the network
     data = await file.read(MAX_POSTER_BYTES + 1)
     if len(data) > MAX_POSTER_BYTES:
-        raise AppError(422, "FILE_TOO_LARGE", "Poster must be 5 MB or smaller.")
+        raise AppError(422, "FILE_TOO_LARGE", f"The {name} must be 5 MB or smaller.")
     ext = _image_ext(data)
     if ext is None:
-        raise AppError(422, "UNSUPPORTED_FILE", "Poster must be a JPEG, PNG or WebP image.")
-    url = await save_public(f"posters/{event_id}-{uuid.uuid4().hex}.{ext}", data, POSTER_TYPES[ext])
+        raise AppError(422, "UNSUPPORTED_FILE", f"The {name} must be a JPEG, PNG or WebP image.")
+    key = f"{kind.replace('_', '-')}s/{event_id}-{uuid.uuid4().hex}.{ext}"
+    url = await save_public(key, data, POSTER_TYPES[ext])
     # Checked again as it is written: the event may have been submitted while the file was
     # stored. Not a lock, so none is held while storing it.
     if not await session.scalar(
         update(Event)
         .where(Event.id == event_id, Event.status.in_(EDITABLE))
-        .values(poster_url=url, status="DRAFT")
+        .values({column: url, "status": "DRAFT"})
         .returning(Event.id)
     ):
         await session.rollback()
         await delete_public(url)
-        raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
+        raise invalid_state(refused)
     await session.commit()
     # ponytail: two uploads at once for one event leave one file behind; lock the row if it matters.
     await delete_public(old_url)
-    return {"poster_url": url}
+    return url
 
 
 @router.post("/events/{event_id}/submit", response_model=EventOut)

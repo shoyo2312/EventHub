@@ -223,7 +223,7 @@ async def edit_event(
         raise invalid_state("The organizer can still edit this event.")
     after = body.model_dump(exclude_none=True)
     if not after:
-        raise validation_error("Give a title or a description.")
+        raise validation_error("Give a title, a description or a genre.")
     audit("edit_event", event_id, before={f: getattr(event, f) for f in after}, after=after)
     for field, value in after.items():
         setattr(event, field, value)

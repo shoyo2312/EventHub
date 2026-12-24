@@ -36,6 +36,7 @@ ROUTES = [
     # The organizer's
     ("PATCH", "/events/{event}", {"title": "Đã bị đổi"}, STRANGERS),
     ("POST", "/events/{event}/poster", "poster", STRANGERS),
+    ("POST", "/events/{event}/seat-map", "poster", STRANGERS),
     ("POST", "/events/{event}/shows", SHOW, STRANGERS),
     ("PATCH", "/shows/{show}", {"queue_enabled": True}, STRANGERS),
     ("DELETE", "/shows/{show}", None, STRANGERS),

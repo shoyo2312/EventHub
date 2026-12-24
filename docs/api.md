@@ -61,11 +61,11 @@ Every error uses the same body:
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
 | 409 | `QUEUE_DISABLED` | Joining the waiting room of a show that does not use it |
 | 410 | `HOLD_EXPIRED` | Hold passed its deadline |
-| 413 | `FILE_TOO_LARGE` | The request body is too large. nginx answers this itself, in production only: 64 KB, 6 MB for a poster, 1 MB on the admin host |
+| 413 | `FILE_TOO_LARGE` | The request body is too large. nginx answers this itself, in production only: 64 KB, 6 MB for a poster or a seat map picture, 1 MB on the admin host |
 | 422 | `VALIDATION_ERROR` | Request body or parameters are invalid. `details.fields` lists each problem. A value the database cannot store, such as a NUL character, gets this too, with `details.fields` empty |
 | 422 | `PURCHASE_LIMIT_EXCEEDED` | Over the limit of 8 tickets per customer per show |
-| 422 | `UNSUPPORTED_FILE` | Poster is not JPEG, PNG or WebP |
-| 422 | `FILE_TOO_LARGE` | Poster is over 5 MB |
+| 422 | `UNSUPPORTED_FILE` | Poster or seat map picture is not JPEG, PNG or WebP |
+| 422 | `FILE_TOO_LARGE` | Poster or seat map picture is over 5 MB |
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 422 | `INVALID_VERIFICATION_TOKEN` | The token of a verification or change-email link is wrong, expired, or for an address the account no longer has |
 | 422 | `WRONG_PASSWORD` | `POST /me/password` or `POST /me/email` with a wrong current password |
@@ -108,6 +108,7 @@ Every error uses the same body:
 | GET | `/me/events` | Organizer | US-03 |
 | PATCH | `/events/{event_id}` | Owning organizer | US-03, US-04 |
 | POST | `/events/{event_id}/poster` | Owning organizer | US-05 |
+| POST | `/events/{event_id}/seat-map` | Owning organizer | US-05 |
 | POST | `/events/{event_id}/submit` | Owning organizer | US-04 |
 | POST | `/events/{event_id}/shows` | Owning organizer | US-03 |
 | PATCH | `/shows/{show_id}` | Owning organizer | US-03 |
@@ -322,6 +323,8 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 | Query | Type | Notes |
 | --- | --- | --- |
 | `city` | string | The venue city, any case (`hanoi` finds `Hanoi`), up to 100 characters. `GET /cities` lists every city with a venue |
+| `q` | string | Words in the event's title, any case, up to 100 characters. Accents must be typed: `nhac` does not find `nhạc` |
+| `genre` | string | `MUSIC`, `FAN_MEETING`, `THEATER`, `SPORTS`, `COMMUNITY` or `OTHER` |
 | `from`, `to` | datetime | `starts_at` range, to the minute: seconds are dropped. `from` defaults to now. Leave it out rather than send the current time: the CDN keeps one copy per URL, so a URL that changes on every visit always reaches the server |
 | `limit`, `cursor` | | Pagination |
 
@@ -331,8 +334,8 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
     {
       "show_id": "0193f2c1-7a10-7c3a-9d41-5e2f8a6b1c90",
       "starts_at": "2026-12-20T20:00:00+07:00",
-      "event": { "id": "0193f2b0-...", "title": "Year-End Concert", "poster_url": "https://..." },
-      "venue": { "id": "0193f2a0-...", "name": "My Dinh Stadium", "city": "Hanoi" },
+      "event": { "id": "0193f2b0-...", "title": "Year-End Concert", "genre": "MUSIC", "poster_url": "https://..." },
+      "venue": { "id": "0193f2a0-...", "name": "My Dinh Stadium", "city": "Hanoi", "address": "..." },
       "min_price": 800000,
       "available_seats": 1240
     }
@@ -347,7 +350,7 @@ Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Con
 
 ### `GET /events/{event_id}` (US-02)
 
-An event with its shows and each show's ticket categories. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
+An event with its shows and each show's ticket categories. `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
 
 ### `GET /shows/{show_id}/seats` (US-02)
 
@@ -403,10 +406,10 @@ Venues with their sections and seat counts, for choosing where a show takes plac
 ### `POST /events` (US-03)
 
 ```json
-{ "title": "Year-End Concert", "description": "..." }
+{ "title": "Year-End Concert", "description": "...", "genre": "MUSIC" }
 ```
 
-`201` with the event in `DRAFT`.
+`201` with the event in `DRAFT`. `genre` is one of those `GET /shows` filters by, `OTHER` if left out.
 
 ### `GET /me/events` (US-03)
 
@@ -414,11 +417,15 @@ The organizer's own events in any status, with pagination.
 
 ### `PATCH /events/{event_id}` (US-03, US-04)
 
-Updates `title` or `description`. Allowed only in `DRAFT` or `REJECTED`. Editing a `REJECTED` event moves it back to `DRAFT`. Other states return `409 INVALID_STATE`.
+Updates `title`, `description` or `genre`. Allowed only in `DRAFT` or `REJECTED`. Editing a `REJECTED` event moves it back to `DRAFT`. Other states return `409 INVALID_STATE`.
 
 ### `POST /events/{event_id}/poster` (US-05)
 
 `multipart/form-data` with one field, `file`. JPEG, PNG or WebP up to 5 MB, checked by content, not by file name. Returns `{ "poster_url": "..." }`. Only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`, also when the event was submitted while the file uploaded. `503 SERVICE_UNAVAILABLE` when poster storage cannot be reached; the event is not changed.
+
+### `POST /events/{event_id}/seat-map` (US-05)
+
+A picture of the stage and its sections, which customers look at before picking seats. Same rules and errors as the poster. Returns `{ "seat_map_url": "..." }`.
 
 ### `POST /events/{event_id}/submit` (US-04)
 
@@ -783,7 +790,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED`. `409 INVALID_STATE` when every show has already started |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
-| `PATCH /admin/events/{event_id}` | Fixes the `title` or `description` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
+| `PATCH /admin/events/{event_id}` | Fixes the `title`, `description` or `genre` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
 | `PATCH /admin/ticket-categories/{category_id}` | Changes the `name` or `price` of a category, at any time. Orders already placed keep their total; a customer who holds a seat pays the new price at checkout. The old and new values are kept in the audit log |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except what is flagged and refunded on its own: `DUPLICATE_PAYMENT` transfers, and the surplus of an `OVERPAID` one |
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets` (each with `checked_in_by`, the email of whoever scanned it), `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`; each is deleted 90 days after it was processed, so an old order may show none) |
