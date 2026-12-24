@@ -49,13 +49,14 @@ Every error uses the same body:
 | 403 | `EMAIL_NOT_VERIFIED` | Joining a waiting room or holding seats before verifying the email |
 | 403 | `NOT_ADMITTED` | Show has the waiting room on and the admission token is missing or invalid |
 | 404 | `NOT_FOUND` | Resource does not exist, or the caller may not see it |
+| 405 | `METHOD_NOT_ALLOWED` | The path exists, but not with this method |
 | 409 | `EMAIL_TAKEN` | Registering with, or changing to, an email that already has an account |
-| 409 | `SEAT_UNAVAILABLE` | A requested seat is already held or sold |
+| 409 | `SEAT_UNAVAILABLE` | A requested seat is already held or sold, or the organizer took it off sale |
 | 409 | `SEAT_NOT_BLOCKED` | Inviting a guest to a seat that is not blocked in this show |
 | 409 | `ACTIVE_HOLD_EXISTS` | Customer already has a `HELD` or `PAYING` hold for this show |
-| 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold |
+| 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold or checking out a `RELEASED` one |
 | 409 | `ORDER_ALREADY_EXISTS` | Hold already has an order created with a different idempotency key |
-| 409 | `SHOW_HAS_SALES` | Show has `PAID` orders or invited guests and cannot be deleted |
+| 409 | `SHOW_HAS_SALES` | Show has `PAID`, `PENDING` or `NEEDS_REVIEW` orders, or invited guests, and cannot be deleted |
 | 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats, checking out, inviting a guest or editing a show an admin cancelled |
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
 | 409 | `QUEUE_DISABLED` | Joining the waiting room of a show that does not use it |
@@ -173,7 +174,7 @@ Health checks live outside `/api/v1` so load balancers and Docker can call them 
 | --- | --- | --- |
 | `GET /health/live` | The process is running. Touches no dependency | `200 { "status": "ok", "release": "<commit>" }`. `release` is the commit the image was built from, `dev` outside an image |
 | `GET /metrics` | Nothing: Prometheus series for Alloy, inside the cluster only. nginx answers it `404` from outside, like `/docs` | Prometheus text format. The worker serves the same on port 9100 |
-| `GET /health/ready` | PostgreSQL answers within 1 second | `200` with each check and `"status": "ok"`, or `"degraded"` when Redis does not answer: tickets still sell, only the waiting room stops. `503` with `"status": "error"` when PostgreSQL does not answer |
+| `GET /health/ready` | PostgreSQL answers within 1 second | `200` with each check and `"status": "ok"`, or `"degraded"` when Redis does not answer: only the waiting room stops. Shows without one keep selling, and customers already admitted can still buy. `503` with `"status": "error"` when PostgreSQL does not answer |
 
 ```json
 { "status": "ok", "checks": { "database": "ok", "redis": "ok" } }
@@ -425,7 +426,7 @@ Updates `title` or `description`. Allowed only in `DRAFT` or `REJECTED`. Editing
 
 ### `POST /events/{event_id}/shows` (US-03)
 
-Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category.
+Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category. `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`; a `REJECTED` event goes back to `DRAFT`.
 
 ```json
 {
@@ -444,7 +445,7 @@ Every section of the venue must be assigned to exactly one category, and `starts
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order or invited guest.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has a `PAID`, `PENDING` or `NEEDS_REVIEW` order or an invited guest, or `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`. Deleting a show of a `REJECTED` event moves the event back to `DRAFT`.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
@@ -582,7 +583,7 @@ Joins the queue. Calling it again returns the same number. Customers who join be
 { "queue_token": "eyJhbGciOi...", "number": 15233 }
 ```
 
-`409 QUEUE_DISABLED` if the show does not use the waiting room.
+`409 QUEUE_DISABLED` if the show does not use the waiting room. `409 INVALID_STATE` once the show has started.
 
 ### `GET /queue/{queue_token}` (US-30, US-31)
 
@@ -633,7 +634,7 @@ Headers: `Idempotency-Key` (required), `Admission-Token` (when the show uses the
 | Case | Response |
 | --- | --- |
 | 1–8 seats, all from this show, no duplicates | Otherwise `422 VALIDATION_ERROR` |
-| Any seat already held or sold | `409 SEAT_UNAVAILABLE`, `details.seat_ids` lists them. No seat is held |
+| Any seat already held, sold or off sale | `409 SEAT_UNAVAILABLE`, `details.seat_ids` lists them. No seat is held |
 | Customer already has an active hold for this show | `409 ACTIVE_HOLD_EXISTS`, `details.hold_id` gives it |
 | Over 8 tickets including held, paying and bought | `422 PURCHASE_LIMIT_EXCEEDED`, `details.remaining` gives how many more are allowed |
 | Waiting room on, no valid admission token | `403 NOT_ADMITTED` |
@@ -674,6 +675,7 @@ Header: `Idempotency-Key` (required).
   "cancelled_at": null,
   "total": 5000000,
   "amount_received": 0,
+  "paid_at": null,
   "payment": {
     "reference": "EVH7K2P9QX",
     "amount": 5000000,
@@ -684,7 +686,8 @@ Header: `Idempotency-Key` (required).
     "qr_content": "00020101021238540010A000000727...",
     "qr_url": "https://...",
     "expires_at": "2026-12-20T19:12:00+07:00"
-  }
+  },
+  "tickets": []
 }
 ```
 
@@ -692,6 +695,7 @@ Header: `Idempotency-Key` (required).
 | --- | --- |
 | Hold is `HELD` and not expired | `201`, hold moves to `PAYING`, deadline now plus 5 minutes |
 | Hold expired | `410 HOLD_EXPIRED` |
+| Hold was released | `409 HOLD_NOT_ACTIVE` |
 | Show has already started | `409 INVALID_STATE` |
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response if `hold_id` matches, otherwise `422 VALIDATION_ERROR` |
@@ -717,13 +721,14 @@ The client polls this every few seconds after showing the QR code.
   "total": 5000000,
   "amount_received": 5000000,
   "paid_at": "2026-12-20T19:08:41+07:00",
+  "payment": null,
   "tickets": [
-    { "id": "0193f3c0-...", "code": "q3V9x...", "seat": { "section": "A", "row_label": "1", "number": 1 }, "category": "VIP", "price": 2500000 }
+    { "id": "0193f3c0-...", "code": "q3V9x...", "seat": { "section": "A", "row_label": "1", "number": 1 }, "category": "VIP", "price": 2500000, "checked_in_at": null }
   ]
 }
 ```
 
-The show's fields are there so a payment page opened again, with nothing but the order's ID, can say what is being paid for. `cancelled_at` is set once an admin cancels the show.
+`payment` is there only while the order is `PENDING`. The show's fields are there so a payment page opened again, with nothing but the order's ID, can say what is being paid for. `cancelled_at` is set once an admin cancels the show.
 
 Tickets are created by a background worker. For a few seconds after `PAID`, `tickets` can be empty. Clients keep polling until it is not.
 
@@ -757,7 +762,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 
 1. Insert into `payment_events`. A transfer already stored, by transaction ID or by bank reference and amount, does nothing. If the stored one names another order, a bank has given two transfers the same reference: this one is stored too, as `UNMATCHED`, and logged as an error.
 2. Find the order by the payment reference in the transfer content.
-3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`.
+3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`: `CONFIRMED`, `LATE_CONFIRMED` (paid after the order expired, its seats still free), `UNDERPAID`, `OVERPAID`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `DUPLICATE_PAYMENT` or `UNMATCHED`. The [data model](data-model.md#312-payment_events) explains the flagged ones.
 
 **Response.** `200` with `{ "success": true }` whenever the event was stored, including duplicates, unmatched references and flagged payments. Returning an error for those would only make SePay retry something already handled. A `5xx` is returned only when processing itself fails, so SePay retries later.
 
@@ -798,7 +803,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
 | `GET /admin/outbox` | Emails and ticket issues the worker gave up on after 15 attempts, oldest first, paginated, with `last_error`, in which `<address>` stands for the customer's email address. The payload is not shown |
 | `POST /admin/outbox/{event_id}/retry` | Puts such an event back in the queue with `attempts` at 0, and returns it. `409 INVALID_STATE` if the worker has not given up on it |
-| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, venue, ticket category or outbox event, or which scans of a ticket its organizer undid, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
+| `GET /admin/actions?target_id=` | What admins did to one order, payment, user, event, show, venue, ticket category or outbox event, or which scans of a ticket its organizer undid, newest first, paginated: `admin_id`, `action`, `target_id`, `details`, `created_at`. `target_id` is required |
 
 Any transition not allowed by the state machines returns `409 INVALID_STATE`.
 
@@ -823,7 +828,7 @@ Whenever money has to go back to a customer, the worker emails them the amount a
 
 ## 11. Implementation notes for FastAPI
 
-- One `APIRouter` per module (`auth`, `catalog`, `booking`, `payments`, `ticketing`, `admin`), each mounted under `/api/v1`.
-- Role checks are dependencies: `get_current_user`, then `require_role("organizer")`. Ownership is checked in the service layer, which also decides between 403 and 404.
-- One exception handler turns domain errors into the error body in section 1.1, and another reformats FastAPI's own validation errors into `VALIDATION_ERROR`.
+- One `APIRouter` per module (`auth`, `catalog`, `queue`, `booking`, `payments`, `ticketing`, `admin`), each mounted under `/api/v1`.
+- Role checks are dependencies: `get_current_user`, then `require_role("organizer")`. Each router checks ownership itself (for example `_owned_event` in `app/catalog/router.py`), and decides between 403 and 404.
+- The exception handlers in `app/errors.py` give every error the body in section 1.1: domain errors, FastAPI's own validation errors (`VALIDATION_ERROR`), unknown paths and methods, and a Redis or PostgreSQL that is busy or away (`SERVICE_UNAVAILABLE`). `RequestMiddleware` in `app/observability.py` logs anything else and answers `INTERNAL_ERROR`.
 - The webhook route reads `await request.body()` for the signature check before parsing, because parsing and re-serializing JSON changes the bytes.

@@ -5,7 +5,7 @@ This document describes how the main entities change state and how the core flow
 Rules that apply to every state machine below:
 
 - Only the transitions listed in each table are allowed. Code must reject any other transition.
-- Every transition is a conditional `UPDATE ... WHERE status = '<from>'`. If 0 rows change, another request got there first, and the caller returns a conflict instead of overwriting.
+- No transition overwrites a concurrent one. Most are a conditional `UPDATE ... WHERE status = '<from>'`: if 0 rows change, another request got there first, and the caller returns a conflict. The rest, such as `confirm_payment` and an admin cancelling an order, lock the row first and then check its status.
 - Confirming a payment always goes through one function, `confirm_payment`, whether it is called by the webhook (US-21), reconciliation (US-23) or a late transfer (US-22). There is only one code path that can sell a seat.
 
 ---
@@ -31,7 +31,7 @@ stateDiagram-v2
 | From | To | Triggered by | Story |
 | --- | --- | --- | --- |
 | `AVAILABLE` | `HELD` | Customer holds seats | US-10 |
-| `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, someone else asks for a seat of an overdue hold, reconciliation finds no transfer, the amount is wrong, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
+| `HELD` | `AVAILABLE` | Customer releases the hold or cancels an unpaid order, cleanup job, someone else asks for a seat of an overdue hold, reconciliation finds the order still not paid in full after 3 extensions, or an admin cancels the show | US-12, US-13, US-22, US-23, 3.12 |
 | `HELD` | `SOLD` | `confirm_payment` | US-21, US-23 |
 | `AVAILABLE` | `SOLD` | `confirm_payment` for a late transfer while the seat is still free. The seats to sell come from `hold_seats`, because `show_seats.hold_id` was cleared when the hold expired | US-22 |
 | `SOLD` | `AVAILABLE` | An admin cancels the paid order with `POST /admin/orders/{id}/cancel`. Its tickets are deleted, because a seat has one ticket and may be sold again | US-22 |
@@ -54,7 +54,7 @@ stateDiagram-v2
     HELD --> EXPIRED: 10 minutes pass
     PAYING --> PAYING: not paid in full yet, deadline plus 2 minutes
     PAYING --> CONFIRMED: transfers reach the total
-    PAYING --> EXPIRED: not paid in full after 3 extensions, or the show is cancelled
+    PAYING --> EXPIRED: not paid in full after 3 extensions, the buyer cancels the order, or the show is cancelled
     HELD --> EXPIRED: the show is cancelled
     EXPIRED --> CONFIRMED: late transfer before the show, seats free, within limit
     CONFIRMED --> RELEASED: admin cancels the paid order
@@ -72,6 +72,7 @@ stateDiagram-v2
 | `PAYING` | `PAYING` | Reconciliation finds no transfer yet, or only part of the total. Deadline plus 2 minutes, at most 3 times | US-22, US-23 |
 | `PAYING` | `CONFIRMED` | `confirm_payment` from the webhook or reconciliation, once the transfers reach the total | US-21, US-23 |
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
+| `PAYING` | `EXPIRED` | The buyer cancels the unpaid order with `POST /orders/{id}/cancel`. The seats go back on sale at once | |
 | `HELD`, `PAYING` | `EXPIRED` | An admin cancels the show. Held seats go back to `AVAILABLE`, for a show that sells nothing | 3.12 |
 | `EXPIRED` | `CONFIRMED` | Late transfer, or an admin accepting a short order, before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 | `CONFIRMED` | `RELEASED` | An admin cancels the paid order. Its seats no longer count towards the 8-ticket limit | US-22 |
@@ -79,7 +80,7 @@ stateDiagram-v2
 Notes:
 
 - `HELD` and `PAYING` are the active states. The partial unique index on `holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` guarantees at most one active hold per customer per show.
-- The cleanup job only touches `HELD`. Only reconciliation can expire a `PAYING` hold, because the customer may already have paid.
+- The cleanup job only touches `HELD`. A `PAYING` hold that runs out of time is expired by reconciliation alone, because the customer may already have paid. The buyer cancelling the order and an admin cancelling the show also expire it.
 - Seats of an overdue `HELD` hold do not wait for the cleanup job: `GET /shows/{id}/seats` and `/seats/status` show them as `AVAILABLE`, and `POST /holds` expires the overdue holds on the seats it asks for before taking them. So a worker that is down costs no sale.
 - The 8-ticket limit counts `HELD`, `PAYING` and `CONFIRMED` holds.
 - `EXPIRED` and `RELEASED` holds of the last hour decide whether the customer has to wait before the next one (US-32). Each counts from `created_at` to the earlier of `updated_at` and `expires_at`, 10 minutes at most. From 30 minutes on, `POST /holds` answers 429 until 15 minutes after the last one ended.
@@ -135,15 +136,15 @@ The hold and the order always change together, in the same transaction:
 | Hold | Order |
 | --- | --- |
 | `PAYING` | `PENDING` |
-| `CONFIRMED` | `PAID` |
-| `EXPIRED` | `EXPIRED`, `NEEDS_REVIEW` or `NEEDS_REFUND` |
-| `RELEASED` | `NEEDS_REFUND`, after an admin cancelled the paid order |
+| `CONFIRMED` | `PAID`. After an admin cancelled the show: `NEEDS_REFUND`, then `REFUNDED` |
+| `EXPIRED` | `EXPIRED`, `NEEDS_REVIEW` or `NEEDS_REFUND`, then `REFUNDED` or `RESOLVED` once an admin closes it |
+| `RELEASED` | `NEEDS_REFUND`, then `REFUNDED`, after an admin cancelled the paid order |
 | `EXPIRED` or `RELEASED` before checkout | No order |
 
 Two kinds of transfer change no order and are flagged in `payment_events` for an admin instead:
 
-- **Unmatched:** the payment reference matches no order.
-- **Duplicate payment:** a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`. The extra money is refunded manually.
+- **Unmatched:** the payment reference matches no order, the money went into another account than `BANK_ACCOUNT_NUMBER`, or the transfer has the bank reference and amount of one for another order.
+- **Duplicate payment:** a separate transfer for an order that is neither `PENDING` nor `EXPIRED`: already paid, for example by a customer who pays twice, or already flagged, refunded or closed. The order keeps its status. The extra money is refunded manually.
 
 ---
 
@@ -183,17 +184,17 @@ sequenceDiagram
     participant W as Worker
     participant E as Email
 
-    C->>API: POST /v1/holds with Idempotency-Key
+    C->>API: POST /api/v1/holds with Idempotency-Key
     API->>DB: Lock user and show, check limit, insert hold HELD and hold_seats
     API->>DB: UPDATE seats to HELD WHERE status = AVAILABLE
     API-->>C: 201 hold_id, expires_at
 
-    C->>API: POST /v1/orders with Idempotency-Key
+    C->>API: POST /api/v1/orders with Idempotency-Key
     API->>DB: Insert order PENDING, hold to PAYING, deadline plus 5 min
     API-->>C: 201 order_id, payment QR, payment reference
 
     C->>S: Bank transfer by scanning the QR
-    S->>API: POST /v1/payments/webhook, HMAC signed
+    S->>API: POST /api/v1/payments/sepay/webhook, HMAC signed
     API->>API: Verify signature
     API->>DB: Insert payment_events, unique on SePay transaction ID
 
@@ -218,7 +219,7 @@ Steps 11 and 12 also run in one transaction. If the API crashes between them, no
 Issuing tickets and sending the email are two separate outbox events:
 
 - Steps 15 and 16 are one transaction. If the worker dies before it commits, `OrderPaid` is picked up again, and `UNIQUE (show_id, seat_id)` on `tickets` stops any duplicate. The transaction locks the order, as an admin cancelling it does: either the cancel comes after and deletes the tickets, or it came before and none are issued.
-- Steps 17–19 handle the email. No transaction is open while it is sent: a mail server that is slow or hangs would keep VACUUM from cleaning up and make migrations that build an index wait. Step 17 puts the event off for 5 minutes instead, so no other sender takes it meanwhile. If the worker dies after sending but before step 19, the email is sent again after those 5 minutes, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. A password reset email is the exception: each attempt holds a new token, saved before the email goes out, so its key is `outbox-<event id>-<attempt>`.
+- Steps 17–19 handle the email. No transaction is open while it is sent: a mail server that is slow or hangs would keep VACUUM from cleaning up and make migrations that build an index wait. Step 17 puts the event off for 5 minutes instead, so no other sender takes it meanwhile. If the worker dies after sending but before step 19, the email is sent again after those 5 minutes, with the same `Resend-Idempotency-Key: outbox-<event id>`, so Resend drops the copy if it comes within 24 hours. A duplicate email is acceptable, a missing one is not. Emails with a link that carries a token (password reset, verifying an address, changing it) are the exception: each attempt holds a new token, so the key is `outbox-<event id>-<attempt>`. The password reset token is saved before its email goes out.
 
 If both happened in one step, a crash right after marking the event processed but before sending would lose the email for good.
 
@@ -236,9 +237,9 @@ sequenceDiagram
     participant DB as PostgreSQL
 
     par Same moment
-        A->>API: POST /v1/holds seat A12
+        A->>API: POST /api/v1/holds seat A12
     and
-        B->>API: POST /v1/holds seat A12
+        B->>API: POST /api/v1/holds seat A12
     end
     API->>DB: A: UPDATE seat A12 to HELD WHERE status = AVAILABLE
     API->>DB: B: same UPDATE, waits for A's row lock

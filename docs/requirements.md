@@ -44,7 +44,7 @@ As a customer, I want to browse published events so that I can find a show to at
 **US-02: View event details and seat map**
 As a customer, I want to see an event's shows, ticket categories and available seats so that I can choose where to sit.
 - Returns each show with its ticket categories and prices.
-- The seat map shows each seat as `AVAILABLE`, `HELD` or `SOLD`.
+- The seat map shows each seat as `AVAILABLE`, `HELD` or `SOLD`, or as off sale: `BLOCKED` by the organizer, or `INVITED` once given to a guest.
 
 **US-03: Create an event**
 As an organizer, I want to create an event with its shows, venue, ticket categories and seats so that I can sell tickets.
@@ -64,12 +64,14 @@ As an organizer, I want to submit my event for review, and as an admin, I want t
 **US-05: Upload an event poster**
 As an organizer, I want to upload a poster for my event so that customers can recognize it.
 - Accepts JPEG, PNG or WebP up to 5 MB. Other files return 422.
-- Stored in MinIO or local storage, never in the database.
+- Stored in S3-compatible storage (MinIO in development, Cloudflare R2 in production), never in the database.
 
 **US-06: Register and log in**
 As a user, I want to create an account and log in so that I can buy tickets.
 - Email must be unique (409 if already registered).
 - Passwords are hashed, never stored in plain text.
+- Registering needs a CAPTCHA and accepting the current terms.
+- Customers verify their email before joining a waiting room or holding seats.
 - Login returns a JWT access token. Roles: customer, organizer, admin.
 
 **US-07: Reset password**
@@ -147,7 +149,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 
 **US-23: Reconcile missing webhooks**
 As the system, I want to check with the gateway when a webhook never arrives so that paid orders are not lost.
-- A job runs every minute over holds still `PAYING` after their deadline and asks the SePay transactions API for a transfer with the order's payment reference.
+- A job runs every minute over holds still `PAYING` after their deadline and asks the SePay transactions API for every transfer since the oldest of those orders, then matches them by payment reference.
 - Transfer found: confirm the order exactly as in US-21.
 - No transfer found: extend the deadline by 2 minutes, at most 3 times, because bank transfers can arrive late.
 - Still no transfer after 3 extensions: the hold becomes `EXPIRED` and the seats become `AVAILABLE`. A transfer that arrives after this is handled by US-22.
@@ -163,7 +165,7 @@ As a customer, I want my tickets with QR codes by email after paying so that I c
 
 **US-25: View my tickets**
 As a customer, I want to see all my tickets so that I can show them at the gate even without the email.
-- Lists tickets for orders with status `PAID`, newest first, with cursor pagination.
+- Lists tickets of `PAID` orders, and those of cancelled shows marked as cancelled, newest first, with cursor pagination.
 - Customers see only their own tickets.
 
 **US-26: Check in at the gate**
@@ -214,8 +216,8 @@ As the system, I want to limit how often each user can call sensitive endpoints 
 | Performance | Latency and errors during a simulated on-sale (k6) | p95 under 500 ms, error rate under 1% | p99 about 200 ms for holds |
 | Scale | Concurrent users sustained | At least 1,000 | 300,000 in the waiting room |
 | Performance | Cache hit ratio for event pages during load tests | At least 90% | Most reads served from CDN or cache |
-| Freshness | Seat map staleness | Up to 2 seconds. Holds always re-check the database | 1–2 seconds |
-| Quality | Test coverage of booking and payment modules | At least 85% | n/a |
+| Freshness | Seat map staleness | Up to 2 seconds, with `CACHE_TTL_SECONDS=1` behind Cloudflare. Holds always re-check the database | 1–2 seconds |
+| Quality | Test coverage of booking and payment modules | At least 85%. CI requires 90% over the whole app | n/a |
 | Delivery | Time from push to production | Under 10 minutes | n/a |
 | Recovery | RPO (data that can be lost) | About 1 minute (nightly backups and continuous WAL archiving) | 0 |
 | Recovery | RTO (time to recover) | Measured and recorded | About 30 seconds |

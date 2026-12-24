@@ -25,7 +25,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 ---
 
 > [!NOTE]
-> **Status: built and tested, not deployed yet.**
+> **Status: built, tested and running on a staging server. Not in production yet.**
 > Seat holds, checkout, bank-transfer payments with reconciliation, the waiting room, QR tickets, gate scanning, emails and admin tools all work and are covered by tests.
 > The steps to production are in the [roadmap](docs/roadmap.md) (in Vietnamese).
 
@@ -35,7 +35,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 | --- | --- |
 | 🪑 **No double-selling** | Time-limited seat holds on top of PostgreSQL row locks and unique constraints. 100 buyers race for one seat and exactly one wins. |
 | 💳 **Exactly-once payments** | Idempotency keys, a webhook event log, a transactional outbox and a reconciliation job that catches missed webhooks. |
-| 🚦 **Built for the rush** | A Redis-backed virtual waiting room, per-user rate limits and caching. Tickets still sell if Redis goes down. |
+| 🚦 **Built for the rush** | A Redis-backed virtual waiting room, per-user rate limits and caching. If Redis goes down, shows without a waiting room keep selling. |
 | 🎟️ **End to end** | From poster upload and event approval to QR tickets and one-scan-only gate checks. |
 
 ## 🚀 Quick start
@@ -91,7 +91,7 @@ Each one ships with a test or script in this repo that proves it works.
 1. **Concurrent seat booking with no double-selling.** Time-limited seat holds, PostgreSQL row-level locking and unique constraints, a limit of 8 tickets per user per show.
 2. **Exactly-once payment processing.** Idempotency keys, a webhook event log, the transactional outbox pattern and a reconciliation job.
 3. **Handling flash-sale traffic.** A Redis-backed virtual waiting room, per-user rate limiting and caching, measured with k6 load tests.
-4. **Production readiness.** CI/CD with GitHub Actions, Docker Compose deployment behind Nginx with SSL, error monitoring and tested daily backups.
+4. **Production readiness.** CI/CD with GitHub Actions, Docker Compose deployment behind Nginx and Cloudflare, which handles HTTPS, error monitoring and tested daily backups.
 
 ### Basic features, working but not optimized
 
@@ -121,7 +121,7 @@ Every claim above is backed by something you can run.
 | --- | --- | --- |
 | ✅ Concurrent seat booking | `test_only_one_of_100_concurrent_holds_wins` in [tests/test_booking.py](tests/test_booking.py) | 100 customers try to hold the same seat at once, 50 rounds. Every round, exactly one wins and the other 99 get `SEAT_UNAVAILABLE`. |
 | ✅ Exactly-once payment | `test_checkout_then_webhook_replayed_20_times_pays_once` and `test_reconciliation_recovers_50_dropped_webhooks` in [tests/test_payments.py](tests/test_payments.py) | The same webhook sent 20 times at once records one payment and issues tickets once. 50 orders whose webhooks never arrived are all paid by reconciliation. |
-| ✅ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | 10,000 customers arrive within 5 seconds, queue, pick seats and pay. All 10,000 get tickets, with no failed request. Worst of three runs: p95 122 ms to hold seats, 66 ms to order, 73 ms for the payment webhook. Commit `305b7a4`.<br><br>50,000 people wait for one show while 2,000 others buy tickets for another. All 50,000 get into the queue and all 2,000 get tickets, with no failed request. Worst of two runs: p95 403 ms to hold seats. One target is missed: for the first 30 seconds of the sale, p95 to check a place in the queue is 490 ms, not under 200 ms. Commit `851ec43`.<br><br>Both measured on 24 December 2026, with four API containers on 8 CPU threads of an Intel i5-13400F with 32 GB of RAM, and k6 on the same machine. 100,000 people waiting is still too many: see the roadmap. |
+| ✅ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | 10,000 customers arrive within 5 seconds, queue, pick seats and pay. All 10,000 get tickets, with no failed request. Worst of three runs: p95 122 ms to hold seats, 66 ms to order, 73 ms for the payment webhook. Commit `305b7a4`.<br><br>50,000 people wait for one show while 2,000 others buy tickets for another. All 50,000 get into the queue and all 2,000 get tickets, with no failed request. Worst of two runs: p95 403 ms to hold seats. One target is missed: for the first 30 seconds of the sale, p95 to check a place in the queue is 490 ms, not under 200 ms. Commit `851ec43`.<br><br>Both measured on 24 December 2026, with four API containers on 8 CPU threads of an Intel i5-13400F with 32 GB of RAM, and k6 on the same machine. 100,000 people waiting is still too many: see the roadmap.<br><br>Public pages come from Cloudflare's cache: 716 views of one event page in 8 seconds sent 5 requests to the server ([roadmap 4.5](docs/roadmap.md#45-cache-dữ-liệu-công-khai-ở-cdn)). |
 | ✅ Production readiness | [CI workflow](.github/workflows/ci.yml) | Every push runs lint, the tests with at least 90% coverage, a full migration downgrade and upgrade, a dependency audit, and starts the Docker image. |
 
 ## 🏗️ Architecture
@@ -141,7 +141,7 @@ flowchart LR
 **Design principles**
 
 - **PostgreSQL is the source of truth.** Seats are reserved and paid inside PostgreSQL transactions.
-- **Redis only speeds things up.** If it is down, tickets still sell.
+- **Redis only speeds things up.** If it is down, shows without a waiting room keep selling. A show with one lets nobody new in until Redis is back.
 - **A crash loses nothing that matters.** Issuing tickets and sending emails go through an outbox table that the worker drains.
 - **One codebase, two processes.** The API and the worker share the same code.
 
@@ -155,14 +155,17 @@ app/
 ├── booking/      # seat holds and checkout
 ├── payments/     # SePay webhook, idempotency, reconciliation
 ├── queue/        # virtual waiting room
-├── ticketing/    # QR tickets and gate scanning
+├── ticketing/    # QR tickets, gate scanning and the outbox
 ├── admin/        # event review, venues, roles, flagged payments
 ├── storage.py    # S3-compatible poster storage
 ├── mailer.py     # SMTP emails
-├── worker.py     # background jobs and the outbox
+├── captcha.py    # Cloudflare Turnstile
+├── observability.py  # logs, Sentry, Prometheus metrics
+├── worker.py     # runs the background jobs
 └── main.py       # FastAPI app
 migrations/       # Alembic migrations
 tests/            # pytest suite, runs against real services
+ops/              # nginx, PostgreSQL backups, monitoring, load tests, deploy script
 docs/             # requirements, API, flows, data model, roadmap
 ```
 

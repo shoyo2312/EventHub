@@ -15,23 +15,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write # Tailscale asks GitHub who this job is, so there is no key to store or steal
     steps:
+      # For a server without a public SSH port, such as staging, a machine at home.
+      - name: Join the server's private network
+        if: vars.TAILSCALE_CLIENT_ID != ''
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.TAILSCALE_AUDIENCE }}
+          tags: tag:ci
+          log-mode: quiet # a run with debug logging would print the network's devices and its owner's address
+      # Only the key is a secret. The others are stored as secrets because this repository is public,
+      # so are its logs, and GitHub blanks out nothing else there.
       - name: Run deploy.sh on the server (the key can run nothing else)
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
-          TARGET: ${{ vars.DEPLOY_TARGET }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
           SHA: ${{ inputs.sha }}
         run: |
+          echo "::add-mask::${TARGET#*@}" # ssh's errors name the address without the user
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/key && chmod 600 ~/.ssh/key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/key -o BatchMode=yes -o ServerAliveInterval=30 "$TARGET" "$SHA"
+          ssh -i ~/.ssh/key -o BatchMode=yes -o ConnectTimeout=20 -o ConnectionAttempts=3 -o ServerAliveInterval=30 "$TARGET" "$SHA"
       - name: The public address answers with the new release
         env:
-          URL: ${{ vars.PUBLIC_URL }}
+          URL: ${{ secrets.PUBLIC_URL }}
           SHA: ${{ inputs.sha }}
         run: |
+          echo "::add-mask::${URL#https://}" # and curl's name the host alone
           for _ in $(seq 12); do
             [ "$(curl -fsS "$URL/health/live" | jq -r .release)" = "$SHA" ] && exit 0
             sleep 5

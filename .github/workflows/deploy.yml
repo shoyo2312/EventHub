@@ -48,6 +48,9 @@ jobs:
   staging:
     needs: build
     if: ${{ !cancelled() && vars.DEPLOY_STAGING == 'true' && (needs.build.result == 'success' || inputs.sha) }}
+    permissions:
+      contents: read
+      id-token: write # see release.yml
     uses: ./.github/workflows/release.yml
     with:
       environment: staging
@@ -56,6 +59,9 @@ jobs:
   production:
     needs: staging
     if: ${{ !cancelled() && vars.DEPLOY_PRODUCTION == 'true' && needs.staging.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write # see release.yml
     uses: ./.github/workflows/release.yml
     with:
       environment: production

@@ -13,7 +13,7 @@ This document defines EventHub's PostgreSQL schema. It implements the [requireme
 | Money | `bigint`, in VND | VND has no decimal part. `int` overflows above about 2.1 billion |
 | Time | `timestamptz`, stored in UTC | Shown in Asia/Ho_Chi_Minh by the API |
 | Status columns | `text` with a `CHECK` constraint | Adding or removing a value is a simple migration. PostgreSQL `ENUM` types cannot drop values |
-| Audit columns | `created_at timestamptz NOT NULL DEFAULT now()` on every table, `updated_at` on tables whose rows change | Debugging and reports |
+| Audit columns | `created_at timestamptz NOT NULL DEFAULT now()` on every table except `seats`, `show_seats` and `hold_seats` (`payment_events` calls it `received_at`), `updated_at` on most tables whose rows change | Debugging and reports |
 | Foreign keys | `ON DELETE RESTRICT` by default | Orders, payments and tickets must never disappear because a parent row was deleted |
 | Names | Plural `snake_case` tables, singular columns | |
 
@@ -49,7 +49,7 @@ erDiagram
     orders |o--o{ payment_events : "matched by"
 ```
 
-`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a venue, a ticket category, an outbox row or a ticket.
+`outbox` has no foreign keys. It stores events that reference other rows by ID inside its payload. `admin_actions.target_id` has none either, since it points at an order, a payment, a user, an event, a show, a venue, a ticket category, an outbox row or a ticket.
 
 ---
 
@@ -61,7 +61,7 @@ erDiagram
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK, default `uuidv7()` | |
 | `email` | `text` | NOT NULL | Unique case-insensitively, see indexes |
-| `password_hash` | `text` | NOT NULL | Argon2 or bcrypt hash, never the plain password |
+| `password_hash` | `text` | NOT NULL | Argon2 hash, never the plain password |
 | `full_name` | `text` | NOT NULL | |
 | `role` | `text` | NOT NULL, CHECK in (`customer`, `organizer`, `admin`) | US-06 |
 | `email_undeliverable_at` | `timestamptz` | NULL | Set by the Resend webhook on a hard bounce, a spam complaint or a suppressed address (#142). `GET /me` shows it as `email_undeliverable` |
@@ -140,7 +140,7 @@ One night of an event.
 | `cancelled_at`, `cancel_reason` | `timestamptz`, `text` | NULL | Set once when an admin cancels the show (3.12), never cleared. A cancelled show is not listed, sells nothing and admits nobody at the gate |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 
-A show with any `PAID` order cannot be deleted. The application returns 409 `SHOW_HAS_SALES`, and `ON DELETE RESTRICT` from `orders` blocks it at the database level as well.
+A show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, cannot be deleted: the application returns 409 `SHOW_HAS_SALES`. Any other show can be deleted only while its event is `DRAFT` or `REJECTED`, otherwise 409 `INVALID_STATE`. `ON DELETE RESTRICT` from `orders`, `holds` and `tickets` blocks it at the database level as well.
 
 ### 3.7 `ticket_categories`
 
@@ -250,7 +250,7 @@ UNIQUE (`provider`, `provider_transaction_id`), and a partial unique index `uq_p
 
 `UNMATCHED` marks a payment for an admin to look at, because its reference matches no order, because it went into another account than `BANK_ACCOUNT_NUMBER`, or because it has the bank reference and amount of a transfer for another order. The last two name an order and are logged as errors. A payment kept because of its account is applied after all if it is later reported for `BANK_ACCOUNT_NUMBER`, which happens once a wrong setting is corrected.
 
-`DUPLICATE_PAYMENT` is a different case: a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` have no order to put in `NEEDS_REFUND`, so admins resolve them on this table. An admin who identifies the order of an `UNMATCHED` payment applies it instead: `order_id` is set and the payment goes through `confirm_payment`, which replaces its `outcome`.
+`DUPLICATE_PAYMENT` is a different case: a separate transfer for an order that is neither `PENDING` nor `EXPIRED`: already paid, for example by a customer who pays twice, or already flagged, refunded or closed. The order keeps its status, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` put no order in `NEEDS_REFUND`, so admins resolve them on this table. An admin who identifies the order of an `UNMATCHED` payment applies it instead: `order_id` is set and the payment goes through `confirm_payment`, which replaces its `outcome`.
 
 Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that left the order short of its total while it was still `PENDING`. It is not flagged, because the customer can still top up. `OVERPAID` marks the transfer that took the order past its total: the order is `PAID`, and the payment is flagged so an admin refunds the surplus, which is the order's transfers minus its total.
 
@@ -300,7 +300,7 @@ Who did what under `/admin` (roadmap 1.8), and which scans organizers undid. Wri
 | `id` | `uuid` | PK | UUIDv7 |
 | `admin_id` | `uuid` | NOT NULL, FK → `users` | The organizer for `undo_check_in` |
 | `action` | `text` | NOT NULL | `approve_event`, `reject_event`, `edit_event`, `edit_category`, `cancel_show`, `reschedule_show`, `create_venue`, `delete_venue`, `set_role`, `resend_tickets`, `accept_order`, `cancel_order`, `refund_order`, `resolve_order`, `resolve_payment`, `apply_payment`, `retry_event`, `undo_check_in` |
-| `target_id` | `uuid` | NOT NULL | The order, payment, user, event, venue or ticket acted on |
+| `target_id` | `uuid` | NOT NULL | The order, payment, user, event, show, venue, ticket category, outbox event or ticket acted on |
 | `details` | `jsonb` | NOT NULL | The note, the new role, the reason, the order a payment was applied to, the venue name, or the scan undone |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 
@@ -338,12 +338,12 @@ A query that needs one of the `WHERE status = ...` indexes below has to carry th
 | `ON hold_seats (show_id, seat_id)` | Foreign key check when a show is deleted. It runs once per seat, and without the index each check scans the whole table | US-03 |
 | `ON events (organizer_id)` | An organizer's own events | US-03, US-08 |
 | `ON event_staff (user_id)` | The events whose gate someone works | US-26 |
-| `ON events (created_at) WHERE status = 'PENDING_REVIEW'` | Admin review queue, oldest first. A plain index on `status` is too coarse to help | US-04 |
+| `ON events (status, created_at, id)` | The admin's event list for any status, the review queue included, oldest first, with cursor `(created_at, id)` | US-04 |
 | `ON shows (starts_at, id)` | Date filter and keyset pagination with cursor `(starts_at, id)` | US-01 |
 | `ON shows (event_id)` | Shows of an event | US-02 |
 | `ON venues (lower(city))` | City filter, any letter case (#28) | US-01 |
 | `ON orders (user_id, created_at, id)` | A customer's orders and tickets, newest first, with cursor `(created_at, id)` | US-25 |
-| `ON orders (status) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders | US-22 |
+| `ON orders (created_at, id) WHERE status IN ('NEEDS_REVIEW', 'NEEDS_REFUND')` | Admin list of flagged orders, in the order it is read, so a page reads only its own rows | US-22 |
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show | US-08 |
 | `ON orders (show_id)` | The orders of a show that is cancelled, moved or deleted, whatever their status | US-03, 3.12 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
@@ -388,7 +388,7 @@ Once a day the worker deletes the `outbox` events it processed more than 90 days
 
 ## 7. Mapping to SQLAlchemy
 
-Example for `holds`, showing the patterns the other models follow: database-generated UUIDv7, `CHECK` constraints and partial indexes.
+Example for `holds`, showing the patterns the other models follow: database-generated UUIDv7, `CHECK` constraints and partial indexes. `app/models.py` writes the repeated columns with small helpers (`_pk`, `_fk`, `_ts`, `_created`, `_updated`), spelled out here. The naming convention in `app/db.py` completes the constraint names: `status` becomes `ck_holds_status`, and `index=True` on `show_id` makes `ix_holds_show_id`.
 
 ```python
 import uuid
@@ -400,7 +400,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base
+from app.db import Base
 
 
 class Hold(Base):
@@ -408,7 +408,7 @@ class Hold(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=text("uuidv7()"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    show_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shows.id", ondelete="RESTRICT"))
+    show_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shows.id", ondelete="RESTRICT"), index=True)
     status: Mapped[str] = mapped_column(Text)
     qty: Mapped[int] = mapped_column(SmallInteger)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -422,11 +422,11 @@ class Hold(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN ('HELD', 'PAYING', 'CONFIRMED', 'EXPIRED', 'RELEASED')",
-            name="ck_holds_status",
+            name="status",
         ),
-        CheckConstraint("qty BETWEEN 1 AND 8", name="ck_holds_qty"),
-        CheckConstraint("extensions BETWEEN 0 AND 3", name="ck_holds_extensions"),
-        UniqueConstraint("user_id", "idempotency_key", name="uq_holds_idempotency"),
+        CheckConstraint("qty BETWEEN 1 AND 8", name="qty"),
+        CheckConstraint("extensions BETWEEN 0 AND 3", name="extensions"),
+        UniqueConstraint("user_id", "idempotency_key"),
         Index(
             "uq_holds_one_active", "user_id", "show_id",
             unique=True, postgresql_where=text("status IN ('HELD', 'PAYING')"),
@@ -469,4 +469,4 @@ Use the `postgres:18` image in Docker Compose. `uuidv7()` does not exist in earl
 6. **No release with a migration from 24 hours before a sale until it ends.** A release without one can still go out.
 7. **A deployed migration file is never deleted or edited**, even when its commit is reverted. The database records its revision, and Alembic refuses to run without that file. Undo it with a new migration.
 
-The migrations up to `362f64ba5e4d` were written before these rules. Four build indexes on large tables without `CONCURRENTLY`: `a3f19c5e7b24` on `hold_seats`, `c81d4e6f2a95` on `payment_events`, `7052d3820487` on `orders`, and `c73b9c88ad2b` on `outbox` and `users`. `d8b5f1cbac75` adds a `CHECK` to `hold_seats` without `NOT VALID`. They are safe only because staging and production start with empty tables. Do not copy them.
+The migrations up to `362f64ba5e4d` were written before these rules. Six build indexes on large tables without `CONCURRENTLY`: `a3f19c5e7b24` on `hold_seats`, `c81d4e6f2a95`, `44409e41183e` and `838e580c5394` on `payment_events`, `7052d3820487` on `orders`, and `c73b9c88ad2b` on `outbox` and `users`. Three add a `CHECK` without `NOT VALID`: `d8b5f1cbac75` to `hold_seats`, `44409e41183e` to `payment_events`, and `0b66cd0f6af7` to `show_seats` and `tickets`. They are safe only because staging and production start with empty tables. Do not copy them.
