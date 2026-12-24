@@ -2365,7 +2365,7 @@ Cùng cách đo và cùng bốn API như trên, 10.000 khách tới trong 5 giâ
 | p95 poll của người chờ, sau đó | 200 ms | 1.140 ms | 55 ms | 44 ms |
 
 - Mốc chưa đạt là của người đang chờ, không phải người đang mua: trong 30 giây đầu họ biết số của mình sau khoảng nửa giây, lâu nhất 2,2 giây. Bốn API dùng hết CPU khoảng 26 giây sau giờ mở bán (bài 100.000 người: khoảng 70 giây), vì 2.000 người mua vào cùng lúc trong 5 giây.
-- Lượt 1 giữ giới hạn 1.024 file mở, lượt 2 nâng tạm lên 8.192 trong tiến trình đang chạy. Kết quả như nhau, vì một API chỉ mở nhiều nhất 645 file. Giới hạn này chỉ chạm tới khi đông hơn, hoặc khi API chậm hơn máy này.
+- Lượt 1 giữ giới hạn 1.024 file mở, lượt 2 nâng tạm lên 8.192 trong tiến trình đang chạy. Kết quả như nhau, vì một API chỉ mở nhiều nhất 645 file. Giới hạn này chỉ chạm tới khi đông hơn, hoặc khi API chậm hơn máy này. Vì vậy `compose.prod.yml` đặt 8.192 cho mỗi bản API (`ulimits`); worker không cần. Test: `test_a_copy_of_the_api_may_open_more_files_than_docker_allows_by_default`.
 - `check.sql` toàn số 0, không container nào khởi động lại ở cả hai lượt.
 
 **Kiểm tra.**

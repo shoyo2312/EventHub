@@ -27,6 +27,9 @@ services:
   # ops/alloy/config.alloy, and takes DB_POOL_SIZE of PostgreSQL's 100 connections.
   api_a: &api
     <<: *app
+    # Each waiting customer is an open file. Docker allows 1,024 on the server, and past that
+    # uvicorn closes connections, up to 2,000 at a time (roadmap 6.2).
+    ulimits: { nofile: 8192 }
   api_b: *api
   api_c: *api
   api_d: *api
