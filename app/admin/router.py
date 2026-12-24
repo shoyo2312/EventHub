@@ -477,6 +477,15 @@ async def find_users(
     return list(await session.scalars(select(User).where(starts).order_by(by_email).limit(20)))
 
 
+@router.get("/users/{user_id}", response_model=UserOut)
+async def user_detail(user_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> User:
+    """Who an `organizer_id` or an `admin_id` is."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise not_found("User")
+    return user
+
+
 # ---------- flagged orders and payments (US-22) ----------
 
 FLAGGED_ORDERS = ("NEEDS_REVIEW", "NEEDS_REFUND")

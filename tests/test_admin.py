@@ -244,6 +244,15 @@ async def test_admin_finds_a_user_by_email(client, make_user):
     assert r.json() == []
 
 
+async def test_admin_reads_who_an_id_is(client, make_user):
+    admin, admin_h = await make_user("admin")
+    _, h = await make_user("organizer")
+    r = await client.get(f"/admin/users/{admin.id}", headers=admin_h)
+    assert (r.json()["email"], r.json()["role"]) == (admin.email, "admin")
+    assert (await client.get(f"/admin/users/{uuid.uuid4()}", headers=admin_h)).status_code == 404
+    assert (await client.get(f"/admin/users/{admin.id}", headers=h)).status_code == 403
+
+
 async def test_admin_finds_users_by_the_start_of_their_email(client, make_user):
     _, admin_h = await make_user("admin")
     for email in ("Lan.Nguyen@example.com", "lan.tran@example.com", "minh@example.com"):

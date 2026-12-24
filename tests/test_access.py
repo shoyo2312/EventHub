@@ -68,6 +68,7 @@ ROUTES = [
     ("POST", "/admin/shows/{show}/cancel", {"reason": "Ca sĩ ốm"}, NOT_ADMIN),
     ("PATCH", "/admin/shows/{show}", {"starts_at": in_days(60)}, NOT_ADMIN),
     ("DELETE", "/admin/venues/{venue}", None, NOT_ADMIN),
+    ("GET", "/admin/users/{me}", None, NOT_ADMIN),
     ("PATCH", "/admin/users/{me}", {"role": "admin"}, NOT_ADMIN),
     ("GET", "/admin/orders/{order}", None, NOT_ADMIN),
     ("POST", "/admin/orders/{order}/resend-tickets", None, NOT_ADMIN),
