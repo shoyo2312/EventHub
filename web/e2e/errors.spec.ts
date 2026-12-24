@@ -60,9 +60,11 @@ test.describe('a page that breaks', () => {
   test('leaves the rest of the site around it, and tells the server once', async ({ page }) => {
     const event = await newEvent({ title: 'Hỏng trang' })
     const told: unknown[] = []
-    await page.route('**/api/v1/page-errors', (r) => {
+    const answers: number[] = []
+    page.on('response', (r) => {
+      if (!r.url().endsWith('/page-errors')) return
       told.push(r.request().postDataJSON())
-      return r.fulfill({ status: 204 })
+      answers.push(r.status())
     })
     await page.route(`**/api/v1/events/${event.id}`, (r) => r.fulfill({ json: { shows: null } }))
     await page.goto(`/events/${event.id}?show=secret#secret`)
@@ -73,6 +75,7 @@ test.describe('a page that breaks', () => {
     await expect(page.getByLabel('Đến ngày')).toBeVisible()
     await page.goBack() // breaks again in the same way
     await expect(broken).toBeVisible()
+    expect([204, 429]).toContain(answers[0]) // each address may tell ten an hour
     expect(told).toEqual([
       {
         message: expect.stringContaining('null'),
