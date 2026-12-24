@@ -5725,7 +5725,6 @@
           "full_name": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Full Name"
           }
         },
@@ -6567,7 +6566,6 @@
           "full_name": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Full Name"
           }
         },
@@ -6599,7 +6597,6 @@
           "full_name": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Full Name"
           }
         },
