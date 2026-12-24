@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build
 
-FROM nginx:1.30@sha256:3365b0811db5367912f2591c660ec6b4ec3795f3a9e02f675104d1bd25bbb652
+FROM nginx:1.31@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7
 # deploy.sh cleans up old images by this label, so it never touches another project's.
 LABEL org.opencontainers.image.title=eventhub
 ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp MEDIA_BASE_URL=https:
