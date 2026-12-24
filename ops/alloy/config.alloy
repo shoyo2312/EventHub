@@ -26,6 +26,11 @@ prometheus.exporter.unix "server" {
   procfs_path = "/host/proc"
   sysfs_path  = "/host/sys"
   rootfs_path = "/host/root"
+  // Only the disk that holds this repository, seen through one directory of it (compose.prod.yml):
+  // the whole disk would let Alloy read every .env file.
+  filesystem {
+    mount_points_exclude = "^/.+"
+  }
 }
 
 prometheus.exporter.postgres "main" {
@@ -33,7 +38,8 @@ prometheus.exporter.postgres "main" {
 }
 
 prometheus.exporter.redis "main" {
-  redis_addr = "redis:6379"
+  redis_addr     = "redis:6379"
+  redis_password = sys.env("REDIS_PASSWORD")
 }
 
 prometheus.scrape "infrastructure" {
@@ -47,7 +53,7 @@ prometheus.scrape "infrastructure" {
 }
 
 discovery.docker "containers" {
-  host = "unix:///var/run/docker.sock"
+  host = "tcp://docker_api:2375"
 }
 
 discovery.relabel "containers" {
@@ -59,7 +65,7 @@ discovery.relabel "containers" {
 }
 
 loki.source.docker "containers" {
-  host       = "unix:///var/run/docker.sock"
+  host       = "tcp://docker_api:2375"
   targets    = discovery.relabel.containers.output
   forward_to = [loki.write.cloud.receiver]
 }

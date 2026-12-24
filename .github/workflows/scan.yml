@@ -1,0 +1,40 @@
+# Not part of ci: a vulnerability published overnight must not stop an urgent deploy. GitHub emails
+# when the weekly run fails.
+name: scan
+on:
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [Dockerfile, uv.lock, compose.prod.yml, ops/alloy/**, ops/postgres/**, .trivyignore.yaml, .github/workflows/scan.yml]
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --pull -t eventhub:scan .
+      - run: docker build --pull -t eventhub-postgres:scan ops/postgres
+      - name: Known vulnerabilities with a fix, in every production image (Trivy 0.77.0)
+        run: |
+          mkdir scan # Trivy sees this directory only: neither docker.sock nor the repository
+          cp .trivyignore.yaml scan/
+          failed=0
+          for image in eventhub:scan eventhub-postgres:scan $(grep -oE '[^ ]+@sha256:[0-9a-f]{64}' compose.prod.yml); do
+            echo "== $image"
+            docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
+            docker save "$image" -o scan/image.tar
+            docker run --rm -v "$PWD/scan:/scan:ro" -v trivy:/root/.cache \
+              aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              image --quiet --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /scan/.trivyignore.yaml \
+              --skip-files usr/local/bin/gosu --exit-code 1 --input /scan/image.tar || failed=1
+          done
+          exit $failed
+      - name: Alloy accepts its configuration
+        run: >
+          docker run --rm -v "$PWD/ops/alloy:/etc/alloy:ro"
+          "$(grep -oE 'grafana/alloy:[^ ]+' compose.prod.yml)" validate /etc/alloy/config.alloy

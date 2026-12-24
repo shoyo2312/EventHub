@@ -1022,7 +1022,7 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 - Token ghi **lúc khách yêu cầu**, không phải lúc gửi email. Đổi mật khẩu, đặt lại mật khẩu hay đăng xuất mọi nơi sau thời điểm đó thì link hết hiệu lực. Nếu không, kẻ từng biết mật khẩu yêu cầu đổi email trước rồi vẫn chiếm được tài khoản sau khi chủ đã đổi mật khẩu.
 - Đổi xong thì mọi link đặt lại mật khẩu đã gửi tới địa chỉ cũ cũng hết hiệu lực.
 - Địa chỉ cũ được báo, trừ khi nó đang bị trả thư hoặc chưa từng xác minh, vì khi đó rất có thể là địa chỉ gõ nhầm của người khác.
-- Frontend cần trang `/change-email?token=...`, gọi endpoint xác nhận khi khách bấm nút.
+- Frontend cần trang `/change-email#token=...`, gọi endpoint xác nhận khi khách bấm nút.
 
 ### 3.4 CAPTCHA khi đăng ký
 
@@ -1498,7 +1498,7 @@ ufw default deny incoming && ufw limit 22/tcp && ufw enable
 
 Tạo bốn file trong `/srv/eventhub`, quyền `600`: `.env`, `.env.app`, `.env.postgres`, `.env.alloy`. Nội dung ở [Phụ lục B](#phụ-lục-b-biến-môi-trường).
 
-**App không được dùng user chủ bảng.** Image Postgres tạo `POSTGRES_USER` là **superuser**. Đã thử: user đó chạy được lệnh shell trên máy chủ DB và đọc được file bất kỳ. `ops/postgres/app-role.sql` tạo user thứ hai, `eventhub_app`, chỉ đọc ghi dữ liệu. Bản thử cho thấy user này đi được trọn luồng mua vé, còn `ALTER TABLE`, `COPY ... TO PROGRAM` và `pg_read_file` đều bị từ chối. `DATABASE_URL` trong `.env.app` dùng `eventhub_app`; chỉ migration dùng user chủ bảng.
+**App không được dùng user chủ bảng.** Image Postgres tạo `POSTGRES_USER` là **superuser**. Đã thử: user đó chạy được lệnh shell trên máy chủ DB và đọc được file bất kỳ. `ops/postgres/app-role.sql` tạo user thứ hai, `eventhub_app`, chỉ đọc ghi dữ liệu. Bản thử cho thấy user này đi được trọn luồng mua vé, còn `ALTER TABLE`, `COPY ... TO PROGRAM` và `pg_read_file` đều bị từ chối. Nhật ký `admin_actions` thì user này chỉ thêm và đọc được, không sửa, không xoá. `DATABASE_URL` trong `.env.app` dùng `eventhub_app`; chỉ migration dùng user chủ bảng.
 
 Khởi động lần đầu, khi chưa có deploy tự động:
 
@@ -1778,6 +1778,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 | Quay lui về bản trước đó hai migration | 64 giây, DB giữ nguyên bản mới | 0 trên 3.874 |
 | Trở lại bản mới | 58 giây | 0 trên 3.550 |
 | Merge bản cố ý hỏng kèm một migration (PR #20) | Migration chạy, `api_a` mới không khởi động được, `deploy.sh` nhận ra sau 5 giây và đưa bản cũ trở lại; cả lần chạy hết 27 giây. Workflow đỏ, `production` bị bỏ qua, `/health/live` luôn trả mã cũ | 0 trên 4.302 |
+| Merge bản gỡ phần hỏng (PR #22) | Bản mới trả lời sau 4 phút 46 giây | 0 trên 4.837 |
 
 - Bản hỏng phải là bản **CI không thấy được**. CI có khởi động thử image, nên một dòng `raise RuntimeError` trơn sẽ bị chặn từ trước khi deploy.
 - Migration rỗng `f8754100da74` của lần thử đó phải giữ lại mãi, vì DB của staging đang ở đúng bản đó.
@@ -1797,6 +1798,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 Sửa so với bản mẫu, mỗi điểm có test trong `tests/test_deploy.py`:
 - **`--no-deps` khi chạy migration.** Không có nó, Compose dựng lại cả Postgres và Redis nếu cấu hình của chúng đã đổi. Đã gặp thật: Postgres khởi động lại giữa lúc có tải, 63 request lỗi 500. Vì vậy `deploy.sh` **không** áp dụng thay đổi của Postgres, Redis, cloudflared, Alloy: chạy tay `docker compose up -d <dịch vụ>` vào lúc vắng khách.
+- **Bản vá của image người khác làm.** nginx, Redis, cloudflared và Alloy ghim theo digest trong `compose.prod.yml`, nên không tự đổi, và cũng không tự được vá. Dependabot mở PR khi có bản mới; `scan.yml` quét mọi image vào sáng thứ Hai và gửi email khi có lỗi đã có bản vá. nginx theo mỗi lần deploy; phần còn lại làm tay, mỗi tháng một lần và mỗi khi `scan` đỏ, vào lúc vắng khách: `docker compose build --pull postgres`, rồi `docker compose up -d postgres redis cloudflared alloy docker_api`.
 - **Kiểm tra `/health/ready` sau khi thay mỗi bản API.** Healthcheck của Docker chỉ hỏi app còn sống không, nên sai mật khẩu DB thì cả hai bản đều bị thay.
 - **Chỉ deploy commit đã nằm trên `main`.**
 - **Danh sách bản API đọc từ `compose.prod.yml` của chính commit đang deploy** (23/12/2026). Trước đó nó nằm cứng trong script, nên quay lui về một commit có ít bản API hơn sẽ hỏng.
@@ -1952,10 +1954,18 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 | `SEPAY_API_TOKEN` | Tạo key mới, sửa `.env.app`, xoá key cũ | Không, nếu làm đúng thứ tự |
 | `SMTP_PASSWORD`, `S3_*`, `TURNSTILE_SECRET_KEY` | Như trên | Không |
 | Mật khẩu Postgres | `ALTER ROLE ... PASSWORD` cho từng user, sửa `.env` và `.env.app`, khởi động lại | Gián đoạn vài giây |
+| `REDIS_PASSWORD` | Xem dưới bảng | Lần bật đầu: hàng chờ trả 503 vài giây, lúc Redis khởi động lại |
 | `DEPLOY_SSH_KEY` | Thêm khoá mới, sửa trên GitHub, xoá khoá cũ | Không |
 | `PGBACKREST_REPO1_CIPHER_PASS` | **Không đổi.** Muốn đổi thì tạo kho sao lưu mới | Đổi trực tiếp là mất các bản cũ |
 
 Đổi tất cả mỗi 12 tháng, và đổi ngay khi có người rời dự án hoặc nghi bị lộ.
+
+**Mật khẩu Redis.** Làm lúc vắng khách, theo đúng thứ tự, để app luôn vào được Redis:
+
+1. Chỉ khi đổi mật khẩu đã có: cho Redis nhận cả hai, bằng `docker compose exec redis redis-cli ACL SETUSER default '><mật khẩu mới>'`.
+2. `.env.app`: `REDIS_URL=redis://default:<mật khẩu mới>@redis:6379/0`. Chạy `./ops/deploy.sh "$(cat .release)"`.
+3. `.env`: `REDIS_PASSWORD=<mật khẩu mới>`. Chạy `docker compose up -d redis`. Redis khởi động lại, đọc lại dữ liệu từ đĩa, và từ đây chỉ nhận mật khẩu mới.
+4. Kiểm tra: `/health/ready` trả `"redis":"ok"`, và `docker compose exec -e REDISCLI_AUTH= redis redis-cli dbsize` trả `NOAUTH`.
 
 **Kiểm tra.** Trên staging, đổi thử `SEPAY_API_TOKEN` và `SMTP_PASSWORD` theo bảng.
 
@@ -1970,7 +1980,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 ### Cổng 4
 
 - [ ] Staging chạy liên tục 7 ngày, không phải sửa tay.
-- [ ] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui. Tới 24/12/2026: 4 lần, đã có cả lần hỏng và lần quay lui ([4.6](#46-deploy-tự-động-và-quay-lui)).
+- [x] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui. Đủ 5 lần ngày 24/12/2026 ([4.6](#46-deploy-tự-động-và-quay-lui)).
 - [ ] Đã khôi phục dữ liệu thành công trên máy mới.
 
 ---
@@ -2107,6 +2117,8 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 
 2. API có `GET /metrics`, worker mở cổng 9100. Cả hai chỉ thấy được từ mạng nội bộ của cụm.
 3. Alloy ([C.7](#c7-alloy)) gom số liệu app, Postgres, Redis, máy chủ và log của mọi container, gửi về Grafana Cloud. Tạo user riêng cho việc giám sát: `CREATE ROLE monitor LOGIN PASSWORD '...'; GRANT pg_monitor TO monitor;`
+
+   Alloy **không** được cầm `docker.sock`, cũng không được thấy ổ đĩa của máy chủ: ai có `docker.sock` là có quyền root, dù mount `:ro`. Nó hỏi Docker qua dịch vụ `docker_api` ([`docker-api.conf`](../ops/alloy/docker-api.conf)), chỉ được danh sách container và log; câu trả lời có biến môi trường của container thì proxy tự thay bằng ba trường Alloy cần. Thử ngày 24/12/2026 với Alloy v1.23.0: log vẫn về đủ, cả sau khi container khởi động lại; lệnh tạo container, chạy lệnh, chép file ra đều bị 403. Dung lượng đĩa đọc qua một thư mục của repo, nên chỉ có số của ổ chứa repo.
 4. Ba bảng theo dõi:
    - **Sức khoẻ:** request mỗi giây, tỉ lệ 5xx, p50/p95/p99 theo `route`, CPU, RAM, đĩa, kết nối Postgres, RAM Redis.
    - **Đợt mở bán:** độ dài hàng chờ, số người được vào mỗi phút, lượt giữ và tỉ lệ `seat_unavailable`, đơn đang chờ tiền, số vé đã bán.
@@ -2623,15 +2635,15 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 - [ ] **Cổng mở:** `nmap -Pn -p- <IP>` chỉ thấy 22.
 - [ ] **TLS:** https://www.ssllabs.com/ssltest đạt A trở lên.
 - [x] **Thư viện:** `uv audit --no-dev --preview-features audit-command` không có lỗ hổng (ngày 13/12/2026: 73 gói, sạch; ngày 21/12/2026: 80 gói, sạch). CI chạy lệnh này ở mỗi lần push.
-- [ ] **Image:** `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:<digest> image --severity HIGH,CRITICAL --ignore-unfixed <image>` không có gì, với cả sáu image trong `compose.prod.yml`. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
+- [ ] **Image:** workflow `scan` ([`scan.yml`](../.github/workflows/scan.yml)) xanh ngay trước khi mở bán: Trivy không thấy lỗi HIGH, CRITICAL nào đã có bản vá, với cả sáu image trong `compose.prod.yml`. Workflow tự chạy sáng thứ Hai. Ngoại lệ nằm trong `.trivyignore.yaml`, mỗi dòng có hạn. Đừng dùng các bản `0.69.4` tới `0.69.6`, chúng nằm trong vụ tấn công tháng 3/2026.
   - **21/12/2026, máy dev.** Trivy 0.77.0 (`sha256:6c905f47…7f54a36`, cùng digest ở Docker Hub và GHCR), quét file của `docker save` bằng `--input` thay vì cho Trivy mở `docker.sock`. Image app và Postgres build từ HEAD, trên base image mới nhất (19/12).
     - App: 5 lỗi, đều ở bản pip có sẵn trong base image (`pip/_vendor`: urllib3 2.7.0, msgpack 1.1.2, setuptools 70.3.0). `.venv` của app sạch, khớp `uv audit`. Đã gỡ pip khỏi image chạy: còn 0. Image vẫn qua hai bước kiểm tra của CI.
     - nginx: bản alpine có 9 lỗi ở busybox, bản Debian `nginx:1.30` không có lỗi nào, cùng nginx 1.30.9 và cùng module. Đã đổi sang bản Debian, cả trong CI; bước kiểm tra nginx của CI cho kết quả như cũ.
     - cloudflared: 9 lỗi ở 2026.12.0, 0 ở 2026.12.2. alloy: 10 lỗi ở v1.22.1, 3 ở v1.23.0; `alloy validate` với cấu hình của mình đạt. redis 8: 0.
     - Postgres: base image mới đã sửa hết lỗi ở gói Debian. Còn 30, đều là thư viện chuẩn Go trong `gosu` (bản mới nhất, 1.20, vẫn build bằng Go 1.24.6). `govulncheck -mode=binary` với gosu: 0 lỗi nằm trên đường code gosu gọi tới. Coi là ngoại lệ: quét image Postgres với `--skip-files usr/local/bin/gosu`, rồi chạy govulncheck cho gosu.
     - Còn lại, chờ upstream: alloy v1.23.0 có `golang.org/x/net` 0.63.0 (CVE-2026-97044, tốn CPU khi xử lý tên miền; govulncheck xác nhận alloy có gọi tới), và `login`, `passwd` của Ubuntu (CVE-2026-150246). Rủi ro thấp: alloy không nhận kết nối từ ngoài, chỉ gọi tới các địa chỉ trong cấu hình. Dependabot đề xuất bản mới mỗi tuần.
-    - Quét lại trước khi mở bán: base image đổi mỗi tuần.
-- [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài.
+    - Quét lại ngày 24/12/2026: app, nginx, redis, cloudflared 0; alloy vẫn ba lỗi trên.
+- [x] **Bí mật trong git:** lệnh gitleaks ở [0.3](#03-nơi-cất-bí-mật) (ngày 13/12/2026: 34 commit, sạch). Ngày 21/12/2026, 142 commit: một phát hiện, là secret mẫu công khai trong tài liệu Svix mà `tests/test_mailer.py` dùng để kiểm hàm xác minh webhook, không phải khoá thật. Fingerprint của nó nằm trong `.gitleaksignore`, quét lại thì sạch. Chạy image với `--network none` để công cụ không gửi được gì ra ngoài. Từ 24/12/2026 CI quét lại toàn bộ lịch sử ở mỗi lần push.
 - [ ] **Quyền DB:** app không đổi được cấu trúc bảng, không chạy được lệnh trên máy chủ ([4.2](#42-compose-cho-production)).
 - [x] **Xem dữ liệu của người khác:** với mỗi endpoint có `{id}`, có một test gọi bằng tài khoản khác và nhận 404 hoặc 403. Liệt kê từng endpoint và tên test vào một bảng; dòng nào trống thì viết thêm test. **Đã làm ngày 21/12/2026:** bảng là `ROUTES` trong `tests/test_access.py`, đủ 45 endpoint. Mỗi endpoint được gọi bằng organizer khác, khách khác, nhân viên soát vé, và cả organizer của show với những thứ của khách và của admin, luôn kèm body hợp lệ để lỗi 422 không che mất kiểm tra quyền (`test_no_one_reaches_what_is_not_theirs`). `test_every_endpoint_with_an_id_has_a_row` làm CI hỏng khi có endpoint mới mà chưa có dòng. Đã thử ngược: bỏ kiểm tra chủ sự kiện, chủ hold, chủ đơn hoặc quyền admin thì test hỏng. Token hàng chờ có hai lớp bảo vệ, chỉ bỏ cả hai thì mới lộ.
 - [x] **Token:** token hết hạn, token sửa một ký tự, token `alg: none`, token hàng chờ dùng làm token đăng nhập đều nhận 401. `test_forged_expired_and_borrowed_tokens_do_not_sign_in` thử thêm token ký bằng khoá khác và token xác minh email. Đã thử ngược: bỏ kiểm tra hạn, hoặc bỏ kiểm tra chữ ký, thì test hỏng.
@@ -2902,6 +2914,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `TAG` | `unused`. `deploy.sh` ghi đè bằng mã commit |
 | `TUNNEL_TOKEN` | 🔑 Cloudflare Tunnel |
 | `MIGRATE_DATABASE_URL` | 🔑 `postgresql+asyncpg://eventhub:...@postgres:5432/eventhub`. User **chủ bảng**, chỉ dùng cho migration |
+| `REDIS_PASSWORD` | 🔑 `openssl rand -hex 32`. Trống thì Redis không có mật khẩu. Bật trên máy đang chạy: [4.9](#49-xoay-khoá) |
 | `PG_SHARED_BUFFERS`, `PG_CACHE_SIZE` | 25% và 60% RAM: `2GB` và `5GB` cho máy 8 GB |
 
 ### `.env.app`: API và worker
@@ -2909,7 +2922,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | Biến | Bắt buộc ở production | Từ bước | Ghi chú |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | ✅ | | 🔑 User `eventhub_app`, **không phải** chủ bảng ([4.2](#42-compose-cho-production)) |
-| `REDIS_URL` | ✅ | | `redis://redis:6379/0` |
+| `REDIS_URL` | ✅ | | 🔑 `redis://default:<REDIS_PASSWORD>@redis:6379/0`. Phải có chữ `default`: dạng này chạy được cả khi Redis chưa bật mật khẩu |
 | `DB_POOL_SIZE` | | 1.7 | Mặc định 15 mỗi process |
 | `JWT_SECRET` | ✅ | | 🔑 `openssl rand -hex 32` |
 | `JWT_EXPIRES_SECONDS` | | 3.5 | `604800` (7 ngày) |
@@ -2955,6 +2968,7 @@ Thiếu một biến ✅ thì app không khởi động, trừ sáu biến có s
 | `GRAFANA_LOGS_URL`, `GRAFANA_LOGS_USER` | Từ trang Loki |
 | `GRAFANA_TOKEN` | 🔑 Quyền ghi metrics và logs |
 | `POSTGRES_MONITOR_URL` | 🔑 `postgresql://monitor:...@postgres:5432/eventhub?sslmode=disable` |
+| `REDIS_PASSWORD` | 🔑 Cùng giá trị trong `.env` |
 
 ## Phụ lục C: File cấu hình đầy đủ
 
@@ -3197,7 +3211,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 
 - Toàn bộ sửa đổi của giai đoạn 1 (trừ 1.12 và `GET /admin/actions` ở 1.8), cùng 3.5 (trừ thời hạn token riêng cho nhân viên), 3.7, phần CORS của 3.10, phần header của 4.5, 5.1, 5.2 và 6.3: **105 test đạt**, gồm 77 test có sẵn, trong đó vài test được sửa theo giao diện mới. `alembic check` không lệch.
 - Các test mới về mailer, worker, đăng nhập, dữ liệu xấu, quá tải, health và khoá sự kiện đã được chạy riêng trên code gốc, và trượt đúng như mong muốn.
-- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026). Workflow deploy vào staging từ GitHub, bốn lần (24/12/2026).
+- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026). Workflow deploy vào staging từ GitHub, năm lần (24/12/2026).
 - k6: 100 và 1.000 khách trọn luồng; 6.000 và 14.000 lượt poll mỗi giây.
 - pgBackRest 2.60.1: sao lưu và khôi phục theo thời điểm, với một máy chủ tương thích S3 cục bộ.
 - PgBouncer 1.26.1 chế độ `transaction`: cả bộ test đạt, không sửa app.

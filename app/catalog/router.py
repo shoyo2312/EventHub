@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import (
     Text,
@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
 
 from app.auth.security import get_optional_user, oauth2_scheme, require_role
 from app.config import LOCAL_TZ, settings
@@ -55,7 +56,7 @@ from app.models import (
     Venue,
 )
 from app.queue.router import queue_joined
-from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
+from app.schemas import LocalDatetime, Page, PersonName, decode_cursor, encode_cursor
 from app.storage import delete_public, save_public
 from app.ticketing.router import (
     RESEND_WINDOW,
@@ -234,7 +235,7 @@ class SeatIdsIn(BaseModel):
 class InvitationIn(BaseModel):
     seat_id: uuid.UUID
     email: EmailStr
-    full_name: str = Field(min_length=1, max_length=200)
+    full_name: PersonName
 
 
 class InvitationOut(TicketOut):
@@ -730,10 +731,36 @@ def _image_ext(data: bytes) -> str | None:
     return None
 
 
-@router.post("/events/{event_id}/poster")
+async def _sent_image(request: Request) -> tuple[bytes, str]:
+    """The image sent as `file`, and its extension. For an endpoint that has checked who is asking:
+    declared as a File() parameter, FastAPI would store the whole body before the token is even
+    looked at, and /tmp is memory (compose.prod.yml). Document the body with IMAGE_BODY."""
+    async with request.form() as form:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise validation_error(
+                "Send the image as `file`.", [{"loc": ["body", "file"], "message": "not a file"}]
+            )
+        data = await file.read(MAX_POSTER_BYTES + 1)
+    if len(data) > MAX_POSTER_BYTES:
+        raise AppError(422, "FILE_TOO_LARGE", "Poster must be 5 MB or smaller.")
+    ext = _image_ext(data)
+    if ext is None:
+        raise AppError(422, "UNSUPPORTED_FILE", "Poster must be a JPEG, PNG or WebP image.")
+    return data, ext
+
+
+_FILE = {"type": "string", "format": "binary"}
+_FORM = {"type": "object", "required": ["file"], "properties": {"file": _FILE}}
+IMAGE_BODY = {
+    "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": _FORM}}}
+}
+
+
+@router.post("/events/{event_id}/poster", openapi_extra=IMAGE_BODY)
 async def upload_poster(
     event_id: uuid.UUID,
-    file: UploadFile = File(),
+    request: Request,
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -743,12 +770,7 @@ async def upload_poster(
         raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
     old_url = event.poster_url
     await session.commit()  # no connection is held while the file goes over the network
-    data = await file.read(MAX_POSTER_BYTES + 1)
-    if len(data) > MAX_POSTER_BYTES:
-        raise AppError(422, "FILE_TOO_LARGE", "Poster must be 5 MB or smaller.")
-    ext = _image_ext(data)
-    if ext is None:
-        raise AppError(422, "UNSUPPORTED_FILE", "Poster must be a JPEG, PNG or WebP image.")
+    data, ext = await _sent_image(request)
     url = await save_public(f"posters/{event_id}-{uuid.uuid4().hex}.{ext}", data, POSTER_TYPES[ext])
     # Checked again as it is written: the event may have been submitted while the file was
     # stored. Not a lock, so none is held while storing it.

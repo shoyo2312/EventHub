@@ -42,7 +42,7 @@ async def ask(client, headers, email=NEW, password=PASSWORD):
 async def link_sent_to(mailbox, address=NEW) -> str:
     """The token in the last link mailed to `address`."""
     await worker.send_emails()
-    prefix = re.escape(f"{settings.frontend_url}/change-email?token=")
+    prefix = re.escape(f"{settings.frontend_url}/change-email#token=")
     return [re.search(prefix + r"([\w.-]+)", text)[1] for to, text in mailbox if to == address][-1]
 
 

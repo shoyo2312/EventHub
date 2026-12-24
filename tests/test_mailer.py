@@ -194,6 +194,7 @@ async def test_no_email_is_sent_inside_a_transaction(client, make_user, publishe
         "EmailChangeRequested": who
         | {"old": user.email, "new": "new@example.com", "asked": now.timestamp()},
         "EmailChanged": who | {"old": "old@example.com"},
+        "PasswordChanged": who | {"email": user.email},
     }
     async with SessionLocal() as session:
         await session.execute(update(User).values(email_verified_at=None))

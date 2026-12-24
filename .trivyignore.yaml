@@ -1,0 +1,10 @@
+# Vulnerabilities the weekly scan (.github/workflows/scan.yml) may pass over, until the date given.
+# gosu in the Postgres image is skipped there: govulncheck finds none in the code it calls (roadmap 7.3).
+vulnerabilities:
+  - id: CVE-2026-97044
+    paths: [usr/bin/alloy]
+    expired_at: 2027-02-28
+    statement: Alloy 1.23.0 is the newest, and takes no connection from outside.
+  - id: CVE-2026-150246
+    expired_at: 2027-02-28
+    statement: login and passwd in Alloy's Ubuntu. Nobody logs in there.

@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "ops/deploy.sh"
@@ -144,6 +145,40 @@ def test_every_copy_of_the_api_gets_customers_and_is_watched():
     )
     assert copies("ops/nginx/nginx.conf", r"^ +server (api_[a-z]+):8000 .* backup;") == api
     assert copies("ops/alloy/config.alloy", r'"(api_[a-z]+):8000"') == api
+
+
+def test_no_service_can_take_over_the_server():
+    """docker.sock is root on the server, mounted :ro or not, and / holds every .env file."""
+    services = yaml.safe_load((ROOT / "compose.prod.yml").read_text())["services"]
+    mounts = {
+        (name, volume.split(":")[0])
+        for name, service in services.items()
+        for volume in service.get("volumes", [])
+    }
+    assert {name for name, path in mounts if "docker.sock" in path} == {"docker_api"}
+    assert not [name for name, path in mounts if path in ("/", "/etc", "/root", "/home", "/srv")]
+    for name, service in services.items():
+        assert service["cap_drop"] == ["ALL"], name
+        assert service["security_opt"] == ["no-new-privileges:true"], name
+        assert "privileged" not in service and "ports" not in service, name
+
+
+def test_the_stack_starts_on_a_server_that_misses_a_new_setting():
+    """Compose refuses every command, a deploy too, while one `${NAME:?}` has no value. A setting
+    added later must have a default until every server has it."""
+    compose = (ROOT / "compose.prod.yml").read_text()
+    needed = {"IMAGE_OWNER", "TAG", "TUNNEL_TOKEN", "MIGRATE_DATABASE_URL"}
+    assert set(re.findall(r"\$\{(\w+):\?\}", compose)) == needed
+    assert "--requirepass" in compose and "${REDIS_PASSWORD:-}" in compose
+
+
+def test_images_of_others_are_pinned_by_digest():
+    """A tag can be moved to other content. Ours are built from this repository."""
+    services = yaml.safe_load((ROOT / "compose.prod.yml").read_text())["services"]
+    images = {name: service["image"] for name, service in services.items()}
+    loose = {n for n, i in images.items() if not re.fullmatch(r"\S+:\S+@sha256:[0-9a-f]{64}", i)}
+    ours = {n for n, i in images.items() if i.startswith(("ghcr.io/${IMAGE_OWNER", "eventhub-"))}
+    assert loose == ours, loose ^ ours
 
 
 def test_a_copy_of_the_api_may_open_more_files_than_docker_allows_by_default():
