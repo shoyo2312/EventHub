@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "ops/deploy.sh"
-API = {"old": ["api_a", "api_b"], "new": ["api_a", "api_b", "api_c"]}
+SERVICES = {"old": ["api_a", "api_b"], "new": ["api_a", "api_b", "api_c", "web"]}
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     **{f"GIT_{who}_{what}": "t@t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
@@ -19,7 +19,7 @@ GIT_ENV = {
 
 class Server:
     """A server whose origin has two commits on main, and one on a branch nobody merged. The new
-    commit runs one more copy of the API than the old one."""
+    commit runs one more copy of the API than the old one, and the website."""
 
     def __init__(self, tmp: Path):
         self.calls, self.repo, bin_ = tmp / "calls", tmp / "srv", tmp / "bin"
@@ -39,10 +39,10 @@ class Server:
         (origin / "ops/deploy.sh").write_text(SCRIPT.read_text())
         (origin / "ops/deploy.sh").chmod(0o755)
         self.git("init", "-q", "-b", "main", cwd=origin)
-        self.old = self.commit(origin, API["old"])
-        self.new = self.commit(origin, API["new"])
+        self.old = self.commit(origin, SERVICES["old"])
+        self.new = self.commit(origin, SERVICES["new"])
         self.git("checkout", "-q", "-b", "unreviewed", cwd=origin)
-        self.unreviewed = self.commit(origin, API["new"])
+        self.unreviewed = self.commit(origin, SERVICES["new"])
         self.git("clone", "-q", str(origin), str(self.repo), cwd=tmp)
 
     def git(self, *args, cwd):
@@ -72,7 +72,7 @@ class Server:
     def steps(self):
         """What was migrated and which containers were replaced, in order."""
         found = re.findall(
-            r"^(\w+) compose (?:up|run|exec) .*?(migrate|api_[a-z]|worker|reload)$",
+            r"^(\w+) compose (?:up|run|exec) .*?(migrate|api_[a-z]|web|worker|reload)$",
             self.calls.read_text(),
             re.M,
         )
@@ -90,7 +90,7 @@ def server(tmp_path):
 
 
 def replaced(tag):
-    return [f"{tag} {what}" for what in (*API[tag], "worker", "reload")]
+    return [f"{tag} {what}" for what in (*SERVICES[tag], "worker", "reload")]
 
 
 def test_migrates_then_replaces_one_container_at_a_time(server):
@@ -102,7 +102,16 @@ def test_migrates_then_replaces_one_container_at_a_time(server):
 
 
 @pytest.mark.parametrize(
-    "broken", ["pull", "run .* migrate", "up .* api_a", "exec .*api_a", "up .* worker", "reload"]
+    "broken",
+    [
+        "pull",
+        "run .* migrate",
+        "up .* api_a",
+        "exec .*api_a",
+        "up .* web",
+        "up .* worker",
+        "reload",
+    ],
 )
 def test_a_release_that_fails_is_replaced_by_the_previous_one(server, broken):
     server.deploy(server.old)
@@ -128,7 +137,7 @@ def test_never_touches_the_database_or_redis(server):
     """Compose restarts whatever a command depends on if its settings changed, under load."""
     server.deploy(server.new)
     starting = re.findall(r"^\w+ compose (?:up|run) .*$", server.calls.read_text(), re.M)
-    assert len(starting) == 6
+    assert len(starting) == 7
     assert all("--no-deps" in command for command in starting), starting
 
 
@@ -215,7 +224,14 @@ def test_cleaning_up_touches_only_eventhub_images(server):
     [prune] = [line for line in server.calls.read_text().splitlines() if "prune" in line]
     title = re.search(r"label=(\S+)", prune)
     assert title, "would delete the unused images of everything else on the server"
-    assert f"LABEL {title[1]}\n" in (ROOT / "Dockerfile").read_text()
+    for dockerfile in ("Dockerfile", "web/Dockerfile"):
+        assert f"LABEL {title[1]}\n" in (ROOT / dockerfile).read_text()
+
+
+def test_the_website_runs_on_the_nginx_that_is_scanned_and_pinned():
+    pinned = r"nginx:\S+@sha256:[0-9a-f]{64}"
+    [image] = re.findall(rf"^FROM ({pinned})$", (ROOT / "web/Dockerfile").read_text(), re.M)
+    assert image in (ROOT / "compose.prod.yml").read_text()
 
 
 def test_the_public_log_of_a_deploy_does_not_name_the_server():

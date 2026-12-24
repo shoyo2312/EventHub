@@ -1,0 +1,10 @@
+*
+!index.html
+!nginx.conf
+!package.json
+!package-lock.json
+!public
+!src
+!templates
+!tsconfig.json
+!vite.config.ts

@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     jwt_expires_seconds: int = 7 * 86400  # customers: long enough to queue and pay (#22)
     jwt_staff_expires_seconds: int = 12 * 3600  # organizers and admins hold more power
 
-    # The customer website (a separate repo). Every link in an email starts here.
+    # The website (web/). Every link in an email starts here.
     frontend_url: str = "http://localhost:3000"
     # Posters: S3 API. MinIO from docker-compose.yml in dev, Cloudflare R2 in production.
     s3_endpoint_url: str = ""
@@ -52,6 +52,9 @@ class Settings(BaseSettings):
 
     # Cloudflare Turnstile (app/captcha.py). Empty: registering needs no CAPTCHA, dev only.
     turnstile_secret_key: str = ""
+    # Its public half, which the website shows the CAPTCHA with. Not in the list below, so that a
+    # server without it still starts; but nobody can register there from the website.
+    turnstile_site_key: str = ""
 
     # The terms and privacy policy the website shows now. Change it together with their text:
     # every customer is then asked to accept again (roadmap 3.6).
