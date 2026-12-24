@@ -1,10 +1,17 @@
 import { expect, test as base, type Page } from '@playwright/test'
 
-/** Every test also fails when a page does what the content policy forbids, or leaves an error uncaught. */
-export const test = base.extend<{ clean: void }>({
+/**
+ * Every test also fails when a page does what the content policy forbids, leaves an error uncaught,
+ * or tells the server that it broke. `breaks` is for the test in which it should.
+ */
+export const test = base.extend<{ breaks: boolean; clean: void }>({
+  breaks: [false, { option: true }],
   clean: [
-    async ({ context }, use) => {
+    async ({ context, breaks }, use) => {
       const problems: string[] = []
+      context.on('request', (r) => {
+        if (!breaks && r.url().endsWith('/page-errors')) problems.push(r.postData()!)
+      })
       context.on('weberror', (e) => problems.push(String(e.error())))
       context.on('console', (m) => {
         if (/Content Security Policy|Permissions policy/i.test(m.text())) problems.push(m.text())
