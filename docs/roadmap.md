@@ -182,7 +182,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [4.3](#43-nginx) nginx 🔴 🧪 · đường dẫn nội bộ, 413, gzip và IP thật của điện thoại dùng 4G đều đúng ở staging
 - [x] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · cả sáu bước đều chạy đúng ở staging
 - [x] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · chạy đúng ở staging: 716 lượt xem một trang trong 8 giây, 5 request tới máy chủ
-- [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
+- [x] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · merge vào `main` thì staging chạy bản mới sau gần 5 phút, 0 request lỗi; bản cố ý hỏng tự về bản cũ; quay lui mất khoảng một phút; `production` đã có người duyệt, còn chờ máy chủ và secret
 - [x] [4.7](#47-migration-không-gây-gián-đoạn) Migration không gây gián đoạn 🔴 · quy tắc ở `data-model.md` mục 8, mọi migration bỏ cuộc sau 3 giây chờ khoá, đã thử trên máy dev; thêm index ở staging trong lúc k6 chạy: p95 không đổi
 - [ ] [4.8](#48-sao-lưu-và-khôi-phục) Sao lưu và khôi phục 🔴 🧪 · đã diễn tập trên máy dev bằng file trong repo, với MinIO thay R2: sao lưu, xoá vé, khôi phục theo thời điểm, khớp số; staging sao lưu lên R2 mỗi đêm, đã xoá vé rồi khôi phục từ R2: khớp số, RTO 86 giây; còn dựng lại trên một VPS mới
 - [x] [4.9](#49-xoay-khoá) Xoay khoá 🔴 · đã đổi khoá SePay và Resend ở staging trong chưa tới 10 phút, không gián đoạn
@@ -1760,18 +1760,33 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 **Luồng hoạt động:** merge vào `main` → CI → build image gắn mã commit → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 
-**Quay lui:** Actions → deploy → Run workflow → điền mã commit cũ. Không build lại, nên mất dưới một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
+**Quay lui:** Actions → deploy → Run workflow → điền mã commit cũ. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
 
 **Kiểm tra trên staging.**
-- [ ] Merge một thay đổi nhỏ: từ lúc merge tới lúc staging chạy bản mới dưới 10 phút, đúng mục tiêu trong `requirements.md`.
-- [ ] Chạy k6 nhẹ (50 request mỗi giây) trong lúc deploy: 0 lỗi.
-- [ ] Merge một bản cố ý hỏng (`raise RuntimeError` trong `app/main.py`) **kèm một migration**: workflow đỏ, `/health/live` vẫn trả mã **cũ**, API vẫn chạy.
-- [ ] Quay lui bằng tay về bản trước, khi giữa hai bản có một migration: thành công.
-- [ ] `ssh -i deploy_staging deploy@<IP> 'cat /etc/passwd'`: chỉ nhận được dòng hướng dẫn cách dùng.
+- [x] Merge một thay đổi nhỏ: từ lúc merge tới lúc staging chạy bản mới dưới 10 phút, đúng mục tiêu trong `requirements.md`.
+- [x] Chạy k6 nhẹ (50 request mỗi giây) trong lúc deploy: 0 lỗi.
+- [x] Merge một bản cố ý hỏng (`raise RuntimeError` trong `app/main.py`, chỉ khi `SENTRY_ENVIRONMENT` là `staging`) **kèm một migration**: workflow đỏ, `/health/live` vẫn trả mã **cũ**, API vẫn chạy.
+- [x] Quay lui bằng tay về bản trước, khi giữa hai bản có một migration: thành công.
+- [x] `ssh -i deploy_staging deploy@<IP> 'cat /etc/passwd'`: chỉ nhận được dòng hướng dẫn cách dùng.
 
 **Đạt khi** cả năm mục đúng.
 
-**Kết quả (19/12/2026).** Script và hai workflow đã nằm trong repo. Đã thử trên máy dev bằng một máy chủ thu nhỏ: SSH thật với khoá chỉ chạy được một lệnh, registry riêng, trọn cụm `compose.prod.yml`, tải 50 request mỗi giây (cả đọc lẫn ghi) trong lúc deploy:
+**Kết quả trên staging (24/12/2026).** Cả năm mục đúng. Trong mỗi lần deploy, k6 gửi 50 request mỗi giây (xem trang, giữ ghế, trả ghế). Sau mỗi lần, `check.sql` đều bằng 0 và không container nào tự khởi động lại.
+
+| Lần deploy | Diễn biến | Request lỗi |
+| --- | --- | --- |
+| Merge một thay đổi (PR #19) | Bản mới trả lời sau 4 phút 47 giây kể từ lúc merge: CI gần 4 phút, build 30 giây, `deploy.sh` 43 giây | 0 trên 4.748 |
+| Quay lui về bản trước đó hai migration | 64 giây, DB giữ nguyên bản mới | 0 trên 3.874 |
+| Trở lại bản mới | 58 giây | 0 trên 3.550 |
+| Merge bản cố ý hỏng kèm một migration (PR #20) | Migration chạy, `api_a` mới không khởi động được, `deploy.sh` nhận ra sau 5 giây và đưa bản cũ trở lại; cả lần chạy hết 27 giây. Workflow đỏ, `production` bị bỏ qua, `/health/live` luôn trả mã cũ | 0 trên 4.302 |
+| Merge bản gỡ phần hỏng (PR #22) | Bản mới trả lời sau 4 phút 46 giây | 0 trên 4.837 |
+
+- Bản hỏng phải là bản **CI không thấy được**. CI có khởi động thử image, nên một dòng `raise RuntimeError` trơn sẽ bị chặn từ trước khi deploy.
+- Migration rỗng `f8754100da74` của lần thử đó phải giữ lại mãi, vì DB của staging đang ở đúng bản đó.
+- Với khoá của GitHub, mọi lệnh khác (đọc file, mở shell, thêm `; id` sau mã commit) chỉ nhận dòng hướng dẫn cách dùng; mở đường hầm và chép file đều bị từ chối.
+- Log công khai của workflow không có tên hay địa chỉ của máy chủ, kể cả khi deploy hỏng.
+
+**Kết quả trên máy dev (19/12/2026).** Script và hai workflow đã nằm trong repo. Đã thử trên máy dev bằng một máy chủ thu nhỏ: SSH thật với khoá chỉ chạy được một lệnh, registry riêng, trọn cụm `compose.prod.yml`, tải 50 request mỗi giây (cả đọc lẫn ghi) trong lúc deploy:
 
 | Tình huống | Kết quả |
 | --- | --- |
@@ -1794,7 +1809,7 @@ Hai điều cần nhớ:
 - **Đừng `git revert` một commit có migration theo cách xoá luôn file migration.** DB đã ở bản mới, Alembic báo `Can't locate revision` và mọi lần deploy sau đều hỏng (hệ thống vẫn chạy bản cũ). Giữ file migration, chỉ sửa code.
 - Bản nào đổi image hoặc cấu hình container của nginx thì khách mất kết nối khoảng một giây lúc nginx được dựng lại.
 
-Staging chạy trên máy ở nhà thì GitHub Actions không SSH thẳng vào được. Lúc đầu chạy tay `ops/deploy.sh <mã commit>` trên máy đó; muốn tự động thì cho SSH đi qua Cloudflare Tunnel, hoặc qua Tailscale mà máy đã có. Phần này chưa làm.
+Từ 24/12/2026 staging tự deploy qua Tailscale. Chạy tay vẫn được khi GitHub hoặc Tailscale hỏng: `./ops/deploy.sh <mã commit>` trên máy đó, bằng user `deploy`.
 
 **Staging (21/12/2026).** Đã chạy tay `./ops/deploy.sh <mã commit>` bằng user `deploy`: deploy commit merge của PR #10, rồi chạy lại vài lần với chính commit đang chạy để nạp `.env.app` mới. Lần nào cũng thay lần lượt `api_a`, `api_b`, `worker` và in `deployed`.
 - Đổi `.env.app` thì chạy lại `deploy.sh` với commit trong `.release`: Compose thấy cấu hình đổi và dựng lại từng bản một, không chạy migration.
@@ -1966,7 +1981,7 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 ### Cổng 4
 
 - [ ] Staging chạy liên tục 7 ngày, không phải sửa tay.
-- [ ] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui.
+- [x] Đã deploy ít nhất 5 lần bằng GitHub Actions, trong đó có một lần hỏng có chủ ý và một lần quay lui. Đủ 5 lần ngày 24/12/2026 ([4.6](#46-deploy-tự-động-và-quay-lui)).
 - [ ] Đã khôi phục dữ liệu thành công trên máy mới.
 
 ---
@@ -3198,7 +3213,7 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 
 - Toàn bộ sửa đổi của giai đoạn 1 (trừ 1.12 và `GET /admin/actions` ở 1.8), cùng 3.5 (trừ thời hạn token riêng cho nhân viên), 3.7, phần CORS của 3.10, phần header của 4.5, 5.1, 5.2 và 6.3: **105 test đạt**, gồm 77 test có sẵn, trong đó vài test được sửa theo giao diện mới. `alembic check` không lệch.
 - Các test mới về mailer, worker, đăng nhập, dữ liệu xấu, quá tải, health và khoá sự kiện đã được chạy riêng trên code gốc, và trượt đúng như mong muốn.
-- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026).
+- Image Docker, nginx, hai bản API, worker, Postgres, Redis chạy cùng nhau. Thay từng bản dưới tải; bản hỏng tự quay lui. `deploy.sh` chạy qua SSH thật với `compose.prod.yml`, sáu tình huống ở [4.6](#46-deploy-tự-động-và-quay-lui) (19/12/2026). Workflow deploy vào staging từ GitHub, năm lần (24/12/2026).
 - k6: 100 và 1.000 khách trọn luồng; 6.000 và 14.000 lượt poll mỗi giây.
 - pgBackRest 2.60.1: sao lưu và khôi phục theo thời điểm, với một máy chủ tương thích S3 cục bộ.
 - PgBouncer 1.26.1 chế độ `transaction`: cả bộ test đạt, không sửa app.
@@ -3210,7 +3225,6 @@ Trong một bản clone tạm, trên MacBook M4 Pro, Docker 29.1:
 
 - Mã tham chiếu ngân hàng có giống nhau giữa webhook và API của SePay hay không. **Quan trọng nhất**, xem [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật).
 - Alloy gửi số liệu và log thật lên Grafana Cloud ([5.4](#54-số-liệu-và-bảng-theo-dõi)).
-- Workflow deploy vào máy chủ qua SSH ([4.6](#46-deploy-tự-động-và-quay-lui)). CI và phần build image đã chạy thật trên GitHub.
 - Mọi bước không có ký hiệu 🧪.
 
 ### Nguồn
