@@ -163,6 +163,15 @@ def test_no_service_can_take_over_the_server():
         assert "privileged" not in service and "ports" not in service, name
 
 
+def test_the_stack_starts_on_a_server_that_misses_a_new_setting():
+    """Compose refuses every command, a deploy too, while one `${NAME:?}` has no value. A setting
+    added later must have a default until every server has it."""
+    compose = (ROOT / "compose.prod.yml").read_text()
+    needed = {"IMAGE_OWNER", "TAG", "TUNNEL_TOKEN", "MIGRATE_DATABASE_URL"}
+    assert set(re.findall(r"\$\{(\w+):\?\}", compose)) == needed
+    assert "--requirepass" in compose and "${REDIS_PASSWORD:-}" in compose
+
+
 def test_images_of_others_are_pinned_by_digest():
     """A tag can be moved to other content. Ours are built from this repository."""
     services = yaml.safe_load((ROOT / "compose.prod.yml").read_text())["services"]

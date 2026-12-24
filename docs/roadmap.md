@@ -1498,7 +1498,7 @@ ufw default deny incoming && ufw limit 22/tcp && ufw enable
 
 Tạo bốn file trong `/srv/eventhub`, quyền `600`: `.env`, `.env.app`, `.env.postgres`, `.env.alloy`. Nội dung ở [Phụ lục B](#phụ-lục-b-biến-môi-trường).
 
-**App không được dùng user chủ bảng.** Image Postgres tạo `POSTGRES_USER` là **superuser**. Đã thử: user đó chạy được lệnh shell trên máy chủ DB và đọc được file bất kỳ. `ops/postgres/app-role.sql` tạo user thứ hai, `eventhub_app`, chỉ đọc ghi dữ liệu. Bản thử cho thấy user này đi được trọn luồng mua vé, còn `ALTER TABLE`, `COPY ... TO PROGRAM` và `pg_read_file` đều bị từ chối. `DATABASE_URL` trong `.env.app` dùng `eventhub_app`; chỉ migration dùng user chủ bảng.
+**App không được dùng user chủ bảng.** Image Postgres tạo `POSTGRES_USER` là **superuser**. Đã thử: user đó chạy được lệnh shell trên máy chủ DB và đọc được file bất kỳ. `ops/postgres/app-role.sql` tạo user thứ hai, `eventhub_app`, chỉ đọc ghi dữ liệu. Bản thử cho thấy user này đi được trọn luồng mua vé, còn `ALTER TABLE`, `COPY ... TO PROGRAM` và `pg_read_file` đều bị từ chối. Nhật ký `admin_actions` thì user này chỉ thêm và đọc được, không sửa, không xoá. `DATABASE_URL` trong `.env.app` dùng `eventhub_app`; chỉ migration dùng user chủ bảng.
 
 Khởi động lần đầu, khi chưa có deploy tự động:
 
@@ -1939,10 +1939,18 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 | `SEPAY_API_TOKEN` | Tạo key mới, sửa `.env.app`, xoá key cũ | Không, nếu làm đúng thứ tự |
 | `SMTP_PASSWORD`, `S3_*`, `TURNSTILE_SECRET_KEY` | Như trên | Không |
 | Mật khẩu Postgres | `ALTER ROLE ... PASSWORD` cho từng user, sửa `.env` và `.env.app`, khởi động lại | Gián đoạn vài giây |
+| `REDIS_PASSWORD` | Xem dưới bảng | Lần bật đầu: hàng chờ trả 503 vài giây, lúc Redis khởi động lại |
 | `DEPLOY_SSH_KEY` | Thêm khoá mới, sửa trên GitHub, xoá khoá cũ | Không |
 | `PGBACKREST_REPO1_CIPHER_PASS` | **Không đổi.** Muốn đổi thì tạo kho sao lưu mới | Đổi trực tiếp là mất các bản cũ |
 
 Đổi tất cả mỗi 12 tháng, và đổi ngay khi có người rời dự án hoặc nghi bị lộ.
+
+**Mật khẩu Redis.** Làm lúc vắng khách, theo đúng thứ tự, để app luôn vào được Redis:
+
+1. Chỉ khi đổi mật khẩu đã có: cho Redis nhận cả hai, bằng `docker compose exec redis redis-cli ACL SETUSER default '><mật khẩu mới>'`.
+2. `.env.app`: `REDIS_URL=redis://default:<mật khẩu mới>@redis:6379/0`. Chạy `./ops/deploy.sh "$(cat .release)"`.
+3. `.env`: `REDIS_PASSWORD=<mật khẩu mới>`. Chạy `docker compose up -d redis`. Redis khởi động lại, đọc lại dữ liệu từ đĩa, và từ đây chỉ nhận mật khẩu mới.
+4. Kiểm tra: `/health/ready` trả `"redis":"ok"`, và `docker compose exec -e REDISCLI_AUTH= redis redis-cli dbsize` trả `NOAUTH`.
 
 **Kiểm tra.** Trên staging, đổi thử `SEPAY_API_TOKEN` và `SMTP_PASSWORD` theo bảng.
 
@@ -2891,6 +2899,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `TAG` | `unused`. `deploy.sh` ghi đè bằng mã commit |
 | `TUNNEL_TOKEN` | 🔑 Cloudflare Tunnel |
 | `MIGRATE_DATABASE_URL` | 🔑 `postgresql+asyncpg://eventhub:...@postgres:5432/eventhub`. User **chủ bảng**, chỉ dùng cho migration |
+| `REDIS_PASSWORD` | 🔑 `openssl rand -hex 32`. Trống thì Redis không có mật khẩu. Bật trên máy đang chạy: [4.9](#49-xoay-khoá) |
 | `PG_SHARED_BUFFERS`, `PG_CACHE_SIZE` | 25% và 60% RAM: `2GB` và `5GB` cho máy 8 GB |
 
 ### `.env.app`: API và worker
@@ -2898,7 +2907,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | Biến | Bắt buộc ở production | Từ bước | Ghi chú |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | ✅ | | 🔑 User `eventhub_app`, **không phải** chủ bảng ([4.2](#42-compose-cho-production)) |
-| `REDIS_URL` | ✅ | | `redis://redis:6379/0` |
+| `REDIS_URL` | ✅ | | 🔑 `redis://default:<REDIS_PASSWORD>@redis:6379/0`. Phải có chữ `default`: dạng này chạy được cả khi Redis chưa bật mật khẩu |
 | `DB_POOL_SIZE` | | 1.7 | Mặc định 15 mỗi process |
 | `JWT_SECRET` | ✅ | | 🔑 `openssl rand -hex 32` |
 | `JWT_EXPIRES_SECONDS` | | 3.5 | `604800` (7 ngày) |
@@ -2944,6 +2953,7 @@ Thiếu một biến ✅ thì app không khởi động, trừ sáu biến có s
 | `GRAFANA_LOGS_URL`, `GRAFANA_LOGS_USER` | Từ trang Loki |
 | `GRAFANA_TOKEN` | 🔑 Quyền ghi metrics và logs |
 | `POSTGRES_MONITOR_URL` | 🔑 `postgresql://monitor:...@postgres:5432/eventhub?sslmode=disable` |
+| `REDIS_PASSWORD` | 🔑 Cùng giá trị trong `.env` |
 
 ## Phụ lục C: File cấu hình đầy đủ
 

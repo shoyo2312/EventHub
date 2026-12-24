@@ -91,10 +91,13 @@ jobs:
           echo "$out" | grep ERROR
           grep -q 'HTTP request failed with 403' <<< "$out"
       - name: PostgreSQL and Redis start with the few rights production gives them
-        env: { IMAGE_OWNER: ci, TAG: ci, TUNNEL_TOKEN: ci, MIGRATE_DATABASE_URL: ci, PG_SHARED_BUFFERS: 128MB }
+        env: { IMAGE_OWNER: ci, TAG: ci, TUNNEL_TOKEN: ci, MIGRATE_DATABASE_URL: ci, PG_SHARED_BUFFERS: 128MB, REDIS_PASSWORD: ci-only }
         run: |
           printf 'POSTGRES_USER=eventhub\nPOSTGRES_PASSWORD=ci-only\nPOSTGRES_DB=eventhub\n' > .env.postgres
           docker compose -f compose.prod.yml up -d --wait postgres redis || { docker compose -f compose.prod.yml logs; exit 1; }
+          ask() { docker compose -f compose.prod.yml exec -T "$@" redis redis-cli dbsize 2>&1; }
+          grep -qx 0 <<< "$(ask)"
+          grep -q NOAUTH <<< "$(ask -e REDISCLI_AUTH=)" # nobody else on the network gets in
           docker compose -f compose.prod.yml down -v
       - name: Alloy may list containers and read their logs, and ask Docker nothing else
         run: |

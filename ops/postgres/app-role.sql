@@ -8,6 +8,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO eventhub_
 -- And on the tables that later migrations create.
 ALTER DEFAULT PRIVILEGES FOR ROLE eventhub IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO eventhub_app;
+-- A migration then takes UPDATE and DELETE on admin_actions back: the audit log is only added to.
 -- Migrations run as the owner, so these limits never interrupt them.
 ALTER ROLE eventhub_app SET statement_timeout = '10s';
 ALTER ROLE eventhub_app SET lock_timeout = '5s';
