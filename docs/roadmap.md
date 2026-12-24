@@ -179,7 +179,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 4: Hạ tầng và deploy** (6 ngày)
 - [ ] [4.1](#41-máy-chủ) Máy chủ 🔴 · staging chạy trên máy ở nhà, cạnh Coolify: user `deploy`, sysctl, tự chạy lại sau khi khởi động lại máy; còn tường lửa, và VPS cho production
 - [ ] [4.2](#42-compose-cho-production) Compose cho production 🔴 · staging đạt cả 7 mục kiểm tra, tự chạy lại sau khi khởi động lại máy; còn production
-- [ ] [4.3](#43-nginx) nginx 🔴 🧪 · file xong, đường dẫn nội bộ đã đúng ở staging; 413 và gzip đạt ở staging; còn IP thật từ điện thoại
+- [x] [4.3](#43-nginx) nginx 🔴 🧪 · đường dẫn nội bộ, 413, gzip và IP thật của điện thoại dùng 4G đều đúng ở staging
 - [ ] [4.4](#44-cloudflare-tunnel-access-waf) Cloudflare: Tunnel, Access, WAF 🔴 · Tunnel và Access của staging xong; còn SSL/TLS, Bot Fight Mode, WAF, giới hạn tần suất
 - [ ] [4.5](#45-cache-dữ-liệu-công-khai-ở-cdn) Cache dữ liệu công khai ở CDN 🔴 · code và test xong; còn luật cache ở Cloudflare và đo trên staging
 - [ ] [4.6](#46-deploy-tự-động-và-quay-lui) Deploy tự động và quay lui 🔴 · script, workflow và test xong, đã thử đủ tình huống trên máy dev, `deploy.sh` đã chạy tay trên staging; environment `production` đã có người duyệt; còn đường tự động tới máy ở nhà, environment `staging`, secret của `production` và năm mục kiểm tra
@@ -1580,15 +1580,15 @@ n admin.<domain> /api/v1/admin/events    # 401
 n api.<domain> /metrics                  # 404
 ```
 
-Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Trong ba mục dưới đây còn mục đầu.
+Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Ba mục dưới đây đạt ở staging ngày 24/12/2026.
 
-- [ ] Đăng nhập sai từ điện thoại dùng 4G, rồi `docker compose exec redis redis-cli --scan --pattern 'rl:login:ip*'`: thấy đúng IP công cộng của điện thoại, không phải `172.30.*`.
+- [x] Đăng nhập sai từ điện thoại dùng 4G, rồi `docker compose exec redis redis-cli --scan --pattern 'rl:login:ip*'`: thấy đúng IP công cộng của điện thoại, không phải `172.30.*`. Trình duyệt điện thoại không gửi được `POST` khi chưa có trang web, nên đã thử làm hai nửa: request của điện thoại tới nginx mang đúng địa chỉ IPv6 công cộng của nó, và một lần đăng nhập sai gửi qua nginx với địa chỉ đó được tính cho dải /64 của điện thoại.
 - [x] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
 - [x] Sơ đồ ghế có `Content-Encoding: gzip` khi gửi `Accept-Encoding: gzip`. Bản thử: 138 KB còn 18 KB với 1.000 ghế. Staging (24/12/2026): 3,43 MB còn 447 KB với 25.000 ghế.
 
 **Đạt khi** mọi điều trên đúng.
 
-**Kết quả (19/12/2026).** Mọi mục trên đạt trên máy dev, trừ phần điện thoại: ở đây IP khách được giả bằng `CF-Connecting-IP`, và `X-Forwarded-For` do khách tự gửi bị bỏ qua.
+**Kết quả (19/12/2026).** Mọi mục trên đạt trên máy dev, trừ phần điện thoại (thử sau, ở staging): ở đây IP khách được giả bằng `CF-Connecting-IP`, và `X-Forwarded-For` do khách tự gửi bị bỏ qua.
 - Bản mẫu có ba lỗi đã sửa: không nhận `api-staging.<domain>`; lỗi 413 và 503 thiếu header CORS; venue lớn bị chặn ở 64 KB. Ngoài ra log có token hàng chờ.
 - Đường dẫn admin vẫn bị giấu khi viết kiểu khác: `//admin`, `%61dmin`, `x/../admin`.
 - 200 request mỗi giây trong lúc thay lần lượt hai bản API, 3 vòng: 0 lỗi trên 17.001, chậm nhất 61 ms. Tắt hẳn một bản 8 giây, 3 lần: 0 lỗi trên 15.001, một request chờ 2 giây.
@@ -2484,7 +2484,7 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 
 🔴 · 0,5 ngày · trên production, trước khi mở cho khách
 
-**Vì sao.** Toàn bộ phần chống tính tiền hai lần ([1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần)) dựa trên một giả định mà tài liệu SePay không xác nhận: mã tham chiếu của ngân hàng trong webhook giống trong API. Chỉ tiền thật mới trả lời được.
+**Vì sao.** Toàn bộ phần chống tính tiền hai lần ([1.1](#11-một-lần-chuyển-tiền-chỉ-được-tính-một-lần)) dựa trên một giả định mà tài liệu SePay không nói thẳng: mã tham chiếu của ngân hàng trong webhook giống trong API. [Hướng dẫn đối soát](https://developer.sepay.vn/vi/sepay-webhooks/doi-soat-giao-dich) của họ so `reference_number` của API với đúng cột mà [mẫu code webhook](https://docs.sepay.vn/lap-trinh-webhooks.html) ghi từ `referenceCode`, tức là SePay cũng coi hai mã là một (đọc ngày 24/12/2026). Nhưng chỉ tiền thật mới xác nhận được.
 
 **Cần có.** SePay ở chế độ Live, tài khoản ngân hàng thật, hai tài khoản ngân hàng khác nhau để chuyển đi (nội dung chuyển khoản bị mỗi ngân hàng sửa một kiểu). Một sự kiện thử không công khai rộng rãi, giá vé 2.000đ.
 
