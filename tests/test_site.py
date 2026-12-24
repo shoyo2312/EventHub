@@ -1,5 +1,12 @@
-"""What only the website asks for: its settings, and the tags a shared link is previewed from."""
+"""What only the website asks for, and what search engines and link previews read of it."""
 
+import json
+import logging
+import re
+
+import pytest
+
+from app import site
 from app.config import settings
 from tests.test_catalog import make_event, make_venue, publish
 
@@ -30,9 +37,67 @@ async def test_a_shared_event_link_is_previewed_with_its_title_date_and_poster(c
     await publish(client, event_id, org_h, admin_h)
     r = await client.get(head)
     assert r.headers["content-type"].startswith("text/html")
-    # What an organizer types cannot leave its attribute: this lands in every visitor's page.
-    assert "&quot;Đêm nhạc&quot; &lt;script&gt;" in r.text and "<script" not in r.text
+    # What an organizer types cannot leave its place: this lands in every visitor's page.
+    assert "&quot;Đêm nhạc&quot; &lt;script&gt;" in r.text
+    assert re.findall("<script.*?>", r.text) == ['<script type="application/ld+json">']
+    assert r.text.count("</script>") == 1
     assert f'<meta property="og:url" content="{settings.frontend_url}/events/{event_id}">' in r.text
     assert f"{venue['name']}, {venue['city']}. Dòng một dòng hai xxx" in r.text
     assert "og:image" not in r.text  # it has no poster
-    assert len(r.text) < 1500
+    assert f'href="/api/v1/events/{event_id}"' in r.text  # sent before the page's code is there
+
+    # The same for a search engine, one entry for each show still to come.
+    [show] = json.loads(re.search(r"<script.*?>(.*)</script>", r.text, re.DOTALL)[1])
+    assert show["name"] == title
+    assert show["location"]["name"] == venue["name"]
+    detail = (await client.get(f"/events/{event_id}")).json()["shows"][0]
+    assert show["startDate"] == detail["starts_at"]
+    prices = [c["price"] for c in detail["categories"]]
+    assert (show["offers"]["price"], show["offers"]["priceCurrency"]) == (min(prices), "VND")
+
+
+async def test_the_sitemap_lists_the_events_still_on(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    draft, _ = await make_event(client, org_h, venue["id"])
+    on_sale, _ = await make_event(client, org_h, venue["id"])
+    await publish(client, on_sale, org_h, admin_h)
+    called_off, [show] = await make_event(client, org_h, venue["id"])
+    await publish(client, called_off, org_h, admin_h)
+    r = await client.post(
+        f"/admin/shows/{show['id']}/cancel", json={"reason": "x"}, headers=admin_h
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.get("http://test/sitemap.xml")
+    assert r.headers["content-type"].startswith("application/xml")
+    pages = re.findall(r"<loc>(.*?)</loc>", r.text)
+    assert pages == [f"{settings.frontend_url}/", f"{settings.frontend_url}/events/{on_sale}"]
+
+
+async def test_a_page_that_breaks_in_a_browser_is_reported(client, caplog):
+    fault = {"message": "x is undefined", "page": "/events/1", "where": "at Buy (index.js:1:2)"}
+    with caplog.at_level(logging.ERROR):
+        assert (await client.post("/page-errors", json=fault)).status_code == 204
+    [record] = caplog.records
+    assert record.getMessage() == (
+        "a page of the website broke: x is undefined (/events/1, at Buy (index.js:1:2))"
+    )
+    # A link from an email carries its token after "?" or "#": that must never reach the log.
+    for page in ("/reset-password?token=secret", "/reset-password#token=secret", "https://x/", ""):
+        r = await client.post("/page-errors", json=fault | {"page": page})
+        assert r.status_code == 422, page
+    assert (
+        await client.post("/page-errors", json=fault | {"message": "x" * 301})
+    ).status_code == 422
+
+
+@pytest.mark.parametrize("limit", ["EACH", "ALL"])
+async def test_page_errors_cannot_use_up_the_reports_of_a_month(client, caplog, monkeypatch, limit):
+    monkeypatch.setattr(site, f"PAGE_ERRORS_FROM_{limit}", 2)
+    fault = {"message": "x", "page": "/"}
+    with caplog.at_level(logging.ERROR):
+        codes = [(await client.post("/page-errors", json=fault)).status_code for _ in range(3)]
+    assert codes == [204, 204, 429]
+    assert len(caplog.records) == 2

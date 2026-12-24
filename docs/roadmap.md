@@ -1555,6 +1555,8 @@ echo "$TAG" > .release
 - **Tên miền.** Tên bắt đầu bằng `admin.` hoặc `admin-` là của admin; mọi tên khác nhận trang web cùng API công khai. Vì vậy staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ những tên khai trong Tunnel mới tới được nginx.
 - **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay. Trong vài giây một container đã mới còn một container chưa, file trong `/assets/` không thấy ở bản này thì nginx hỏi bản kia; thiếu bước đó thì khách mở trang đúng lúc ấy thấy trang trắng.
 - **Xem trước link chia sẻ.** Facebook và Zalo không chạy JavaScript. nginx chèn vào mỗi trang các thẻ `og:` mà API viết (`/_head/events/{id}`), và giữ lại 60 giây. API không trả lời trong 2 giây thì trang vẫn mở, chỉ mang tên EventHub ([`ops/nginx/website.conf`](../ops/nginx/website.conf)).
+- **Máy tìm kiếm.** Cùng chỗ đó, API viết thêm ngày, nơi và giá thấp nhất của từng suất diễn theo schema.org, để Google hiện chúng ngay trong kết quả. `/sitemap.xml` liệt kê mọi sự kiện còn suất diễn sắp tới, vì trang chủ chỉ hiện 24 suất đầu; `/robots.txt` chỉ tới file đó.
+- **Dữ liệu tới cùng lúc với code.** nginx chèn thêm một thẻ `preload` cho lời gọi API đầu tiên của trang chủ và trang sự kiện, nên trình duyệt gửi nó ngay, không chờ tải xong code. Đo ngày 25/12/2026 trên máy dev, giả lập 4G chậm và CPU chậm 4 lần: chữ ở trang chủ hiện sau 2,4 giây thay vì 3,7. Địa chỉ trong thẻ phải trùng với lời gọi trong code, nếu không thì trang tải hai lần (`web/e2e/outside.spec.ts` kiểm tra).
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
 - **`resolver_timeout 2s`.** DNS của Docker trả SERVFAIL cho tên của container đang tắt. Khi đó nginx giữ IP cũ, và chỉ hỏi lại sau `resolver_timeout`, mặc định 30 giây; `valid=5s` không áp dụng cho lần hỏi hỏng. Đo ngày 24/12/2026 trên máy dev, 50 request mỗi giây, mỗi cách ba lượt:
@@ -3200,7 +3202,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | 5xx, hết giờ | Xem [D.1](#d1-api-không-trả-lời) |
 
 2. Đối soát đang bù cho các đơn còn chờ. Khách chỉ thấy chậm hơn vài phút.
-3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét 48 giờ.
+3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét ở [D.1](#d1-api-không-trả-lời). Hỏng quá 48 giờ thì tăng `hours` cho đủ: worker khởi động lại chỉ tự quét 48 giờ gần nhất, và mỗi lần deploy là một lần khởi động lại.
 
 ### D.8 Redis hỏng hoặc đầy
 
