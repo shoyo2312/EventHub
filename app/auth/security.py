@@ -1,6 +1,8 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
 
 import jwt
 from argon2 import PasswordHasher
@@ -8,12 +10,30 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordBearer
+from pydantic import AfterValidator, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
 from app.errors import AppError, forbidden
 from app.models import User
+
+# The passwords of 10 characters and more, in lower case, among the 100,000 most used in leaks
+# (NCSC and Have I Been Pwned; the copy in SecLists, MIT). Digits only, as phone numbers are, is
+# refused by a rule instead.
+_COMMON = frozenset(Path(__file__).with_name("common_passwords.txt").read_text().split())
+
+
+def check_new_password(password: str) -> str:
+    """Only for a password being chosen: one chosen before this rule must still sign in."""
+    if password.isdigit() or password.lower() in _COMMON:
+        raise ValueError("this password is too easy to guess")
+    return password
+
+
+NewPassword = Annotated[
+    str, Field(min_length=10, max_length=128), AfterValidator(check_new_password)
+]
 
 _hasher = PasswordHasher()
 # Verified against when the email is unknown, so a wrong email takes as long as a wrong password.

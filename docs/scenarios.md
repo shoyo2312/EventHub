@@ -13,7 +13,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 1 | Đăng ký hợp lệ | ✅ 201, tạo tài khoản với role `customer` | — |
 | 2 | Email đã tồn tại, kể cả khác chữ hoa/thường | ✅ 409 `EMAIL_TAKEN`. DB có unique index trên `lower(email)` | — |
 | 3 | Hai request đăng ký cùng email cùng lúc | ✅ Unique index trong DB chặn, request sau nhận 409 | — |
-| 4 | Mật khẩu ngắn hơn 10 ký tự, email sai định dạng | ✅ 422 `VALIDATION_ERROR` | — |
+| 4 | Mật khẩu ngắn hơn 10 ký tự, chỉ có chữ số (số điện thoại), hoặc nằm trong 100.000 mật khẩu hay gặp nhất; email sai định dạng | ✅ 422 `VALIDATION_ERROR`. (đã sửa) Trước đây `1234567890` và `password12` vẫn được nhận | — |
 | 5 | Tự gửi `role: admin` khi đăng ký | ✅ Bị bỏ qua, luôn là `customer` | — |
 | 6 | Đăng nhập đúng | ✅ Nhận JWT, hết hạn sau 7 ngày với khách, 12 giờ với organizer và admin | — |
 | 7 | Sai mật khẩu hoặc email không tồn tại | ✅ Cùng trả 401 `INVALID_CREDENTIALS` với thời gian xử lý như nhau, nên không dò ra được email nào có tài khoản | — |

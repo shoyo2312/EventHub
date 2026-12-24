@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import (
     DUMMY_HASH,
+    NewPassword,
     create_access_token,
     get_current_user,
     hash_password,
@@ -38,7 +39,6 @@ from app.schemas import PersonName
 router = APIRouter(tags=["auth"])
 
 RESET_TOKEN_TTL = timedelta(minutes=30)
-Password = Field(min_length=10, max_length=128)
 
 # US-32. The limits per IP are loose because mobile carriers and campuses put many customers
 # behind one address; successful logins are not counted for the same reason.
@@ -65,7 +65,7 @@ class TermsIn(BaseModel):
 
 class RegisterIn(TermsIn):
     email: EmailStr
-    password: str = Password
+    password: NewPassword
     full_name: PersonName
 
 
@@ -99,7 +99,7 @@ class ResetRequestIn(BaseModel):
 
 class ResetConfirmIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
-    new_password: str = Password
+    new_password: NewPassword
 
 
 class VerifyEmailIn(BaseModel):
@@ -113,7 +113,7 @@ class EmailChangeIn(BaseModel):
 
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(max_length=128)
-    new_password: str = Password
+    new_password: NewPassword
 
 
 def _token_hash(token: str) -> str:

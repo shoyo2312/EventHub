@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import event, func, select, text, update
 
-from app import health, worker
+from app import health, seed, worker
 from app.auth import router as auth_router
 from app.config import Settings, settings
 from app.db import SessionLocal, engine, get_session, redis_client
@@ -904,6 +904,40 @@ async def test_mail_to_an_unconfirmed_address_carries_nothing_the_sender_wrote(
     assert len({mail.subject for mail in sent}) == 3
     for mail in sent:
         assert text not in mail.text + mail.html, mail.subject
+
+
+COMMON = ["password12", "QWERTYuiop", "aaaaaaaaaa", "1234567890", "0912345678"]
+
+
+@pytest.mark.parametrize("password", COMMON)
+async def test_a_password_everyone_tries_first_is_refused(client, make_user, monkeypatch, password):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    register = {"email": "lan@example.com", "password": password, "full_name": "Lan"} | TERMS
+    change = {"current_password": PASSWORD, "new_password": password}
+    reset = {"token": await _reset_link(client, user, sent), "new_password": password}
+    for path, body, field in [
+        ("/auth/register", register, "password"),
+        ("/me/password", change, "new_password"),
+        ("/auth/password-reset/confirm", reset, "new_password"),
+    ]:
+        r = await client.post(path, json=body, headers=h)
+        assert r.status_code == 422, path
+        assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", field]
+    # Nothing changed, and the link was not used up.
+    assert (await _login(client, user.email, PASSWORD)).status_code == 200
+    better = reset | {"new_password": "matcha 888"}
+    r = await client.post("/auth/password-reset/confirm", json=better)
+    assert r.status_code == 204
+
+
+@pytest.mark.parametrize("password", ["short", *COMMON])
+def test_the_first_admin_needs_a_good_password_too(monkeypatch, password):
+    monkeypatch.setattr("sys.argv", ["app.seed", "admin", "admin@example.com"])
+    monkeypatch.setattr(seed.getpass, "getpass", lambda _: password)
+    monkeypatch.setattr(seed, "create_admin", None)  # must not be reached
+    with pytest.raises(SystemExit, match="[Pp]assword"):
+        seed.main()
 
 
 # ---------- consent to the terms (3.6) ----------

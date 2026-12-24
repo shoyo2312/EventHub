@@ -192,7 +192,7 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 { "email": "lan@example.com", "password": "correct horse battery", "full_name": "Nguyễn Thị Lan", "terms_version": "2026-12" }
 ```
 
-- Password: at least 10 characters.
+- Password: at least 10 characters, not digits only, and not one of the 100,000 most used passwords. Otherwise `422 VALIDATION_ERROR`, with `password` in `details.fields`. The same goes for `new_password` below; a password chosen before this rule still signs in.
 - `terms_version`: the version of the terms and privacy policy the form showed. Send it only once the customer has ticked the box, which must start unticked. If it is missing or is not the server's `TERMS_VERSION`: `422 VALIDATION_ERROR`, with `terms_version` in `details.fields`, and the page should reload the terms. The version and the time are stored as proof of consent. Checked before the CAPTCHA, whose token therefore stays usable.
 - Header `Captcha-Token`: the token of a Cloudflare Turnstile widget with action `register`, on a page of `FRONTEND_URL`'s host. Without it: `403 CAPTCHA_FAILED`. When Cloudflare cannot be asked: `503 CAPTCHA_UNAVAILABLE`, and nobody can register until it answers. Not checked while `TURNSTILE_SECRET_KEY` is empty, which only development allows.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
