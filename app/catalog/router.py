@@ -76,6 +76,8 @@ EDITABLE = ("DRAFT", "REJECTED")
 MAX_AHEAD = timedelta(days=5 * 365)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_POSTER_BYTES = 5 * 1024 * 1024
+# Per organizer. Tickets are emailed with the same quota, which a stolen account could use up.
+INVITATIONS_PER_HOUR = 500
 Genre = Literal[GENRES]
 POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
@@ -1152,6 +1154,7 @@ async def invite(
     event = await session.get(Event, show.event_id)
     if event.status != "PUBLISHED":
         raise invalid_state("Guests can be invited once the event is published.")
+    await rate_limit(f"invitations:{user.id}", INVITATIONS_PER_HOUR, 3600)
     # Waits for a cancellation or a new time being recorded, and then sees it.
     await session.refresh(show, with_for_update={"read": True})
     if show.cancelled_at is not None:
@@ -1229,6 +1232,7 @@ async def resend_invitation(
 ) -> Response:
     await _owned_invitation(session, show_id, invitation_id, user)
     await rate_limit(f"invitation-resend:{invitation_id}", RESENDS_PER_ORDER, RESEND_WINDOW)
+    await rate_limit(f"invitations:{user.id}", INVITATIONS_PER_HOUR, 3600)
     payload = {"ticket_id": str(invitation_id)}
     session.add(Outbox(event_type="InvitationIssued", aggregate_id=invitation_id, payload=payload))
     await session.commit()
