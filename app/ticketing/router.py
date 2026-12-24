@@ -668,6 +668,9 @@ async def check_in(
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
+            # Waits for the show being moved or cancelled, and then sees it. A ticket scanned
+            # meanwhile would be used up, and refused on the new day.
+            .with_for_update(read=True, of=Show)
         )
     ).first()
     if found is None:
