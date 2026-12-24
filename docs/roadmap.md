@@ -500,7 +500,7 @@ JOBS = [
     (reconcile_payments, 60),  # US-23: every minute
     (sweep_transfers, 600),
     (measure, 60),  # added in 5.4
-    (delete_old_events, 24 * 3600),  # added on 24/12/2026
+    (delete_old_rows, 24 * 3600),  # added on 24/12/2026
 ]
 
 async def main() -> None:
@@ -2535,9 +2535,9 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 | `GET /venues` đếm lại toàn bộ ghế mỗi lần gọi, không phân trang | `venues_out` | Khi có hơn khoảng 20 venue lớn. Lưu sẵn số ghế theo khu |
 | ~~`GET /shows` với tham số `from` tuỳ ý luôn bỏ qua cache~~ | `list_shows` | **Đã làm 23/12/2026.** Làm tròn `from` và `to` tới phút, và đếm ghế trống riêng, mỗi show một lần mỗi 2 giây ở mỗi process. Số đo ở [4.3](#43-nginx) (`test_a_list_page_no_cache_has_does_not_count_the_seats_again`) |
 | `open()` trong Lua trộn mọi người chờ sớm trong một lệnh, chặn Redis | `app/queue/router.py` | Đo với 100.000 người trước đợt bán lớn. Trên 200 ms thì chia nhỏ |
-| ~~`outbox` không bao giờ được dọn~~ | `delete_old_events` trong `app/worker.py` | **Đã làm 24/12/2026.** Mỗi ngày worker xoá sự kiện đã xử lý quá 90 ngày; sự kiện đang chờ hoặc đã bỏ cuộc thì giữ lại. Trước đó mỗi triệu sự kiện thêm khoảng 235 MB, mãi mãi. Đo với 1,3 triệu sự kiện: xoá 300.000 dòng cũ mất 0,3 giây, lượt không có gì để xoá 0,1 giây (`test_events_are_deleted_90_days_after_they_were_processed`) |
-| `password_reset_tokens` không bao giờ được dọn | | Khi bảng quá 1 triệu dòng. Xoá link đã hết hạn quá 90 ngày |
-| Đoạn phân trang lặp ở 7 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi | `booking`, `payments`, ... | Lần tới khi sửa một trong các chỗ đó. Gom thành `paginate()` và `tickets_taken()` |
+| ~~`outbox` không bao giờ được dọn~~ | `delete_old_rows` trong `app/worker.py` | **Đã làm 24/12/2026.** Mỗi ngày worker xoá sự kiện đã xử lý quá 90 ngày; sự kiện đang chờ hoặc đã bỏ cuộc thì giữ lại. Trước đó mỗi triệu sự kiện thêm khoảng 235 MB, mãi mãi. Đo với 1,3 triệu sự kiện: xoá 300.000 dòng cũ mất 0,3 giây, lượt không có gì để xoá 0,1 giây (`test_events_are_deleted_90_days_after_they_were_processed`) |
+| ~~`password_reset_tokens` không bao giờ được dọn~~ | `delete_old_rows` trong `app/worker.py` | **Đã làm 24/12/2026.** Xoá link đã hết hạn quá 90 ngày, cùng lượt với `outbox` (`test_password_reset_links_are_deleted_90_days_after_they_expired`) |
+| ~~Đoạn phân trang lặp ở 9 nơi; câu đếm giới hạn 8 vé lặp ở 2 nơi~~ | `app/schemas.py`, `app/booking/router.py` | **Đã làm 24/12/2026.** Gom thành `paginate()` và `tickets_taken()`, bớt 60 dòng |
 | `check.sql` đọc toàn bộ vé, ghế, đơn và lượt giữ mỗi phút | `measure` trong `app/worker.py` | Đo trên máy dev: 0,7 giây với 500.000 vé, 3,3 giây với 2 triệu. Khi quá 5 giây thì chỉ kiểm tra show chưa diễn: chạm `statement_timeout` 10 giây là số liệu cảnh báo ngừng cập nhật |
 | ~~Thống kê soát vé và doanh thu đọc vé của mọi show~~ | `check_in_summary`, `show_revenue` | **Đã làm 20/12/2026.** Với 2 triệu vé, show 5.000 vé: soát vé 94 → 5 ms, doanh thu 155 → 7 ms (`test_reports_read_the_tickets_and_orders_of_their_show_only`) |
 | ~~Trang sự kiện đọc user từ DB trước cả khi đọc cache~~ | `get_event` | **Đã làm 21/12/2026.** Mỗi lượt xem của khách đã đăng nhập tốn một câu SQL và giữ một kết nối DB trong lúc đọc Redis. Nay chỉ đọc user khi sự kiện chưa xuất bản, như sơ đồ ghế (`test_a_cached_event_page_costs_signed_in_customers_no_query`) |

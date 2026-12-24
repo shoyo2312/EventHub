@@ -27,7 +27,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
-from app.booking.router import TICKET_LIMIT, lock_customer_show
+from app.booking.router import TICKET_LIMIT, lock_customer_show, tickets_taken
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
 from app.errors import (
@@ -474,14 +474,7 @@ async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
         return False
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
-    taken = await session.scalar(
-        select(func.coalesce(func.sum(Hold.qty), 0)).where(
-            Hold.user_id == order.user_id,
-            Hold.show_id == order.show_id,
-            Hold.status.in_(("HELD", "PAYING", "CONFIRMED")),
-        )
-    )
-    if taken + hold.qty > TICKET_LIMIT:
+    if await tickets_taken(session, order.user_id, order.show_id) + hold.qty > TICKET_LIMIT:
         return False
     seats = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
     free = (
