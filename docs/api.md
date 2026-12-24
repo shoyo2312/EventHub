@@ -196,7 +196,7 @@ Creates a customer account. Organizer and admin roles are granted by an admin, n
 - `terms_version`: the version of the terms and privacy policy the form showed. Send it only once the customer has ticked the box, which must start unticked. If it is missing or is not the server's `TERMS_VERSION`: `422 VALIDATION_ERROR`, with `terms_version` in `details.fields`, and the page should reload the terms. The version and the time are stored as proof of consent. Checked before the CAPTCHA, whose token therefore stays usable.
 - Header `Captcha-Token`: the token of a Cloudflare Turnstile widget with action `register`, on a page of `FRONTEND_URL`'s host. Without it: `403 CAPTCHA_FAILED`. When Cloudflare cannot be asked: `503 CAPTCHA_UNAVAILABLE`, and nobody can register until it answers. Not checked while `TURNSTILE_SECRET_KEY` is empty, which only development allows.
 - `201` with the user (without any password field). `409 EMAIL_TAKEN` if the email exists, compared case-insensitively.
-- In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email?token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
+- In the same transaction, an `EmailVerificationRequested` outbox event: the worker emails a link `{FRONTEND_URL}/verify-email#token=...`, valid for 24 hours. Until it is opened, `POST /shows/{id}/queue` and `POST /holds` return `403 EMAIL_NOT_VERIFIED`.
 - `429 RATE_LIMITED` after 30 registrations per hour from one IP, whatever the outcome.
 
 ### `POST /auth/token` (US-06)
@@ -227,7 +227,7 @@ An IPv6 client is counted by its /64. Behind a proxy, set uvicorn's `FORWARDED_A
 { "email": "lan@example.com" }
 ```
 
-`202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password?token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
+`202` whether the email exists or not. If it exists, a `PasswordResetRequested` outbox event is saved, and the worker emails a link `{FRONTEND_URL}/reset-password#token=...` with a one-time token valid for 30 minutes. A mail server error is retried by the outbox; each attempt makes a new token, so the token is never stored in the outbox.
 
 Needs a `Captcha-Token` as `POST /auth/register` does, with action `password-reset`. A refused token does not count against the email's limit.
 
@@ -275,7 +275,7 @@ The current user: `id`, `email`, `full_name`, `role`, `email_undeliverable`, `em
 { "email": "lan.new@example.com", "current_password": "correct horse battery" }
 ```
 
-`202`. Emails a link to the **new** address, `{FRONTEND_URL}/change-email?token=...`, valid for 24 hours. Nothing changes until it is opened, so a mistyped address costs nothing: ask again. It works for an account whose first email was never verified, or bounces.
+`202`. Emails a link to the **new** address, `{FRONTEND_URL}/change-email#token=...`, valid for 24 hours. Nothing changes until it is opened, so a mistyped address costs nothing: ask again. It works for an account whose first email was never verified, or bounces.
 
 `422 WRONG_PASSWORD`. `409 EMAIL_TAKEN` if another account has the address, `422 VALIDATION_ERROR` if it is the current one. `429 RATE_LIMITED` after 5 in an hour, wrong passwords included.
 

@@ -119,7 +119,7 @@ def capture_reset_links(monkeypatch) -> list[str]:
     tokens = []
 
     def send(to, mail, *rest, **kwargs):
-        prefix = re.escape(f"{settings.frontend_url}/reset-password?token=")
+        prefix = re.escape(f"{settings.frontend_url}/reset-password#token=")
         for body in (mail.text, mail.html):
             assert re.search(prefix + r"[\w-]+", body), body
         tokens.append(re.search(prefix + r"([\w-]+)", mail.text).group(1))
@@ -768,7 +768,7 @@ def capture_verify_links(monkeypatch) -> list[str]:
     tokens = []
 
     def send(to, mail, *rest, **kwargs):
-        prefix = re.escape(f"{settings.frontend_url}/verify-email?token=")
+        prefix = re.escape(f"{settings.frontend_url}/verify-email#token=")
         for body in (mail.text, mail.html):
             assert re.search(prefix + r"[\w.-]+", body), body
         tokens.append(re.search(prefix + r"([\w.-]+)", mail.text).group(1))

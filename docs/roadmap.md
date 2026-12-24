@@ -1022,7 +1022,7 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 - Token ghi **lúc khách yêu cầu**, không phải lúc gửi email. Đổi mật khẩu, đặt lại mật khẩu hay đăng xuất mọi nơi sau thời điểm đó thì link hết hiệu lực. Nếu không, kẻ từng biết mật khẩu yêu cầu đổi email trước rồi vẫn chiếm được tài khoản sau khi chủ đã đổi mật khẩu.
 - Đổi xong thì mọi link đặt lại mật khẩu đã gửi tới địa chỉ cũ cũng hết hiệu lực.
 - Địa chỉ cũ được báo, trừ khi nó đang bị trả thư hoặc chưa từng xác minh, vì khi đó rất có thể là địa chỉ gõ nhầm của người khác.
-- Frontend cần trang `/change-email?token=...`, gọi endpoint xác nhận khi khách bấm nút.
+- Frontend cần trang `/change-email#token=...`, gọi endpoint xác nhận khi khách bấm nút.
 
 ### 3.4 CAPTCHA khi đăng ký
 

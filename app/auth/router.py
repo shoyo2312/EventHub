@@ -38,6 +38,8 @@ from app.schemas import PersonName
 
 router = APIRouter(tags=["auth"])
 
+# Links in emails carry their token after the #: a browser never sends that part to a server, so it
+# is in no log and no Referer header.
 RESET_TOKEN_TTL = timedelta(minutes=30)
 
 # US-32. The limits per IP are loose because mobile carriers and campuses put many customers
@@ -223,7 +225,7 @@ async def email_verification(session: AsyncSession, event: Outbox) -> partial | 
     user = await session.get(User, uuid.UUID(event.payload["user_id"]))
     if user.email_verified_at is not None:
         return None
-    link = f"{settings.frontend_url}/verify-email?token={verification_token(user.id, user.email)}"
+    link = f"{settings.frontend_url}/verify-email#token={verification_token(user.id, user.email)}"
     mail = render("verify_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
@@ -330,7 +332,7 @@ async def email_password_reset(session: AsyncSession, event: Outbox) -> partial:
             expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
         )
     )
-    link = f"{settings.frontend_url}/reset-password?token={token}"
+    link = f"{settings.frontend_url}/reset-password#token={token}"
     mail = render("password_reset", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
@@ -529,7 +531,7 @@ async def email_change_link(session: AsyncSession, event: Outbox) -> partial:
     payload = event.payload
     user = await session.get(User, uuid.UUID(payload["user_id"]))
     token = change_email_token(user.id, payload["old"], payload["new"], payload["asked"])
-    link = f"{settings.frontend_url}/change-email?token={token}"
+    link = f"{settings.frontend_url}/change-email#token={token}"
     mail = render("change_email", link=link)
     # Each attempt has other content (a new token), so it needs its own key (#141).
     key = f"outbox-{event.id}-{event.attempts}"
