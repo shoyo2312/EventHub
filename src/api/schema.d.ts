@@ -1603,22 +1603,6 @@ export interface components {
              */
             client_secret?: string | null;
         };
-        /** Body_upload_poster_api_v1_events__event_id__poster_post */
-        Body_upload_poster_api_v1_events__event_id__poster_post: {
-            /**
-             * File
-             * Format: binary
-             */
-            file: string;
-        };
-        /** Body_upload_seat_map_api_v1_events__event_id__seat_map_post */
-        Body_upload_seat_map_api_v1_events__event_id__seat_map_post: {
-            /**
-             * File
-             * Format: binary
-             */
-            file: string;
-        };
         /** CancelIn */
         CancelIn: {
             /** Reason */
@@ -3322,7 +3306,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_upload_poster_api_v1_events__event_id__poster_post"];
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
             };
         };
         responses: {
@@ -3359,7 +3346,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_upload_seat_map_api_v1_events__event_id__seat_map_post"];
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
             };
         };
         responses: {
