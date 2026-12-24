@@ -1,10 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { NotFound } from '../components/Layout'
 import { Countdown, Failure, Loading, Notice } from '../components/ui'
 import { dateTime } from '../lib/format'
-import { useEvent, useIsPast, useMe } from '../lib/hooks'
+import { seatMap, useEvent, useIsPast, useMe } from '../lib/hooks'
 import { onDevice } from '../lib/session'
 import { Checkout } from './Checkout'
 import { SeatPicker } from './SeatPicker'
@@ -49,6 +50,8 @@ export function Buy() {
   const show = event.data?.shows.find((s) => s.id === showId)
   const begun = useIsPast(show?.starts_at)
   const opened = useIsPast(show?.sale_starts_at)
+  // Already while waiting for the sale or for a turn: a stadium's map takes seconds on a slow phone.
+  useQuery({ ...seatMap(showId), enabled: !!show && !show.cancelled_at && !begun && !holdId })
 
   if (event.error instanceof ApiError && [404, 422].includes(event.error.status)) return <NotFound />
   // Only while there is nothing to show: a lost connection must not cost anyone the seats they picked.

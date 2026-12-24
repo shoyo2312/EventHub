@@ -59,7 +59,7 @@ export function EventPage() {
     <div className="pb-24 lg:pb-0">
       <title>{`${title} | EventHub`}</title>
       <div className="page grid gap-8 pt-8 lg:grid-cols-[1fr_24rem]">
-        <Poster url={poster_url} className="rounded-3xl" />
+        <Poster url={poster_url} first className="rounded-3xl" />
 
         <aside className="card self-start shadow-sm lg:sticky lg:top-24 lg:row-span-2">
           <div className="flex items-start justify-between gap-3">
@@ -144,13 +144,8 @@ export function EventPage() {
           {seat_map_url && (
             <section>
               <h2 className="text-xl font-bold">Sơ đồ chỗ ngồi</h2>
-              <button
-                type="button"
-                className="mt-4 flex items-center gap-4 rounded-2xl border border-line p-3 pr-6 hover:bg-wash"
-                onClick={() => setMapOpen(true)}
-              >
-                <img src={seat_map_url} alt="" className="h-16 w-28 rounded-xl object-cover" />
-                <span className="link">Xem sơ đồ</span>
+              <button type="button" className="btn btn-quiet mt-4" onClick={() => setMapOpen(true)}>
+                Xem sơ đồ
               </button>
               {mapOpen && <SeatMapPicture url={seat_map_url} onClose={() => setMapOpen(false)} />}
             </section>

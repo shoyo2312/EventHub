@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, body, explain, retry, type Schemas } from '../api/client'
 import { Countdown, Failure, Loading, Notice, SeatMapPicture } from '../components/ui'
 import { money, seatName } from '../lib/format'
-import { useOpenSection } from '../lib/hooks'
+import { seatMap, useOpenSection } from '../lib/hooks'
 import { letters, lost, MAX_SEATS, sections, type PickedSeat } from '../lib/seats'
 import type { Admission } from './Buy'
 
@@ -20,16 +20,13 @@ export function SeatPicker(props: {
   onExpelled: (why: string) => void
 }) {
   const { event, show, admission, onHeld, onExpelled } = props
-  const path = { params: { path: { show_id: show.id } } }
-  // The whole map once, 2.7 MB for a stadium. After that only the statuses, 20 KB.
-  const map = useQuery({
-    queryKey: ['seats', show.id],
-    queryFn: () => body(api.GET('/api/v1/shows/{show_id}/seats', path)),
-    staleTime: Infinity,
-  })
+  const map = useQuery(seatMap(show.id))
   const live = useQuery({
     queryKey: ['seat-status', show.id],
-    queryFn: () => body(api.GET('/api/v1/shows/{show_id}/seats/status', path)),
+    queryFn: () =>
+      body(
+        api.GET('/api/v1/shows/{show_id}/seats/status', { params: { path: { show_id: show.id } } }),
+      ),
     refetchInterval: 3000,
     enabled: !!map.data,
     staleTime: 0,

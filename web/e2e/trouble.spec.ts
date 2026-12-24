@@ -186,8 +186,10 @@ test('a transfer that arrives after the order closed shows up by itself', async 
 
 test('without a network a page says so at once, and fills in when it is back', async ({ page, context }) => {
   const { token } = await newCustomer()
+  const part = page.waitForResponse('**/assets/customer-*.js') // comes a moment after the first page
   await signIn(page, '/', token)
   await page.locator('summary').click()
+  await part
   await context.setOffline(true)
   await page.getByRole('link', { name: 'Đơn hàng' }).click()
   await expect(page.getByText(LOST)).toBeVisible({ timeout: 3000 })

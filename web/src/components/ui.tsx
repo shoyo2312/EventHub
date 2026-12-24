@@ -285,9 +285,17 @@ export function SeatMapPicture({ url, onClose }: { url: string; onClose: () => v
   )
 }
 
-export function Poster({ url, className = '' }: { url: string | null; className?: string }) {
+/** `first`: the one people look at first. It loads before the others, which wait until they are near. */
+export function Poster(props: { url: string | null; first?: boolean; className?: string }) {
+  const { url, first, className = '' } = props
   return url ? (
-    <img src={url} alt="" loading="lazy" className={`aspect-video w-full object-cover ${className}`} />
+    <img
+      src={url}
+      alt=""
+      loading={first ? 'eager' : 'lazy'}
+      fetchPriority={first ? 'high' : 'auto'}
+      className={`aspect-video w-full object-cover ${className}`}
+    />
   ) : (
     <div
       aria-hidden
