@@ -145,8 +145,13 @@ jobs:
           grep -qi '^cache-control: public, max-age=31536000, immutable' headers
           grep -qi '^content-encoding: gzip' headers
           test "$(status tickets /assets/of-an-older-release.js)" = 404 # not the home page
+          # Half way through a deploy: whichever copy is asked first, the file is found.
+          echo > only-in-b.js
+          docker run -d --name web_b --network site -v "$PWD/only-in-b.js:/srv/web/assets/only-in-b.js:ro" eventhub-web:ci
+          for _ in $(seq 20); do [ "$(status tickets /assets/only-in-b.js)" = 200 ] && break; sleep 1; done
+          for _ in 1 2 3 4 5 6; do test "$(status tickets /assets/only-in-b.js)" = 200; done
           test "$(status tickets /_head/)" = 404
-          docker stop web_a # and there is no web_b
+          docker stop web_a web_b
           test "$(status tickets /)" = 503
           # nginx made that 503 itself: a browser may read when to retry and the request ID.
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)
