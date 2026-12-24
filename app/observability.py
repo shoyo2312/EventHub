@@ -100,6 +100,14 @@ def configure() -> None:
         start_sentry()
 
 
+def alert(logger: logging.Logger, message: str, *args) -> None:
+    """Logs an error that someone has to act on now. Each is an issue of its own in Sentry, which
+    sends an email for a new issue only."""
+    with sentry_sdk.new_scope() as scope:
+        scope.fingerprint = [uuid.uuid4().hex]
+        logger.error(message, *args)
+
+
 def start_sentry(**options) -> None:
     """Reports every log line at ERROR or above, with its traceback (roadmap 5.2). Customer
     mistakes (4xx) are not errors, so they never use up the monthly quota."""
