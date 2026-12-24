@@ -15,6 +15,7 @@ import {
 } from '../../components/ui'
 import { dateTime, GENRES, money, type Genre } from '../../lib/format'
 import { useEvent } from '../../lib/hooks'
+import { shrink } from '../../lib/pictures'
 import { inTab } from '../../lib/session'
 import { EVENT_STATUS, GenreSelect } from './Events'
 
@@ -202,14 +203,16 @@ export function Picture(props: { event: Event; kind: 'poster' | 'seat-map'; edit
   const { event, kind, editable } = props
   const refresh = useRefresh(event.id)
   const upload = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (chosen: File) => {
+      // The seats' picture has small print, and people zoom in on it.
+      const file = await shrink(chosen, kind === 'poster' ? 1600 : 2400)
       if (file.size > MAX_PICTURE) throw new ApiError(422, 'FILE_TOO_LARGE', '')
       const sent = {
         params: { path: { event_id: event.id } },
         body: { file: '' }, // replaced by the form below
         bodySerializer: () => {
           const form = new FormData()
-          form.set('file', file)
+          form.set('file', file, 'picture')
           return form
         },
       }

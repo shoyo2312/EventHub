@@ -88,6 +88,31 @@ test('what was typed and not saved is still there after leaving the page', async
   await expect(text).toHaveValue('Viết nửa chừng')
 })
 
+test('a photo straight from a camera is made small before it is sent', async ({ page }) => {
+  const event = await newEvent({ title: 'Ảnh lớn', rejected: 'Thiếu ảnh' })
+  await signIn(page, `/organizer/events/${event.id}`, event.organizer)
+  // 4,000 pixels wide, grainy: more than the 5 MB the server takes.
+  const photo = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    ;[canvas.width, canvas.height] = [4000, 2250]
+    const draw = canvas.getContext('2d')!
+    const grain = draw.createImageData(4000, 2250)
+    for (let i = 0; i < grain.data.length; i++) grain.data[i] = i % 4 === 3 ? 255 : Math.random() * 90 + (i % 97)
+    draw.putImageData(grain, 0, 0)
+    return canvas.toDataURL('image/jpeg', 0.95).split(',')[1]!
+  })
+  const buffer = Buffer.from(photo, 'base64')
+  expect(buffer.length).toBeGreaterThan(5 * 1024 * 1024)
+  const [sent] = await Promise.all([
+    page.waitForRequest('**/poster'),
+    page.getByLabel('Chọn ảnh poster').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer }),
+  ])
+  const poster = page.getByRole('img', { name: 'Poster hiện tại' })
+  await expect(poster).toBeVisible()
+  await expect.poll(() => poster.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600)
+  expect((await sent.sizes()).requestBodySize).toBeLessThan(2 * 1024 * 1024)
+})
+
 test('a rejected event says why, is corrected, and goes back for review', async ({ page }) => {
   const reason = 'Mô tả còn sơ sài'
   const event = await newEvent({ title: 'Bị trả lại', rejected: reason })
