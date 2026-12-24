@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import (
     Text,
@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
 
 from app.auth.security import get_optional_user, oauth2_scheme, require_role
 from app.config import LOCAL_TZ, settings
@@ -752,32 +753,58 @@ def _image_ext(data: bytes) -> str | None:
     return None
 
 
-@router.post("/events/{event_id}/poster")
+async def _sent_image(request: Request) -> tuple[bytes, str]:
+    """The image sent as `file`, and its extension. For an endpoint that has checked who is asking:
+    declared as a File() parameter, FastAPI would store the whole body before the token is even
+    looked at, and /tmp is memory (compose.prod.yml). Document the body with IMAGE_BODY."""
+    async with request.form() as form:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise validation_error(
+                "Send the image as `file`.", [{"loc": ["body", "file"], "message": "not a file"}]
+            )
+        data = await file.read(MAX_POSTER_BYTES + 1)
+    if len(data) > MAX_POSTER_BYTES:
+        raise AppError(422, "FILE_TOO_LARGE", "The image must be 5 MB or smaller.")
+    ext = _image_ext(data)
+    if ext is None:
+        raise AppError(422, "UNSUPPORTED_FILE", "The image must be a JPEG, PNG or WebP.")
+    return data, ext
+
+
+_FILE = {"type": "string", "format": "binary"}
+_FORM = {"type": "object", "required": ["file"], "properties": {"file": _FILE}}
+IMAGE_BODY = {
+    "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": _FORM}}}
+}
+
+
+@router.post("/events/{event_id}/poster", openapi_extra=IMAGE_BODY)
 async def upload_poster(
     event_id: uuid.UUID,
-    file: UploadFile = File(),
+    request: Request,
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    return {"poster_url": await _replace_picture(session, event_id, user, file, "poster")}
+    return {"poster_url": await _replace_picture(session, event_id, user, request, "poster")}
 
 
-@router.post("/events/{event_id}/seat-map")
+@router.post("/events/{event_id}/seat-map", openapi_extra=IMAGE_BODY)
 async def upload_seat_map(
     event_id: uuid.UUID,
-    file: UploadFile = File(),
+    request: Request,
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """A picture of the stage and its sections. Customers pick seats from GET /shows/{id}/seats."""
-    return {"seat_map_url": await _replace_picture(session, event_id, user, file, "seat_map")}
+    return {"seat_map_url": await _replace_picture(session, event_id, user, request, "seat_map")}
 
 
 async def _replace_picture(
     session: AsyncSession,
     event_id: uuid.UUID,
     user: User,
-    file: UploadFile,
+    request: Request,
     kind: Literal["poster", "seat_map"],
 ) -> str:
     name = {"poster": "poster", "seat_map": "seat map"}[kind]
@@ -789,12 +816,7 @@ async def _replace_picture(
         raise invalid_state(refused)
     old_url = getattr(event, column)
     await session.commit()  # no connection is held while the file goes over the network
-    data = await file.read(MAX_POSTER_BYTES + 1)
-    if len(data) > MAX_POSTER_BYTES:
-        raise AppError(422, "FILE_TOO_LARGE", f"The {name} must be 5 MB or smaller.")
-    ext = _image_ext(data)
-    if ext is None:
-        raise AppError(422, "UNSUPPORTED_FILE", f"The {name} must be a JPEG, PNG or WebP image.")
+    data, ext = await _sent_image(request)
     key = f"{kind.replace('_', '-')}s/{event_id}-{uuid.uuid4().hex}.{ext}"
     url = await save_public(key, data, POSTER_TYPES[ext])
     # Checked again as it is written: the event may have been submitted while the file was

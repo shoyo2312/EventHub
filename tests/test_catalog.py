@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 from sqlalchemy import event, insert, select, text, update
 
 from app import storage
@@ -826,3 +827,31 @@ async def test_my_events_are_the_organizers_own_newest_first(client, make_user):
     page = (await client.get("/me/events", params=rest, headers=org_h)).json()
     assert ([e["title"] for e in page["items"]], page["next_cursor"]) == (["First"], None)
     assert (await client.get("/me/events", headers=(await make_user())[1])).status_code == 403
+
+
+@pytest.mark.parametrize("picture", ["poster", "seat-map"])
+async def test_a_picture_is_not_read_before_its_sender_may_upload_it(client, make_user, picture):
+    """FastAPI stores the whole body of a File() parameter before it looks at the token: 110 files
+    at once, from anyone, were more memory than an API process may use."""
+    _, org_h = await make_user("organizer")
+    _, other_h = await make_user("organizer")
+    _, customer_h = await make_user()
+    event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
+    url = f"/events/{event_id}/{picture}"
+    read = 0
+
+    async def body():
+        nonlocal read
+        for _ in range(100):
+            read += 1
+            yield b"x" * 65536
+
+    kind = {"Content-Type": "multipart/form-data; boundary=b"}
+    for headers, status in [({}, 401), (customer_h, 403), (other_h, 404)]:
+        r = await client.post(url, content=body(), headers=headers | kind)
+        assert (r.status_code, read) == (status, 0)
+
+    for sent in ({"files": {"image": ("p.png", PNG)}}, {"data": {"file": "text"}}, {"json": {}}):
+        r = await client.post(url, headers=org_h, **sent)
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["details"]["fields"][0]["loc"] == ["body", "file"]
