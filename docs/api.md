@@ -98,6 +98,7 @@ Every error uses the same body:
 | POST | `/me/email` | Any user | |
 | POST | `/me/password` | Any user | |
 | POST | `/me/terms` | Any user | |
+| GET | `/config` | Public | |
 | GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
@@ -316,6 +317,16 @@ An admin cannot remove their own admin role (`409 INVALID_STATE`), so only anoth
 ---
 
 ## 5. Catalog (public)
+
+### `GET /config`
+
+What the website cannot know when it is built, because staging and production differ. Nothing in it is secret.
+
+```json
+{ "terms_version": "2026-12", "turnstile_site_key": "0x4AAA..." }
+```
+
+`terms_version` is the version `POST /auth/register` and `POST /me/terms` accept. `turnstile_site_key` is the CAPTCHA widget's public key, `null` when this server has none. Sent with `Cache-Control: public, max-age=60`.
 
 ### `GET /shows` (US-01)
 

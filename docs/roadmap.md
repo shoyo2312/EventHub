@@ -6,7 +6,7 @@
 
 **Đích đến.** Làm xong mọi bước 🔴 thì EventHub bán được vé thật và nhận tiền thật, cho đợt mở bán khoảng 1.000 người cùng lúc, trên một máy chủ, có sao lưu, giám sát và quy trình deploy. Giai đoạn 8 đưa hệ thống lên 10.000–30.000 người, và chỉ làm khi số đo cho thấy cần.
 
-**Phạm vi.** Repo này chỉ là backend. Muốn khách dùng được thì phải có thêm một frontend ở repo khác; các trang tối thiểu nằm ở [bước 3.10](#310-cors-và-openapi-cho-frontend).
+**Phạm vi.** Repo này gồm API (`app/`) và trang web (`web/`) cho khách, nhà tổ chức, người soát vé và admin. Hai phần được test và deploy cùng nhau, từ cùng một commit.
 
 **Tài liệu liên quan:** [requirements.md](requirements.md) (các mã US-xx), [scenarios.md](scenarios.md) (các mã #số), [scaling.md](scaling.md) (các mã S1–S9), [flows.md](flows.md), [data-model.md](data-model.md), [api.md](api.md).
 
@@ -163,13 +163,13 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
 - [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
-- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; còn đăng ký thật từ frontend
+- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; trang đăng ký có widget; còn `TURNSTILE_SITE_KEY` và tên miền trang web ở staging, rồi đăng ký thật
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
-- [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴 · code và test xong; còn nội dung điều khoản do luật sư soạn và ô đồng ý ở frontend
+- [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴 · code, test và ô đồng ý ở trang đăng ký xong; còn nội dung điều khoản do luật sư soạn
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · code và test xong; còn diễn thử với người đóng vai khách
-- [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · CORS, `SeatMapOut` và artifact `openapi.json` trong CI xong; còn `fetch` từ trình duyệt và luồng mua vé ở staging
+- [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · trang web nằm trong repo (`web/`); CI so kiểu dữ liệu của nó với API và chạy test trình duyệt trên cụm production; còn luồng mua vé ở staging
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
 - [x] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · huỷ 10.000 đơn trên staging mất 0,33 giây
 - [x] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
@@ -199,7 +199,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
 - [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
 - [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
-- [ ] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · backend xong; còn frontend chuyển sang dùng nó
+- [x] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · trang chọn ghế tải sơ đồ một lần rồi chỉ hỏi trạng thái
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
 **Giai đoạn 7: Ra mắt** (3 ngày, cộng thời gian chờ)
@@ -274,8 +274,9 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 | | Dev | Staging | Production |
 | --- | --- | --- | --- |
 | Chạy ở | Máy của bạn, `docker-compose.yml` | Máy ở nhà, cạnh Coolify, `compose.prod.yml` ([4.1](#41-máy-chủ)) | VPS lớn, `compose.prod.yml` |
-| API | `localhost:8000` | `api-staging.<domain>` | `api.<domain>` |
-| API cho admin | như trên | `admin-staging.<domain>` | `admin.<domain>` |
+| Trang web | `localhost:3000` | `staging.<domain>` | `<domain>` |
+| API cho SePay, Resend và ứng dụng khác | `localhost:8000` | `api-staging.<domain>` | `api.<domain>` |
+| Trang admin và API của nó | như trên | `admin-staging.<domain>` | `admin.<domain>` |
 | Ảnh | MinIO trong `docker-compose.yml`, `localhost:9000/eventhub-media` | R2, `eventhub-media-staging.<domain>` | R2, `media.<domain>` |
 | Email | Mailpit | Resend, gửi từ `mail-staging.<domain>` | Resend, gửi từ `mail.<domain>` |
 | SePay | Chế độ Test | Chế độ Test | Chế độ Live |
@@ -284,7 +285,7 @@ Không viết code. Làm trước vì vài việc phải chờ: xác minh tên m
 
 Staging cũng đặt `APP_ENV=production`, để lỗi thiếu cấu hình lộ ra ở đó chứ không phải ở máy thật.
 
-Nếu tên miền còn dùng cho trang khác thì `api`, `admin` hoặc `media` có thể đã có chủ. Khi đó dùng `api-eventhub.<domain>`, `admin-eventhub.<domain>` và `eventhub-media.<domain>`: nginx nhận mọi tên bắt đầu bằng `api.`, `api-`, `admin.` hoặc `admin-`.
+Nếu tên miền còn dùng cho trang khác thì `api`, `admin` hoặc `media` có thể đã có chủ. Khi đó dùng `api-eventhub.<domain>`, `admin-eventhub.<domain>` và `eventhub-media.<domain>`. nginx chỉ mở API cho admin ở tên bắt đầu bằng `admin.` hoặc `admin-`; mọi tên khác đều nhận trang web và API công khai.
 
 **Kiểm tra.** `dig +short NS <domain>` trả về máy chủ tên miền của Cloudflare.
 
@@ -1030,7 +1031,7 @@ def _verify_svix(secret: str, headers: Headers, body: bytes) -> bool:
 
 **Vì sao.** Giới hạn 30 tài khoản mỗi IP mỗi giờ bị vượt qua dễ dàng bằng nhiều IP (#83, S7).
 
-**Cần có.** Cloudflare → Turnstile → tạo widget, khai báo tên miền frontend. Nhận **site key** (công khai, đưa cho frontend) và **secret key** (cho backend).
+**Cần có.** Cloudflare → Turnstile → tạo widget, khai báo tên miền frontend. Nhận **site key** (công khai, `TURNSTILE_SITE_KEY`) và **secret key** (`TURNSTILE_SECRET_KEY`). Trang web hỏi API lấy site key (`GET /config`), nên một bản build chạy được ở mọi môi trường.
 
 **Cách làm.**
 1. File mới `app/captcha.py`:
@@ -1102,7 +1103,7 @@ for k in 1x 2x 3x; do curl -s https://challenges.cloudflare.com/turnstile/v0/sit
 1. Migration: `users.terms_version text NULL`, `users.terms_accepted_at timestamptz NULL`.
 2. `RegisterIn` thêm `terms_version: str`, phải bằng `settings.terms_version`, không thì 422.
 3. Khi điều khoản đổi: `GET /me` trả `terms_outdated: true`, và `POST /me/terms` ghi nhận lần đồng ý mới.
-4. Nội dung điều khoản và chính sách dữ liệu do luật sư soạn ([7.2](#72-pháp-lý-và-kế-toán)), nằm ở frontend. Giữ lại mọi phiên bản cũ.
+4. Nội dung điều khoản và chính sách dữ liệu do luật sư soạn ([7.2](#72-pháp-lý-và-kế-toán)), nằm ở trang web (`/terms`). Giữ lại mọi phiên bản cũ.
 
 **Kiểm tra.** Test đăng ký thiếu hoặc sai phiên bản nhận 422; đăng ký đúng thì DB có cả hai cột.
 
@@ -1192,7 +1193,9 @@ Mọi `POST` đều gọi `audit(...)`. Cần index mới cho tìm email theo ph
 
 🔴 · 0,5 ngày · phần CORS đã 🧪
 
-**Vì sao.** Frontend nằm ở tên miền khác nên trình duyệt sẽ chặn mọi request. `GET /shows/{id}/seats` chưa có kiểu trả về trong OpenAPI, nên không sinh được client tự động.
+**Vì sao.** Trang ở tên miền khác gọi API thì trình duyệt chặn mọi request. `GET /shows/{id}/seats` chưa có kiểu trả về trong OpenAPI, nên không sinh được client tự động.
+
+Trang web của EventHub gọi API ở chính tên miền của nó ([4.3](#43-nginx)) nên không cần CORS. CORS dành cho ứng dụng khác và cho `api.<domain>`.
 
 **Cách làm.**
 1. `app/main.py`:
@@ -1211,7 +1214,7 @@ app.add_middleware(
    `"*"` là cố ý. API không dùng cookie, nên một trang lạ không có token của khách thì chỉ nhận được đúng những gì `curl` nhận được. Giá trị cố định còn giúp bản cache ở Cloudflare dùng được cho mọi trang ([4.5](#45-cache-dữ-liệu-công-khai-ở-cdn)). Điều kiện đi kèm: **không bao giờ chuyển sang xác thực bằng cookie** mà không sửa lại chỗ này.
 
 2. Thêm model `SeatMapOut` và khai báo `responses={200: {"model": SeatMapOut}}`. Cách này chỉ ảnh hưởng tài liệu, không làm chậm, vì hàm vẫn trả thẳng JSON đã dựng.
-3. CI xuất `openapi.json` thành artifact, để frontend sinh client từ đó.
+3. CI xuất `openapi.json` thành artifact. Job `web` sinh lại `web/src/api/schema.d.ts` từ file đó và đỏ nếu nó khác bản trong repo, nên không ai đổi được API mà quên trang web.
 
 **Trang tối thiểu mà frontend phải có:**
 
@@ -1233,7 +1236,9 @@ app.add_middleware(
 - [ ] Từ một trang ở tên miền bất kỳ, mở console trình duyệt và `fetch` danh sách show thành công.
 - [x] 20/12/2026, Chrome trên máy dev: trang ở origin khác đọc được mã lỗi và `X-Request-ID` của lỗi 500, và của 413, 503 do nginx tự trả (cả `Retry-After`). Trước đó lỗi 500 được tạo bên ngoài `CORSMiddleware` nên không có header CORS, frontend chỉ thấy `TypeError: Failed to fetch`.
 
-**Đạt khi** frontend chạy trọn luồng mua vé ở staging.
+**Đạt khi** trang web chạy trọn luồng mua vé ở staging.
+
+**Kết quả (24/12/2026).** Trang web có đủ các trang ở bảng trên, trừ trang nhập tài khoản nhận hoàn tiền: API chưa có endpoint đó ([3.8](#38-báo-khách-khi-tiền-có-vấn-đề)). Job `e2e` của CI dựng `compose.prod.yml` với image thật, nginx, và user chỉ đọc ghi dữ liệu, rồi mua vé, bán vé, soát vé và duyệt sự kiện bằng Chrome, ở cỡ máy tính và cỡ điện thoại.
 
 ### 3.11 Tài khoản soát vé
 
@@ -1509,7 +1514,7 @@ docker compose build postgres
 docker compose up -d --wait postgres redis
 docker compose exec -T postgres psql -U eventhub -v password='<mật khẩu của eventhub_app>' < ops/postgres/app-role.sql
 docker compose run --rm migrate
-docker compose up -d --wait api_a api_b api_c api_d worker
+docker compose up -d --wait api_a api_b api_c api_d worker web
 docker compose up -d nginx
 docker compose run --rm api_a python -m app.seed admin <email của bạn>
 echo "$TAG" > .release
@@ -1547,8 +1552,9 @@ echo "$TAG" > .release
 
 **Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
 
-- **Tên miền.** nginx nhận mọi tên bắt đầu bằng `api.`, `api-`, `admin.` hoặc `admin-`, nên staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ hai tên miền khai trong Tunnel mới tới được nginx.
-
+- **Tên miền.** Tên bắt đầu bằng `admin.` hoặc `admin-` là của admin; mọi tên khác nhận trang web cùng API công khai. Vì vậy staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ những tên khai trong Tunnel mới tới được nginx.
+- **Trang web.** Container `web` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai.
+- **Xem trước link chia sẻ.** Facebook và Zalo không chạy JavaScript. nginx chèn vào mỗi trang các thẻ `og:` mà API viết (`/_head/events/{id}`), và giữ lại 60 giây. API không trả lời trong 2 giây thì trang vẫn mở, chỉ mang tên EventHub ([`ops/nginx/website.conf`](../ops/nginx/website.conf)).
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
 - **Mỗi bản API được khai hai lần trong `upstream`.** Lần đầu với `max_fails=1`: bản nào không nhận kết nối trong 2 giây thì được bỏ qua 2 giây. Lần sau với `backup max_fails=0`: khi **mọi** bản đều đang bị bỏ qua thì đó là quá tải chứ không phải chết máy, nên nginx vẫn gửi tiếp. Thiếu phần `backup`, nginx từ chối tất cả ngay lập tức dù API vẫn chạy ([6.2](#62-đo-mốc-1000-khách-trên-staging)). Chỉ dùng `max_fails=0` cho danh sách chính thì cũng không được: đã thử, giết một bản API ở 500 lượt mỗi giây thì 130 request nhận 503.
@@ -1564,10 +1570,11 @@ echo "$TAG" > .release
 n() { docker compose exec -T nginx curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $1" "http://127.0.0.1$2"; }
 n api.<domain> /api/v1/admin/events      # 404
 n admin.<domain> /api/v1/admin/events    # 401
+n <domain> /                             # 200, trang web
 n api.<domain> /metrics                  # 404
 ```
 
-Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Ba mục dưới đây đạt ở staging ngày 24/12/2026.
+Trên staging (21/12/2026), ba lệnh `n` về API, với `api-staging` và `admin-staging`, cho đúng 404, 401, 404; `/docs` cũng trả 404. Ba mục dưới đây đạt ở staging ngày 24/12/2026.
 
 - [x] Đăng nhập sai từ điện thoại dùng 4G, rồi `docker compose exec redis redis-cli --scan --pattern 'rl:login:ip*'`: thấy đúng IP công cộng của điện thoại, không phải `172.30.*`. Trình duyệt điện thoại không gửi được `POST` khi chưa có trang web, nên đã thử làm hai nửa: request của điện thoại tới nginx mang đúng địa chỉ IPv6 công cộng của nó, và một lần đăng nhập sai gửi qua nginx với địa chỉ đó được tính cho dải /64 của điện thoại.
 - [x] Gửi body 200 KB tới `/auth/register`: nhận 413 với thân JSON đúng khuôn lỗi của API.
@@ -1590,11 +1597,12 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 
 **Cách làm.**
 
-1. **Tunnel.** Cloudflare → Networking → Tunnels → tạo một tunnel cho mỗi môi trường. Chép token vào `TUNNEL_TOKEN` trong `.env`. Thêm hai địa chỉ, đều trỏ về `http://nginx:80`: `api.<domain>` và `admin.<domain>`. Rồi `docker compose up -d --no-deps cloudflared`; thiếu `--no-deps` thì Compose kéo theo cả API và tìm image `unused` ghi trong `.env`. Tên miền phải bắt đầu bằng `api` và `admin` như ở [0.2](#02-tên-miền-và-ba-môi-trường), nếu không nginx sẽ từ chối.
+1. **Tunnel.** Cloudflare → Networking → Tunnels → tạo một tunnel cho mỗi môi trường. Chép token vào `TUNNEL_TOKEN` trong `.env`. Thêm ba địa chỉ, đều trỏ về `http://nginx:80`: `<domain>` (trang web, đúng giá trị `FRONTEND_URL`), `api.<domain>` và `admin.<domain>`. Rồi `docker compose up -d --no-deps cloudflared`; thiếu `--no-deps` thì Compose kéo theo cả API và tìm image `unused` ghi trong `.env`. Tên của admin phải bắt đầu bằng `admin.` hoặc `admin-`: nginx chỉ mở API cho admin ở đó, nên đặt tên khác thì trang admin không dùng được. Tên miền của trang web cũng phải nằm trong danh sách của widget Turnstile, nếu không thì không ai đăng ký được (lỗi 110200).
 
 2. **Access cho admin.** Zero Trust → Access → tạo ứng dụng cho `admin.<domain>`, chỉ cho phép email của bạn, đăng nhập bằng mã gửi qua email. Gói miễn phí cho tối đa 50 người. Nhờ vậy, lộ mật khẩu admin thôi là chưa đủ để vào: đây là lớp xác thực thứ hai mà không phải viết code.
-   - Trang admin **phải nằm cùng tên miền** `admin.<domain>`. Access nhận ra bạn bằng cookie; gọi từ tên miền khác thì trình duyệt không gửi cookie đó, và CORS `*` cũng không cho phép. Vì vậy nginx lấy trang web từ `FRONTEND_URL` và hiện nó ở `admin.<domain>`: mở `https://admin.<domain>/admin`. Chỉ đọc, và không chuyển cookie hay header nào của bạn sang trang web. `FRONTEND_URL` ghi trong `.env`, giống `.env.app`; để trống thì tên miền này chỉ có API như trước. Đổi giá trị xong thì chạy `docker compose up -d --no-deps nginx`.
+   - Trang admin **phải nằm cùng tên miền** `admin.<domain>`. Access nhận ra bạn bằng cookie; gọi từ tên miền khác thì trình duyệt không gửi cookie đó, và CORS `*` cũng không cho phép. Vì vậy nginx hiện cùng trang web đó ở cả `admin.<domain>`: mở `https://admin.<domain>/admin`.
    - Gọi từ terminal: `cloudflared access curl https://admin.<domain>/api/v1/admin/orders -H "Authorization: Bearer ..."`.
+   - Ở staging, làm tương tự cho `staging.<domain>`. Tạo ứng dụng Access **trước** khi thêm địa chỉ vào Tunnel, để trang không lúc nào mở cho người lạ.
    - Làm tương tự cho `api-staging.<domain>`, trừ hai đường dẫn webhook của SePay và Resend cùng `/health/live`: thêm chính sách Bypass cho ba đường dẫn này.
 
 3. **SSL/TLS → Edge Certificates:** bật "Always Use HTTPS", TLS tối thiểu 1.2, và HSTS với thời hạn ngắn (1 tháng) trước, tăng dần sau. Để tắt includeSubDomains và Preload. Các mục này áp dụng cho cả tên miền, gồm mọi trang khác dùng chung nó.
@@ -1606,9 +1614,9 @@ Trên staging (21/12/2026), ba lệnh `n` trên, với `api-staging` và `admin-
 | Luật | Biểu thức | Hành động |
 | --- | --- | --- |
 | Đường dẫn rác | `http.host eq "api.<domain>" and not starts_with(http.request.uri.path, "/api/") and not starts_with(http.request.uri.path, "/health/") and not starts_with(http.request.uri.path, "/cdn-cgi/")` | Block |
-| Phương thức lạ | `http.host in {"api.<domain>" "admin.<domain>"} and not http.request.method in {"GET" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "HEAD"}` | Block |
+| Phương thức lạ | `http.host in {"<domain>" "api.<domain>" "admin.<domain>"} and not http.request.method in {"GET" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "HEAD"}` | Block |
 
-   `/cdn-cgi/` là đường dẫn Cloudflare tự dùng, kể cả cho trang đăng nhập Access. Cả hai luật ghi rõ tên máy, vì trang khác có thể dùng chung tên miền.
+   Luật thứ nhất chỉ dành cho `api.<domain>`: đừng thêm tên của trang web vào, vì trang web dùng mọi đường dẫn. `/cdn-cgi/` là đường dẫn Cloudflare tự dùng, kể cả cho trang đăng nhập Access. Cả hai luật ghi rõ tên máy, vì trang khác có thể dùng chung tên miền.
 
    Chỉ dùng **Block** cho API, đừng dùng Managed Challenge. Ứng dụng gọi API không hiện được trang thử thách nên sẽ hỏng.
 
@@ -1668,10 +1676,11 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
 **Cách làm ở Cloudflare.**
 
 3. Caching → Cache Rules → một luật:
-   - Điều kiện: `http.host eq "api.<domain>" and http.request.method eq "GET" and (http.request.uri.path eq "/api/v1/shows" or http.request.uri.path wildcard "/api/v1/shows/*/seats*" or http.request.uri.path wildcard "/api/v1/events/*")`
+   - Điều kiện (khách gọi API ở tên miền của trang web, nên phải có cả tên đó): `http.host in {"<domain>" "api.<domain>"} and http.request.method eq "GET" and (http.request.uri.path eq "/api/v1/shows" or http.request.uri.path wildcard "/api/v1/shows/*/seats*" or http.request.uri.path wildcard "/api/v1/events/*")`
    - Cache eligibility: **Eligible for cache**.
    - Edge TTL: **Use cache-control header if present, bypass cache if not**. Đừng chọn "Ignore cache-control": khi đó gói Free buộc tối thiểu 2 giờ.
    - Browser TTL: **Respect origin**. Theo tài liệu Cloudflare, thiếu dòng này thì Browser Cache TTL chung của tên miền (4 giờ) thay cho `max-age=2`, và trình duyệt giữ sơ đồ ghế cũ tới 4 giờ.
+   File của trang web trong `/assets/` không cần luật: Cloudflare tự cache theo đuôi file, và tên file đổi mỗi khi nội dung đổi.
 4. Bật Smart Tiered Cache, để các trung tâm dữ liệu hỏi nhau trước khi hỏi máy chủ của bạn. Tắt Always Online: khi nó bật, Cloudflare bỏ qua `stale-while-revalidate`.
 
 **Kiểm tra.**
@@ -1758,7 +1767,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 7. `IMAGE_OWNER` trong `.env` là tên tài khoản GitHub, viết thường.
 8. Khi máy chủ đã sẵn sàng, thêm biến cấp repo (Settings → Secrets and variables → Actions → Variables) `DEPLOY_STAGING` bằng `true`, rồi sau này `DEPLOY_PRODUCTION`. Chưa có biến thì workflow chỉ build image và bỏ qua phần deploy, nên merge vào `main` không bị đỏ. Production chỉ chạy sau khi staging thành công.
 
-**Luồng hoạt động:** merge vào `main` → CI → build image gắn mã commit → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
+**Luồng hoạt động:** merge vào `main` → CI → build hai image gắn mã commit, `eventhub:<commit>` cho API và `eventhub:web-<commit>` cho trang web → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 
 **Quay lui:** Actions → deploy → Run workflow → điền mã commit cũ. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
 
@@ -1805,7 +1814,8 @@ Sửa so với bản mẫu, mỗi điểm có test trong `tests/test_deploy.py`:
 - **Danh sách bản API đọc từ `compose.prod.yml` của chính commit đang deploy** (23/12/2026). Trước đó nó nằm cứng trong script, nên quay lui về một commit có ít bản API hơn sẽ hỏng.
 - **Chỉ dọn image của EventHub** (theo nhãn trong `Dockerfile`). Bản mẫu xoá image không dùng của mọi dự án trên máy.
 
-Hai điều cần nhớ:
+Ba điều cần nhớ:
+- **Máy chủ chạy `deploy.sh` của bản đang chạy, không phải của bản sắp deploy.** Thêm một dịch vụ mới vào cụm thì lần deploy đầu chưa khởi động nó: chạy lại workflow với cùng mã commit.
 - **Đừng `git revert` một commit có migration theo cách xoá luôn file migration.** DB đã ở bản mới, Alembic báo `Can't locate revision` và mọi lần deploy sau đều hỏng (hệ thống vẫn chạy bản cũ). Giữ file migration, chỉ sửa code.
 - Bản nào đổi image hoặc cấu hình container của nginx thì khách mất kết nối khoảng một giây lúc nginx được dựng lại.
 
@@ -2503,6 +2513,8 @@ Cùng ngày: show mới bật hàng chờ mặc định (`test_a_new_show_has_a_
 
 **Đạt khi** test đạt, và frontend chỉ tải sơ đồ đầy đủ một lần.
 
+**Kết quả (24/12/2026).** Trang chọn ghế tải sơ đồ một lần, rồi hỏi `/seats/status` mỗi 3 giây (`web/src/pages/Buy.tsx`).
+
 **Kết quả (18/12/2026).** Backend xong (`test_seat_status_is_one_letter_per_seat_in_seat_map_order`). Show 20.000 ghế đo trên máy dev: `/seats/status` 20.056 byte, 11 ms; `/seats` 2,75 MB, 142 ms. Khác kế hoạch:
 - Mỗi ký tự là chữ cái đầu của trạng thái trong `/seats`, nên có thêm `I` cho vé mời ([3.15](#315-khoá-ghế-không-bán-và-vé-mời)). `/seats` vốn đã công khai trạng thái này.
 - Cả chuỗi được ghép ngay trong Postgres (`string_agg` theo `seat_id`), nên chỉ trả về một dòng. Thứ tự đúng với `/seats` vì venue tạo mọi ghế trong một lệnh INSERT, theo thứ tự khai báo.
@@ -2914,7 +2926,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `IMAGE_OWNER` | Tên tài khoản GitHub, viết thường |
 | `TAG` | `unused`. `deploy.sh` ghi đè bằng mã commit |
 | `TUNNEL_TOKEN` | 🔑 Cloudflare Tunnel |
-| `FRONTEND_URL` | Địa chỉ trang web, giống trong `.env.app`. nginx hiện trang admin của nó ở `admin.<domain>`. Trống: tên miền admin chỉ có API |
+| `MEDIA_BASE_URL` | Giống trong `.env.app`. Trang web chỉ cho trình duyệt tải ảnh từ địa chỉ này. Trống: từ mọi địa chỉ `https` |
 | `MIGRATE_DATABASE_URL` | 🔑 `postgresql+asyncpg://eventhub:...@postgres:5432/eventhub`. User **chủ bảng**, chỉ dùng cho migration |
 | `REDIS_PASSWORD` | 🔑 `openssl rand -hex 32`. Trống thì Redis không có mật khẩu. Bật trên máy đang chạy: [4.9](#49-xoay-khoá) |
 | `PG_SHARED_BUFFERS`, `PG_CACHE_SIZE` | 25% và 60% RAM: `2GB` và `5GB` cho máy 8 GB |
@@ -2929,13 +2941,14 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `JWT_SECRET` | ✅ | | 🔑 `openssl rand -hex 32` |
 | `JWT_EXPIRES_SECONDS` | | 3.5 | `604800` (7 ngày) |
 | `JWT_STAFF_EXPIRES_SECONDS` | | 3.5 | `43200` (12 giờ) |
-| `FRONTEND_URL` | ✅ | 3.2 | `https://<domain>`, gốc của link trong email |
+| `FRONTEND_URL` | ✅ | 3.2 | `https://<domain>`: địa chỉ trang web, gốc của link trong email |
 | `TERMS_VERSION` | ✅ | 3.6 | Ví dụ `2026-12` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` | ✅ | 3.2 | `smtp.resend.com`, `587`, `resend` |
 | `SMTP_PASSWORD` | ✅ | 3.2 | 🔑 API key của Resend |
 | `MAIL_FROM` | ✅ | 3.2 | `EventHub <ve@mail.<domain>>` |
 | `RESEND_WEBHOOK_SECRET` | ✅ | 3.2 | 🔑 `whsec_...` |
 | `TURNSTILE_SECRET_KEY` | ✅ | 3.4 | 🔑 Từ chối khoá thử `1x`, `2x`, `3x` |
+| `TURNSTILE_SITE_KEY` | | 3.4 | Công khai, cùng widget với khoá trên. Thiếu thì app vẫn chạy nhưng không ai đăng ký được trên trang web |
 | `S3_ENDPOINT_URL`, `S3_BUCKET` | ✅ | 3.1 | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `eventhub-media` |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | ✅ | 3.1 | 🔑 Chỉ bucket ảnh |
 | `MEDIA_BASE_URL` | ✅ | 3.1 | `https://media.<domain>`, đúng tên ở Custom Domains của bucket ảnh |

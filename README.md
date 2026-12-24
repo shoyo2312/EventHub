@@ -2,7 +2,7 @@
 
 # 🎫 EventHub
 
-**Backend API for selling concert tickets under flash-sale traffic.**
+**Selling concert tickets under flash-sale traffic: the API and the website.**
 
 No double-sold seats · Exactly-once payments · A waiting room for the rush
 
@@ -11,6 +11,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-8-DC382D?logo=redis&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Coverage](https://img.shields.io/badge/coverage-%E2%89%A590%25-brightgreen)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -26,7 +27,7 @@ No double-sold seats · Exactly-once payments · A waiting room for the rush
 
 > [!NOTE]
 > **Status: built, tested and running on a staging server. Not in production yet.**
-> Seat holds, checkout, bank-transfer payments with reconciliation, the waiting room, QR tickets, gate scanning, emails and admin tools all work and are covered by tests.
+> Seat holds, checkout, bank-transfer payments with reconciliation, the waiting room, QR tickets, gate scanning, emails and admin tools all work, in the API and on the website, and are covered by tests.
 > The steps to production are in the [roadmap](docs/roadmap.md) (in Vietnamese).
 
 ## ✨ Highlights
@@ -66,10 +67,18 @@ Background jobs (ticket issuing, emails, releasing expired holds, payment reconc
 uv run python -m app.worker
 ```
 
+The website has a backend of its own for trying things out, with a made-up bank account. It needs [Node.js](https://nodejs.org/) 26 and, in the `web` folder, two more terminals ([more](web/README.md)):
+
+```bash
+npm install && npm run backend   # an API on :8010 and its worker
+npm run dev                      # the website
+```
+
 Once everything is up:
 
 | Service | URL |
 | --- | --- |
+| 🎫 Website | http://localhost:3000 |
 | 📖 API docs (Swagger) | http://localhost:8000/docs |
 | 📬 Mailpit (captured emails) | http://localhost:8025 |
 | 🪣 MinIO console (posters) | http://localhost:9001 |
@@ -80,6 +89,12 @@ The tests run against the same Docker services:
 
 ```bash
 uv run pytest -q
+```
+
+The browser tests run against the production stack, built and started here with made-up keys:
+
+```bash
+cd web && e2e/stack.sh && STACK=1 npm run e2e
 ```
 
 ## 🧩 Features
@@ -122,13 +137,13 @@ Every claim above is backed by something you can run.
 | ✅ Concurrent seat booking | `test_only_one_of_100_concurrent_holds_wins` in [tests/test_booking.py](tests/test_booking.py) | 100 customers try to hold the same seat at once, 50 rounds. Every round, exactly one wins and the other 99 get `SEAT_UNAVAILABLE`. |
 | ✅ Exactly-once payment | `test_checkout_then_webhook_replayed_20_times_pays_once` and `test_reconciliation_recovers_50_dropped_webhooks` in [tests/test_payments.py](tests/test_payments.py) | The same webhook sent 20 times at once records one payment and issues tickets once. 50 orders whose webhooks never arrived are all paid by reconciliation. |
 | ✅ Flash-sale traffic | k6 on-sale script in [ops/load/](ops/load/), run against staging in [roadmap 6.2](docs/roadmap.md#62-đo-mốc-1000-khách-trên-staging) | 10,000 customers arrive within 5 seconds, queue, pick seats and pay. All 10,000 get tickets, with no failed request. Worst of three runs: p95 122 ms to hold seats, 66 ms to order, 73 ms for the payment webhook. Commit `305b7a4`.<br><br>50,000 people wait for one show while 2,000 others buy tickets for another. All 50,000 get into the queue and all 2,000 get tickets, with no failed request. Worst of two runs: p95 403 ms to hold seats. One target is missed: for the first 30 seconds of the sale, p95 to check a place in the queue is 490 ms, not under 200 ms. Commit `851ec43`.<br><br>Both measured on 24 December 2026, with four API containers on 8 CPU threads of an Intel i5-13400F with 32 GB of RAM, and k6 on the same machine. 100,000 people waiting is still too many: see the roadmap.<br><br>Public pages come from Cloudflare's cache: 716 views of one event page in 8 seconds sent 5 requests to the server ([roadmap 4.5](docs/roadmap.md#45-cache-dữ-liệu-công-khai-ở-cdn)). |
-| ✅ Production readiness | [CI workflow](.github/workflows/ci.yml) | Every push runs lint, the tests with at least 90% coverage, a full migration downgrade and upgrade, a dependency audit, and starts the Docker image. |
+| ✅ Production readiness | [CI workflow](.github/workflows/ci.yml) | Every push runs lint, the tests with at least 90% coverage, a full migration downgrade and upgrade, and a dependency audit. It then starts the production stack and, in Chrome, buys, sells and scans tickets on the website. |
 
 ## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    client["Frontend (separate repo)"] --> api[FastAPI]
+    client["Website (React)"] --> api[FastAPI]
     sepay[SePay] -->|webhook| api
     api --> pg[(PostgreSQL)]
     api -->|"waiting room, rate limits, cache"| redis[(Redis)]
@@ -160,9 +175,11 @@ app/
 ├── storage.py    # S3-compatible poster storage
 ├── mailer.py     # SMTP emails
 ├── captcha.py    # Cloudflare Turnstile
+├── site.py       # settings and link previews for the website
 ├── observability.py  # logs, Sentry, Prometheus metrics
 ├── worker.py     # runs the background jobs
 └── main.py       # FastAPI app
+web/              # the website: customers, organizers, gate staff and admins
 migrations/       # Alembic migrations
 tests/            # pytest suite, runs against real services
 ops/              # nginx, PostgreSQL backups, monitoring, load tests, deploy script
@@ -178,9 +195,10 @@ docs/             # requirements, API, flows, data model, roadmap
 | Language & API | Python 3.13, FastAPI, Pydantic |
 | Data | PostgreSQL 18, SQLAlchemy (async), Alembic |
 | Cache & waiting room | Redis 8 |
+| Website | React 19, TypeScript, Vite, TanStack Query, Tailwind CSS |
 | Storage | S3-compatible object storage (MinIO in dev, Cloudflare R2 in production) |
 | Payments | Vietnamese QR bank transfers through SePay |
-| Quality | Pytest, Ruff, GitHub Actions |
+| Quality | Pytest, Playwright, Vitest, Ruff, GitHub Actions |
 | Delivery | Docker, Docker Compose |
 
 Payments work in two layers: a webhook records each transfer as it arrives, and a reconciliation job asks SePay's API for any the webhook missed.
