@@ -148,7 +148,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 96 | Webhook hợp lệ | ✅ Trả `{"success": true}` (đã test thật) | — |
 | 97 | Sai chữ ký, thiếu header, chữ ký quá 5 phút, hoặc timestamp dài hàng trăm chữ số | ✅ (đã sửa) 401 `INVALID_SIGNATURE`, ở cả webhook của SePay và của Resend. Trước đó, timestamp từ 309 chữ số gây lỗi 500 mà người gửi không cần khoá | — |
 | 98 | `SEPAY_WEBHOOK_SECRET` để trống | ✅ Từ chối mọi webhook. Ở production thì app không khởi động | — |
-| 99 | ⚠️ Đổi secret trên SePay nhưng quên sửa `.env` | Mọi webhook bị 401, SePay gửi lại tối đa 7 lần rồi bỏ | Đối soát sẽ bù nếu có token. Thêm cảnh báo khi có nhiều 401 liên tiếp |
+| 99 | Đổi secret trên SePay nhưng quên sửa `.env` | ✅ Mọi webhook bị 401, SePay gửi lại tối đa 7 lần rồi bỏ. Đối soát vẫn tìm ra tiền nếu có token, chậm nhiều nhất khoảng 6 phút. (đã sửa) Worker báo qua Sentry khi ba giao dịch gần nhất đều không có webhook; trước đó không gì báo | — |
 | 100 | ⚠️ Đồng hồ server lệch quá 5 phút | Mọi webhook bị 401 | Bật đồng bộ giờ NTP trên server |
 | 101 | SePay gửi lại cùng một giao dịch, kể cả 20 lần | ✅ Chỉ xử lý một lần nhờ unique key, vẫn trả 200 | — |
 | 102 | Giao dịch tiền ra (`transferType: out`) | ✅ Bỏ qua, trả 200 | — |
