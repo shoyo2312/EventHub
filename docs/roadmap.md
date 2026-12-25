@@ -1681,6 +1681,7 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
 | `GET /shows`, `GET /events/{id}` đã publish | `public, max-age=2, stale-while-revalidate=30, stale-if-error=300` | Cũ 30 giây không sao. Máy chủ sập thì khách vẫn xem được 5 phút |
 | `GET /shows/{id}/seats/status` | `public, max-age=2` | `requirements.md` hứa chậm nhất 2 giây |
 | `GET /shows/{id}/seats` | `public, max-age=60` | Trang chỉ tải một lần, trạng thái ghế lấy từ `/seats/status` ([6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế)) |
+| `GET /config` | `public, max-age=60` | Trang nào cũng hỏi, để ghi địa chỉ hỗ trợ ở chân trang |
 | Ảnh ở `media.<domain>` | `public, max-age=31536000, immutable` | Tên file không bao giờ dùng lại |
 | **Mọi thứ khác**, gồm cả lỗi và sự kiện chưa publish | `no-store` | Middleware ở [5.1](#51-log-có-cấu-trúc-và-mã-request) tự thêm nếu thiếu |
 
@@ -1689,7 +1690,7 @@ Cloudflare có bốn quy tắc dễ làm hỏng việc này:
 **Cách làm ở Cloudflare.**
 
 3. Caching → Cache Rules → một luật:
-   - Điều kiện (khách gọi API ở tên miền của trang web, nên phải có cả tên đó): `http.host in {"<domain>" "api.<domain>"} and http.request.method eq "GET" and (http.request.uri.path eq "/api/v1/shows" or http.request.uri.path wildcard "/api/v1/shows/*/seats*" or http.request.uri.path wildcard "/api/v1/events/*")`
+   - Điều kiện (khách gọi API ở tên miền của trang web, nên phải có cả tên đó): `http.host in {"<domain>" "api.<domain>"} and http.request.method eq "GET" and (http.request.uri.path in {"/api/v1/shows" "/api/v1/config"} or http.request.uri.path wildcard "/api/v1/shows/*/seats*" or http.request.uri.path wildcard "/api/v1/events/*")`
    - Cache eligibility: **Eligible for cache**.
    - Edge TTL: **Use cache-control header if present, bypass cache if not**. Đừng chọn "Ignore cache-control": khi đó gói Free buộc tối thiểu 2 giờ.
    - Browser TTL: **Respect origin**. Theo tài liệu Cloudflare, thiếu dòng này thì Browser Cache TTL chung của tên miền (4 giờ) thay cho `max-age=2`, và trình duyệt giữ sơ đồ ghế cũ tới 4 giờ.
