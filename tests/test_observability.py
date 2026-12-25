@@ -99,6 +99,7 @@ class _Captured(Transport):
 def sentry_transport(monkeypatch):
     monkeypatch.setattr(observability.settings, "sentry_dsn", "http://key@127.0.0.1:9/1")
     transport = _Captured()
+    monkeypatch.setattr(observability, "_reported_at", {})
     observability.start_sentry(transport=transport)
     yield transport
     sentry_sdk.init()  # no DSN: nothing is sent again
@@ -160,6 +161,29 @@ async def test_every_new_admin_is_an_alert_of_its_own(sentry, client, make_user)
     assert len({tuple(e["fingerprint"]) for e in sentry}) == 2
     for event, user in zip(sentry, users, strict=True):
         assert str(user.id) in json.dumps(event) and user.email not in json.dumps(event)
+
+
+def test_an_outage_does_not_use_up_a_months_reports(sentry, monkeypatch):
+    """The free plan takes 5,000, and without PostgreSQL the worker logs 9,500 an hour."""
+    log = logging.getLogger("eventhub.worker")
+
+    def fails(error):
+        try:
+            raise error
+        except Exception:
+            log.exception("job failed")
+
+    for _ in range(20):
+        fails(OSError("PostgreSQL is away"))
+    fails(KeyError("a bug meanwhile"))  # is an alert of its own
+    for problem in ("sold seats without a ticket", "seats sold twice"):  # and so is each of these
+        log.error("check.sql: %d %s", 1, problem)
+    monkeypatch.setattr(observability, "REPEAT_AFTER", 0)  # later: still away
+    fails(OSError("PostgreSQL is away"))
+    sentry_sdk.flush()
+    kinds = [e["exception"]["values"][-1]["type"] for e in sentry if "exception" in e]
+    assert kinds == ["OSError", "KeyError", "OSError"]
+    assert len(sentry) == 5
 
 
 async def test_customer_mistakes_are_not_sent(sentry, client):

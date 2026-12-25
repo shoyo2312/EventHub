@@ -63,3 +63,8 @@ async def test_the_app_can_add_to_the_audit_log_but_not_rewrite_it():
         assert await allowed(connection, "orders") == everything
         await connection.run_sync(migrate, revoke.downgrade)
         assert await allowed(connection, "admin_actions") == everything
+        # The worker warns about an old backup: it may ask PostgreSQL when the last one ended.
+        see = text("SELECT has_function_privilege('eventhub_app', 'pg_ls_waldir()', 'execute')")
+        assert await connection.scalar(see) is False
+        await connection.run_sync(migrate, script.get_revision("9a4f0c6d21be").module.upgrade)
+        assert await connection.scalar(see) is True

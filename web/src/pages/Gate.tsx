@@ -61,7 +61,7 @@ const REFUSED: Record<string, [string, string]> = {
 
 type Result = {
   code: string
-  tone: 'good' | 'bad' | 'unknown'
+  tone: 'good' | 'bad' | 'unknown' | 'past'
   title: string
   detail: string
   scanned: boolean // the ticket counts as used, so its scan can be undone
@@ -76,6 +76,10 @@ export function Gate() {
   const [result, setResult] = useState<Result | null>(null)
   /** A code whose answer never arrived: the server may have let it in already. */
   const unsure = useRef('')
+  /** Whether a code came while another was being checked. It was not sent. */
+  const [skipped, setSkipped] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const byHand = useRef(false) // typed, or read by a scanner that types
   const summary = useQuery({
     queryKey: ['check-ins', showId],
     queryFn: () =>
@@ -143,25 +147,41 @@ export function Gate() {
   const undo = useMutation({
     mutationFn: (code: string) => api.POST('/api/v1/check-ins/undo', { body: { code } }),
     onSuccess: () => {
-      setResult(null)
+      dismiss()
       summary.refetch()
     },
   })
 
-  // A refusal stays until someone has seen it. A valid ticket makes way for the next one.
-  const waiting = scan.isPending || (!!result && result.tone !== 'good')
+  // A refusal stays until someone has seen it. A valid ticket makes way for the next one, and does
+  // not stay long: whoever comes next, with a ticket that cannot be read, is not the one welcomed.
+  const waiting = scan.isPending || result?.tone === 'bad' || result?.tone === 'unknown'
+  useEffect(() => {
+    if (result?.tone !== 'good') return
+    const id = setTimeout(() => setResult({ ...result, tone: 'past' }), 5000)
+    return () => clearTimeout(id)
+  }, [result])
+  const dismiss = () => {
+    setResult(null)
+    setSkipped(false)
+    // Where a scanner types. Not after the camera: a phone would open its keyboard.
+    if (byHand.current) field.current?.focus()
+  }
   const [fresh] = useState(once)
   const send = (code: string) => {
     undo.reset()
+    setSkipped(false)
     scan.mutate(code)
   }
   const onCode = (code: string) => {
-    if (fresh(code, Date.now(), waiting)) send(code)
+    if (!fresh(code, Date.now(), waiting)) return
+    byHand.current = false
+    send(code)
   }
 
   if (summary.error instanceof ApiError && [404, 422].includes(summary.error.status))
     return (
       <div className="page max-w-2xl py-16">
+        <title>Soát vé | EventHub</title>
         <Notice tone="warn">Tài khoản này không soát vé cho suất diễn này.</Notice>
         <Link to="/gate" className="btn btn-primary mt-6">
           Xem các suất diễn của tôi
@@ -170,7 +190,7 @@ export function Gate() {
     )
   return (
     <div className="page max-w-2xl pt-6">
-      <title>Soát vé | EventHub</title>
+      <title>{`${show ? `Soát vé: ${show.event_title}` : 'Soát vé'} | EventHub`}</title>
       <Link to="/gate" className="link">
         ← Đổi suất diễn
       </Link>
@@ -198,9 +218,16 @@ export function Gate() {
           </div>
         )}
         {/* Over the picture: below it, a small phone would not show it without scrolling. */}
-        <div aria-live="assertive" className="absolute inset-x-3 bottom-3">
+        <div aria-live="assertive" className="absolute inset-x-3 bottom-3 space-y-2">
+          {skipped && !scan.isPending && (
+            <p className="rounded-2xl bg-warn p-4 font-semibold text-white">
+              Vé quét sau chưa được kiểm tra, vì vé trước còn đang chờ. Hãy quét lại vé đó.
+            </p>
+          )}
           {scan.isPending ? (
             <p className="rounded-2xl bg-wash p-4 text-xl font-semibold">Đang kiểm tra…</p>
+          ) : result?.tone === 'past' ? (
+            <p className="rounded-2xl bg-wash px-4 py-2">Vé trước: {result.detail}</p>
           ) : (
             result && (
               <div
@@ -215,7 +242,7 @@ export function Gate() {
                         Kiểm tra lại
                       </button>
                     )}
-                    <button className="btn btn-quiet" onClick={() => setResult(null)}>
+                    <button className="btn btn-quiet" onClick={dismiss}>
                       Quét vé tiếp
                     </button>
                   </div>
@@ -244,7 +271,10 @@ export function Gate() {
           e.preventDefault()
           const code = String(new FormData(e.currentTarget).get('code')).trim()
           e.currentTarget.reset()
-          if (code && !scan.isPending) send(code)
+          if (!code) return
+          byHand.current = true
+          if (scan.isPending) setSkipped(true)
+          else send(code)
         }}
       >
         <label className="flex-1">
@@ -252,6 +282,7 @@ export function Gate() {
             Nhập mã, hoặc dùng máy quét cầm tay
           </span>
           <input
+            ref={field}
             name="code"
             className="input"
             autoComplete="off"
@@ -281,15 +312,18 @@ export function Gate() {
 function Camera({ onCode, onFail }: { onCode: (code: string) => void; onFail: () => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const [problem, setProblem] = useState('')
+  const [turn, setTurn] = useState(0)
   const seen = useEffectEvent(onCode)
 
   useEffect(() => {
     let stopped = false
     let stream: MediaStream | undefined
     let awake: WakeLockSentinel | undefined
+    // A call or a locked phone takes the camera away, and the picture stays black. So it starts
+    // again whenever the page is back in view.
+    const again = () => document.visibilityState === 'visible' && setTurn((n) => n + 1)
     // The screen would go dark between two guests. Given up by itself when the page is hidden.
     const stayAwake = async () => {
-      if (document.visibilityState !== 'visible') return
       awake = await navigator.wakeLock?.request('screen').catch(() => undefined)
       if (stopped) awake?.release()
     }
@@ -305,6 +339,7 @@ function Camera({ onCode, onFail }: { onCode: (code: string) => void; onFail: ()
         video: { facingMode: 'environment', width: { ideal: 1280 } },
       })
       if (stopped) return stream.getTracks().forEach((t) => t.stop())
+      stream.getVideoTracks()[0]!.addEventListener('ended', again)
       video.current!.srcObject = stream
       await video.current!.play()
       while (!stopped) {
@@ -322,14 +357,14 @@ function Camera({ onCode, onFail }: { onCode: (code: string) => void; onFail: ()
       )
     })
     stayAwake()
-    document.addEventListener('visibilitychange', stayAwake)
+    document.addEventListener('visibilitychange', again)
     return () => {
       stopped = true
       stream?.getTracks().forEach((t) => t.stop())
       awake?.release()
-      document.removeEventListener('visibilitychange', stayAwake)
+      document.removeEventListener('visibilitychange', again)
     }
-  }, [])
+  }, [turn])
 
   if (problem)
     return (

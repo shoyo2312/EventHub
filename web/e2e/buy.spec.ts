@@ -1,16 +1,6 @@
-import { expect, test, type Page } from './test'
-import { holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
-
-const seat = (page: Page, name: string) => {
-  const [section, row, number] = name.split('-')
-  return page.getByRole('button', { name: `Khu ${section}, hàng ${row}, ghế ${number}`, exact: true })
-}
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
-const openSection = (page: Page, name: string) =>
-  page.getByRole('button', { name: new RegExp(`^Khu ${name} `) }).click()
+import type { Route } from '@playwright/test'
+import { expect, openSection, seat, signIn, test } from './test'
+import { call, holdAsSomeoneElse, mailedLink, newCustomer, newEmail, newEvent, PASSWORD, transfer } from './world'
 
 test('a new customer registers, verifies, picks seats, pays and gets tickets', async ({ page }) => {
   const event = await newEvent({ title: `Đêm nhạc ${newEmail('x').slice(2, 10)}` })
@@ -109,12 +99,65 @@ test('at most 8 seats, a second tab finds the hold, and releasing it frees the s
   await expect(seat(page, 'A-1-1')).toBeEnabled()
 })
 
+test('a sold out show says so before anyone signs in, and shows a seat that comes back', async ({
+  page,
+}) => {
+  const event = await newEvent({
+    title: 'Hết vé rồi',
+    sections: [{ section: 'A', rows: [{ row_label: '1', seats: 2 }] }],
+    categories: [{ name: 'VIP', price: 500_000, sections: ['A'] }],
+  })
+  const kept = await holdAsSomeoneElse(event.showId, ['A-1-1', 'A-1-2'])
+  await expect(async () => {
+    await page.goto(`/events/${event.id}`) // its number of free seats is some seconds old
+    await expect(page.getByText('Hết vé', { exact: true })).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 15_000 })
+  const { token } = await newCustomer()
+  await page.evaluate((t) => localStorage.setItem('eventhub.token', t), token)
+  await page.reload()
+  await page.getByRole('link', { name: 'Xem ghế được trả lại' }).filter({ visible: true }).first().click()
+  await expect(page.getByText('Hiện không còn ghế trống')).toBeVisible()
+
+  await call('DELETE', `/holds/${kept.id}`, { token: kept.token })
+  await openSection(page, 'A')
+  await expect(seat(page, 'A-1-1')).toBeEnabled()
+})
+
+test('the waiting room is turned on, then off, in the middle of the sale', async ({ page }) => {
+  const event = await newEvent({ title: 'Đông bất ngờ' })
+  const turn = async (queue_enabled: boolean) => {
+    const json = { queue_enabled }
+    await call('PATCH', `/shows/${event.showId}`, { token: event.organizer, json })
+    await page.waitForTimeout(2500) // the public copy of the event is up to 2 seconds old
+  }
+  const { token } = await newCustomer()
+  await signIn(page, `/events/${event.id}/buy/${event.showId}?section=A`, token)
+  await seat(page, 'A-2-1').click()
+  await turn(true)
+  await page.getByRole('button', { name: 'Giữ ghế' }).click()
+  // Refused, and a turn comes at once, because nobody else is waiting.
+  await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
+
+  const turnedOff = async (r: Route) => {
+    await turn(false)
+    await r.continue()
+  }
+  await page.route('**/queue', turnedOff, { times: 1 }) // just as the page joins again
+  await page.reload()
+  await page.getByRole('button', { name: 'Thử lại' }).click()
+  await seat(page, 'A-2-1').click()
+  await page.getByRole('button', { name: 'Giữ ghế' }).click()
+  await expect(page.getByRole('heading', { name: 'Ghế đang giữ cho bạn' })).toBeVisible()
+})
+
 test('the waiting room opens on time and lets the customer in', async ({ page }) => {
   const saleStartsAt = new Date(Date.now() + 12_000).toISOString()
   const event = await newEvent({ title: 'Có phòng chờ', queue: true, saleStartsAt })
   const { token } = await newCustomer()
+  const map = page.waitForResponse(`**/shows/${event.showId}/seats`)
   await signIn(page, `/events/${event.id}/buy/${event.showId}`, token)
   await expect(page.getByRole('heading', { name: 'Bạn đang ở phòng chờ' })).toBeVisible()
+  await map // comes while there is time: for a stadium it takes seconds on a slow phone
   await expect(page.getByText('bốc thăm ngẫu nhiên')).toBeVisible()
   await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible({ timeout: 25_000 })
   await openSection(page, 'A')

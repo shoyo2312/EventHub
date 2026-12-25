@@ -1,5 +1,14 @@
 import type { UseInfiniteQueryResult } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { explain } from '../api/client'
 import { duration } from '../lib/format'
 import { useNow } from '../lib/hooks'
@@ -26,17 +35,29 @@ export const Badge = ({ tone = 'plain', children }: { tone?: Tone; children: Rea
   </span>
 )
 
-export const Failure = ({ error, retry }: { error: unknown; retry?: () => void }) =>
-  error ? (
+export function Failure({ error, retry }: { error: unknown; retry?: () => unknown }) {
+  const [busy, setBusy] = useState(false)
+  if (!error) return null
+  return (
     <Notice tone="bad">
       {explain(error)}{' '}
       {retry && (
-        <button type="button" className="font-semibold underline" onClick={retry}>
-          Thử lại
+        <button
+          type="button"
+          className="font-semibold underline disabled:no-underline"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            await retry()
+            setBusy(false)
+          }}
+        >
+          {busy ? 'Đang thử lại…' : 'Thử lại'}
         </button>
       )}
     </Notice>
-  ) : null
+  )
+}
 
 export const Loading = ({ label = 'Đang tải…' }: { label?: string }) => (
   <p role="status" className="py-16 text-center text-muted">
@@ -102,7 +123,12 @@ export function Field({ label, hint, problem, ...input }: FieldProps) {
         {...input}
       />
       {(problem || hint) && (
-        <p id={`${id}-note`} className={`mt-1.5 text-sm ${problem ? 'text-bad' : 'text-muted'}`}>
+        <p
+          key={problem} // a new one, or a screen reader says nothing
+          id={`${id}-note`}
+          role={problem ? 'alert' : undefined}
+          className={`mt-1.5 text-sm ${problem ? 'text-bad' : 'text-muted'}`}
+        >
           {problem ?? hint}
         </p>
       )}
@@ -118,7 +144,7 @@ export function Submit({ busy, children, ...button }: ComponentProps<'button'> &
   )
 }
 
-/** For what cannot be taken back: the first press only asks. */
+/** For what cannot be taken back: the first press only asks, and the focus goes to the way out. */
 export function ConfirmButton(props: {
   label: string
   question: string
@@ -127,11 +153,12 @@ export function ConfirmButton(props: {
   main?: boolean
   onConfirm: () => void
 }) {
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<boolean>() // at first not even false: nothing to go back to
   if (!asking)
     return (
       <button
         type="button"
+        autoFocus={asking === false}
         className={props.main ? 'btn btn-primary min-h-11' : 'link'}
         disabled={props.busy}
         onClick={() => setAsking(true)}
@@ -140,7 +167,7 @@ export function ConfirmButton(props: {
       </button>
     )
   return (
-    <span className="flex flex-wrap items-center gap-3">
+    <span role="group" aria-label={props.question} className="flex flex-wrap items-center gap-3">
       <span>{props.question}</span>
       <button
         type="button"
@@ -153,26 +180,56 @@ export function ConfirmButton(props: {
       >
         {props.label}
       </button>
-      <button type="button" className="btn btn-quiet min-h-10 px-4" onClick={() => setAsking(false)}>
+      <button
+        type="button"
+        autoFocus
+        className="btn btn-quiet min-h-10 px-4"
+        onClick={() => setAsking(false)}
+      >
         Thôi
       </button>
     </span>
   )
 }
 
-/** Counts down to `until`. The server decides when time is really up: `onEnd` should ask it. */
+/**
+ * Counts down to `until`. The server decides when time is really up: `onEnd` should ask it. Not
+ * called when it is up from the start, or a page that asks and gets the same answer never stops.
+ */
 export function Countdown({ until, onEnd }: { until: string; onEnd?: () => void }) {
   const left = (Date.parse(until) - useNow()) / 1000
   const over = left <= 0
+  const [fromStart] = useState(over)
   const end = useEffectEvent(() => onEnd?.())
   useEffect(() => {
-    if (over) end()
-  }, [over])
+    if (over && !fromStart) end()
+  }, [over, fromStart])
   return (
     <span role="timer" className={`font-semibold tabular-nums ${left < 60 ? 'text-bad' : ''}`}>
       {duration(left)}
     </span>
   )
+}
+
+/** Resolves to whether it worked. */
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // The browsers inside Zalo or Facebook refuse the clipboard, and still do it the old way.
+    const before = document.activeElement as HTMLElement | null
+    const area = document.createElement('textarea')
+    area.value = text
+    area.readOnly = true // or a phone shows its keyboard
+    area.className = 'fixed top-0 opacity-0'
+    document.body.append(area)
+    area.select()
+    const done = document.execCommand('copy')
+    area.remove()
+    before?.focus()
+    return done
+  }
 }
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -186,14 +243,8 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       className="min-h-9 shrink-0 rounded-full border border-line px-3 text-sm font-medium hover:bg-wash"
-      aria-label={`Sao chép ${label}`}
-      onClick={() =>
-        // Refused by the browser: the text is on the page to select by hand.
-        navigator.clipboard.writeText(text).then(
-          () => setCopied(true),
-          () => {},
-        )
-      }
+      aria-label={`${copied ? 'Đã chép' : 'Sao chép'} ${label}`}
+      onClick={async () => setCopied(await copy(text))} // else the text is there to select by hand
     >
       {copied ? 'Đã chép' : 'Sao chép'}
     </button>
@@ -204,7 +255,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 export function Dialog(props: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
-  useEffect(() => {
+  // A layout effect ends while the dialog is still on the page. Closed later than that, it does not
+  // give the focus back to the button that opened it.
+  useLayoutEffect(() => {
     const dialog = ref.current
     dialog?.showModal()
     return () => dialog?.close()
@@ -254,9 +307,17 @@ export function SeatMapPicture({ url, onClose }: { url: string; onClose: () => v
   )
 }
 
-export function Poster({ url, className = '' }: { url: string | null; className?: string }) {
+/** `first`: the one people look at first. It loads before the others, which wait until they are near. */
+export function Poster(props: { url: string | null; first?: boolean; className?: string }) {
+  const { url, first, className = '' } = props
   return url ? (
-    <img src={url} alt="" loading="lazy" className={`aspect-video w-full object-cover ${className}`} />
+    <img
+      src={url}
+      alt=""
+      loading={first ? 'eager' : 'lazy'}
+      fetchPriority={first ? 'high' : 'auto'}
+      className={`aspect-video w-full object-cover ${className}`}
+    />
   ) : (
     <div
       aria-hidden

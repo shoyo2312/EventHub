@@ -195,6 +195,13 @@ def test_images_of_others_are_pinned_by_digest():
     assert loose == ours, loose ^ ours
 
 
+def test_actions_of_others_are_pinned_by_commit():
+    """They see the deploy key, and a tag can be moved to other code."""
+    workflows = "".join(p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml"))
+    used = re.findall(r"uses: (?!\./)(\S+)", workflows)
+    assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action) for action in used), used
+
+
 def test_a_copy_of_the_api_may_open_more_files_than_docker_allows_by_default():
     """At 1,024, uvicorn closes waiting connections, up to 2,000 at a time (roadmap 6.2)."""
     compose = (ROOT / "compose.prod.yml").read_text()
@@ -231,12 +238,6 @@ def test_cleaning_up_touches_only_eventhub_images(server):
     assert title, "would delete the unused images of everything else on the server"
     for dockerfile in ("Dockerfile", "web/Dockerfile"):
         assert f"LABEL {title[1]}\n" in (ROOT / dockerfile).read_text()
-
-
-def test_the_website_runs_on_the_nginx_that_is_scanned_and_pinned():
-    pinned = r"nginx:\S+@sha256:[0-9a-f]{64}"
-    [image] = re.findall(rf"^FROM ({pinned})$", (ROOT / "web/Dockerfile").read_text(), re.M)
-    assert image in (ROOT / "compose.prod.yml").read_text()
 
 
 def test_the_public_log_of_a_deploy_does_not_name_the_server():

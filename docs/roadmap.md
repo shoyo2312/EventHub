@@ -198,7 +198,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 **Giai đoạn 6: Đo tải và tối ưu** (3 ngày)
 - [x] [6.1](#61-kịch-bản-mở-bán-bằng-k6) Kịch bản mở bán bằng k6 🔴 🧪 · đã chạy trên staging với 1.000 khách, thêm kịch bản hàng chờ 100.000 người
 - [x] [6.2](#62-đo-mốc-1000-khách-trên-staging) Đo mốc 1.000 khách trên staging 🔴 · đạt cả ba lần, 0 lỗi; 10.000 khách cùng lúc đạt cả ba lần trên 4 nhân thật, một lần trên 2 nhân (sát ngưỡng); 50.000 người chờ đạt, trừ p95 poll trong 30 giây đầu; 100.000 người chưa đạt; chạy lại bài này khi có VPS production
-- [ ] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · code và test xong; staging sau khi sửa: khoảng 1.700 lượt mỗi giây; chưa đo bản trước khi sửa
+- [x] [6.3](#63-poll-hàng-chờ-không-đọc-postgres) Poll hàng chờ không đọc Postgres 🟡 🧪 · một process trả lời 2.072 lượt mỗi giây, trước khi sửa 872 (đo trên máy dev)
 - [x] [6.4](#64-tách-trạng-thái-ghế-khỏi-sơ-đồ-ghế) Tách trạng thái ghế khỏi sơ đồ ghế 🟡 · trang chọn ghế tải sơ đồ một lần rồi chỉ hỏi trạng thái
 - [ ] [6.5](#65-các-điểm-chưa-tối-ưu-còn-lại) Các điểm chưa tối ưu còn lại ⚪
 
@@ -1553,8 +1553,10 @@ echo "$TAG" > .release
 **Cách làm.** Dùng [`ops/nginx/nginx.conf`](../ops/nginx/nginx.conf), không phải sửa gì. Điểm cần hiểu:
 
 - **Tên miền.** Tên bắt đầu bằng `admin.` hoặc `admin-` là của admin; mọi tên khác nhận trang web cùng API công khai. Vì vậy staging và production dùng chung một file. Đừng sửa file này trên máy chủ: `deploy.sh` lấy nó từ git, và `git checkout` sẽ báo lỗi. Chỉ những tên khai trong Tunnel mới tới được nginx.
-- **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay.
+- **Trang web.** Hai container `web_a` và `web_b` ([`web/Dockerfile`](../web/Dockerfile)) giữ các file đã build, và gắn các header bảo mật vào đó, gồm Content-Security-Policy chặt: trình duyệt chỉ chạy script của chính trang này và của Turnstile. nginx đứng trước, nên trang web và API có cùng một tên miền: không cần CORS, và cookie của Access áp dụng cho cả hai. Có hai container để deploy thay từng cái một. Đo ngày 24/12/2026 trên máy dev: chỉ có một container thì mỗi lần thay, trang web tắt tới 6,4 giây (785 trên 2.388 request nhận 503); có hai thì 0 lỗi trên 9.921 request sau ba lần thay. Trong vài giây một container đã mới còn một container chưa, file trong `/assets/` không thấy ở bản này thì nginx hỏi bản kia; thiếu bước đó thì khách mở trang đúng lúc ấy thấy trang trắng.
 - **Xem trước link chia sẻ.** Facebook và Zalo không chạy JavaScript. nginx chèn vào mỗi trang các thẻ `og:` mà API viết (`/_head/events/{id}`), và giữ lại 60 giây. API không trả lời trong 2 giây thì trang vẫn mở, chỉ mang tên EventHub ([`ops/nginx/website.conf`](../ops/nginx/website.conf)).
+- **Máy tìm kiếm.** Cùng chỗ đó, API viết thêm ngày, nơi và giá thấp nhất của từng suất diễn theo schema.org, để Google hiện chúng ngay trong kết quả. `/sitemap.xml` liệt kê mọi sự kiện còn suất diễn sắp tới, vì trang chủ chỉ hiện 24 suất đầu; `/robots.txt` chỉ tới file đó.
+- **Dữ liệu tới cùng lúc với code.** nginx chèn thêm một thẻ `preload` cho lời gọi API đầu tiên của trang chủ và trang sự kiện, nên trình duyệt gửi nó ngay, không chờ tải xong code. Đo ngày 25/12/2026 trên máy dev, giả lập 4G chậm và CPU chậm 4 lần: chữ ở trang chủ hiện sau 2,4 giây thay vì 3,7. Địa chỉ trong thẻ phải trùng với lời gọi trong code, nếu không thì trang tải hai lần (`web/e2e/outside.spec.ts` kiểm tra).
 - **IP của khách.** Chỉ tin header `CF-Connecting-IP` khi request tới từ mạng nội bộ của cụm. Sau đó ghi đè `X-Forwarded-For` bằng đúng một địa chỉ. uvicorn tin header này vì có `FORWARDED_ALLOW_IPS=172.30.0.0/24`. Sai chỗ này thì hoặc mọi khách bị tính chung một IP, hoặc kẻ gian tự chọn IP để lách giới hạn.
 - **`resolve` trong `upstream`.** Container mới có IP mới. Thiếu `resolve` thì nginx cứ gửi vào IP cũ. Cần nginx từ 1.27.3.
 - **`resolver_timeout 2s`.** DNS của Docker trả SERVFAIL cho tên của container đang tắt. Khi đó nginx giữ IP cũ, và chỉ hỏi lại sau `resolver_timeout`, mặc định 30 giây; `valid=5s` không áp dụng cho lần hỏi hỏng. Đo ngày 24/12/2026 trên máy dev, 50 request mỗi giây, mỗi cách ba lượt:
@@ -1777,7 +1779,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 
 **Luồng hoạt động:** merge vào `main` → CI → build hai image gắn mã commit, `eventhub:<commit>` cho API và `eventhub:web-<commit>` cho trang web → staging → kiểm tra `/health/live` trả đúng mã → **chờ bạn bấm duyệt** → production.
 
-**Quay lui:** Actions → deploy → Run workflow → điền mã commit cũ. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
+**Quay lui:** Actions → deploy → Run workflow → chọn nhánh **`main`** (GitHub chọn sẵn `dev`, mà luật của môi trường chỉ cho `main`: để nguyên thì bị từ chối ngay) → điền mã commit cũ. Từ dòng lệnh: `gh workflow run deploy.yml --ref main -f sha=<mã commit>`. Không build lại, nên mất khoảng một phút. `deploy.sh` nhận ra đó là commit cũ hơn bản đang chạy và bỏ qua migration, vì Alembic của bản cũ không biết các migration mới và sẽ báo lỗi. Điều kiện để code cũ chạy được với DB mới nằm ở [4.7](#47-migration-không-gây-gián-đoạn).
 
 **Kiểm tra trên staging.**
 - [x] Merge một thay đổi nhỏ: từ lúc merge tới lúc staging chạy bản mới dưới 10 phút, đúng mục tiêu trong `requirements.md`.
@@ -1860,6 +1862,7 @@ def upgrade() -> None:
 5. **Không deploy có migration** từ 24 giờ trước tới khi kết thúc một đợt mở bán.
 6. Ràng buộc mới trên bảng lớn: `ADD CONSTRAINT ... NOT VALID` trước, `VALIDATE CONSTRAINT` sau, trong `autocommit_block()` hoặc ở lần deploy sau. Alembic chạy mọi migration của một lần deploy trong cùng một transaction, nên khoá của bước đầu sẽ kéo dài sang bước sau.
 7. **Không bao giờ xoá một file migration đã deploy**, kể cả khi `git revert` ([4.6](#46-deploy-tự-động-và-quay-lui)).
+8. **API cũng thêm trước, xoá sau.** Trang web đã mở trên máy khách vẫn chạy code của bản cũ, có khi nhiều giờ. Một trường hay một endpoint mà trang web đang dùng thì bản này chỉ được thôi dùng, bản sau mới được xoá. Đổi nghĩa một trường thì thêm trường mới.
 
 **Chạy thử ngày 21/12/2026**, trên Postgres 18 ở máy dev:
 - Một transaction giữ khoá đọc trên `users`, rồi chạy `alembic downgrade -1` (cần `ALTER TABLE users`): migration bỏ cuộc sau 3 giây với `lock timeout`, DB vẫn ở `head`. Trước khi sửa, migration ở CI và production không có giới hạn này và sẽ chờ mãi; ở dev nó thừa hưởng 5 giây từ role `eventhub`.
@@ -1958,7 +1961,18 @@ docker run --rm --env-file .env.postgres -v eventhub-prod_postgres:/var/lib/post
 - Cron chạy theo giờ của máy. Máy ở nhà để giờ Việt Nam, nên lịch là `0 2`, không phải `0 19` như ở bước 4.
 - Đã chạy thử đúng lệnh của cron trong môi trường rỗng (`sudo -u deploy env -i PATH=/usr/bin:/bin sh -c '...'`): đạt.
 - **Cron tự chạy đêm 24/12/2026: đạt.** Bản `diff` lúc 02:00 mất 17 giây, DB 716 MB sau các loạt đo tải, thêm 152 MB trên R2. WAL: 167 file đã gửi, 0 lỗi. Đêm 22 và 23 không có bản nào, vì 02:00 máy đang tắt và cron không chạy bù. VPS chạy liên tục nên không gặp chuyện này.
-- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Cần một cảnh báo khi bản sao lưu cũ quá một ngày ([5.5](#55-cảnh-báo)).
+- Máy không gửi thư được, nên cron mà lỗi thì không ai biết. Vì vậy worker báo thay ([5.5](#55-cảnh-báo)): WAL không lên được R2, hoặc bản sao lưu gần nhất cũ quá 26 giờ.
+- **Dung lượng.** R2 miễn phí 10 GB cho cả tài khoản, rồi tính tiền. Lúc 21:59 ngày 24/12/2026, kho sao lưu của staging chiếm 1,01 GB: WAL 0,85 GB, bản sao lưu 0,17 GB; ảnh chỉ 0,2 MB. Gần hết là WAL của các loạt đo tải, tự xoá sau 4 tới 5 tuần cùng bản đầy đủ cũ nhất; một ngày vắng thêm khoảng 16 MB. Vì vậy đo tải thì đo ở máy dev, trên staging chỉ đo khi cần. Đo lại trên máy chủ:
+
+```bash
+docker compose exec -T -u postgres postgres pgbackrest repo-ls --recurse --output=json < /dev/null 2> /dev/null | python3 -c '
+import collections, json, sys
+sizes = collections.Counter()
+for path, item in json.load(sys.stdin).items():
+    sizes[path.split("/")[0]] += item.get("size", 0)
+for name in ("archive", "backup"):
+    print(name, round(sizes[name] / 1e9, 2), "GB")'
+```
 
 ### 4.9 Xoay khoá
 
@@ -2065,7 +2079,7 @@ Hai điểm đã kiểm chứng bằng cách chạy SDK 3.0.2 với bộ thu gi�
 - Mặc định, `log.exception()` **không** tạo báo cáo nào. Mọi lỗi của worker sẽ im lặng.
 - Mặc định, báo cáo có IP của khách và giá trị mọi biến cục bộ. Với cấu hình trên thì không còn.
 
-Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng.
+Lỗi nghiệp vụ (`AppError`, 4xx) không được gửi, nên không làm đầy gói miễn phí 5.000 lỗi mỗi tháng. Một lần ngừng dịch vụ cũng không: mỗi tiến trình báo một lỗi giống hệt nhiều nhất 15 phút một lần (`REPEAT_AFTER`), còn log giữ đủ. Trước 25/12/2026, đo ở máy dev: PostgreSQL ngừng thì worker báo khoảng 9.500 lỗi mỗi giờ; máy chủ mail ngừng với 300 email đang chờ thì 1.500 lỗi trong phút đầu. Hết hạn mức là không còn cảnh báo nào tới tháng sau (`test_an_outage_does_not_use_up_a_months_reports`). Vì vậy số lần trong Sentry không phải số khách gặp lỗi; muốn biết thì đếm trong log.
 
 **Kiểm tra trên staging.**
 - [x] Đổi `SEPAY_API_TOKEN` thành giá trị sai và chờ 10 phút: có báo cáo từ worker. Ngày 21/12/2026: `HTTPStatusError`, SePay trả 401.
@@ -2173,9 +2187,17 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
 | 🟡 | Webhook bị từ chối | Trên 5 lần 401 ở đường dẫn webhook trong 10 phút (#99) | [D.7](#d7-webhook-sepay-bị-từ-chối) |
 | 🟡 | Đơn chờ xử lý | `orders_flagged + payments_flagged > 0` quá 24 giờ | Mở trang admin |
-| 🟡 | Sắp hết đĩa | Còn dưới 20% | Dọn image cũ, tăng đĩa |
-| 🟡 | Redis sắp đầy | Trên 70% `maxmemory` | [D.8](#d8-redis-hỏng-hoặc-đầy) |
-| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc WAL không đẩy được quá 10 phút | Chạy `pgbackrest check`, xem lại token R2 |
+| 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
+| 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
+| 🟡 | WAL không tới được kho sao lưu | Trong 10 phút. Worker báo qua Sentry, không cần Grafana | Chạy `pgbackrest check`, xem lại token R2. WAL nằm lại trên đĩa của máy chủ cho tới khi đầy |
+| 🟡 | Trang web không mở được | Trong 10 phút. Kiểm tra từ ngoài chỉ hỏi API, nên worker hỏi trang chủ qua nginx và báo qua Sentry | [D.11](#d11-trang-web-không-mở-được) |
+| 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc chưa có bản nào. Worker báo qua Sentry, không cần Grafana | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
+
+**Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, và chỉ báo một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
+
+**Đã làm ngày 25/12/2026: trang web không mở được.** Lượt deploy đầu tiên có trang web chạy bằng `deploy.sh` của bản trước, nên không bật `web_a` và `web_b`: mọi trang trả 503 trong khoảng một phút, API vẫn chạy và không cảnh báo nào kêu. Nay worker hỏi `http://nginx/` mỗi phút.
+
+**Đã làm ngày 25/12/2026: sao lưu cũ.** PostgreSQL giữ file lịch sử của bản sao lưu gần nhất (`*.backup`) trong `pg_wal` cho tới khi có bản sau, nên worker chỉ cần hỏi PostgreSQL giờ của file đó, không cần quyền gì trên máy chủ. Trên staging giờ này khớp `pgbackrest info` tới từng giây. Migration `9a4f0c6d21be` cho role của app gọi `pg_ls_waldir()`: hàm này chỉ liệt kê tên, cỡ và giờ của file, không đọc được nội dung.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
@@ -2479,7 +2501,7 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 
 **Kiểm tra.**
 - [x] `test_polling_does_not_read_postgresql`: đếm câu SQL trong 5 lượt poll, mong đợi danh sách rỗng.
-- [ ] `poll.js` trên staging trước và sau: ghi cả hai vào `scaling.md`.
+- [x] `poll.js` trước và sau, cùng một cấu hình: gấp 2,4 lần (25/12/2026, bên dưới). Đo trên máy dev, vì đo bản trước khi sửa trên staging thì phải thay code đang chạy ở đó.
 
 **Đạt khi** test đạt, và số lượt poll mỗi giây tăng ít nhất gấp đôi trên staging.
 
@@ -2488,6 +2510,16 @@ Sau khi sửa, giới hạn là CPU của app, khoảng 3.000 lượt poll mỗi
 - Show đã huỷ hay bị gỡ vẫn được poll thêm tối đa `CACHE_TTL_SECONDS` (2 giây), vì `POST /holds` đọc Postgres và từ chối nó.
 - Lượt poll không còn kiểm tra vai trò: queue token chỉ được cấp cho khách đã xác minh email, và token đó ghi tên họ.
 - Chạy thử trên máy dev, một process, `poll.js` ở 3.000 lượt mỗi giây: trước là 961 lượt mỗi giây, p95 2,02 giây, 0,81% lỗi; sau là 1.740 lượt mỗi giây, p95 369 ms, 0 lỗi. Gấp 1,8 lần, vì giờ giới hạn là CPU của process, và k6 chạy trong Docker trên cùng máy. Số trên máy dev không dùng làm bằng chứng.
+
+**25/12/2026, đo lại bản trước và sau trên máy dev.** Cùng image và thư viện, chỉ khác thư mục `app/`; một process API được riêng một CPU, k6 ở các CPU khác; `poll.js` ở 5.000 lượt mỗi giây, mỗi bản hai lượt, số dưới là trung bình:
+
+| | Trước (`4cae3f4`) | Sau (`73ab9ef`) | Bản ngày 24/12 (`9d66749`) |
+| --- | --- | --- | --- |
+| Số lượt trả lời mỗi giây | 872 | 2.072 | 1.822 |
+| Request lỗi | 8,7% | 0% | 0% |
+| p95 | 3 giây | 0,47 giây | 0,52 giây |
+| CPU của API cho một lượt | 1,14 ms | 0,48 ms | 0,55 ms |
+| Giao dịch Postgres cho một lượt | 2 | 0 | 0 |
 
 **21/12/2026:** hai chỗ dồn tải của hàng chờ, tìm thấy khi đo tải:
 - Sau 2 phút không ai poll được (API sập), lượt poll kế tiếp cho vào cùng lúc mọi người đáng lẽ đã được vào: 2.400 người ở mức 20 mỗi giây. Nay `advance()` chỉ cộng tối đa 15 giây. Người gần tới lượt poll thường xuyên hơn thế, nên lúc bình thường không chậm đi (`test_after_an_outage_at_most_15_seconds_of_customers_come_in_at_once`).
@@ -2695,6 +2727,16 @@ Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 | 9 | Coi như mất VPS | Dựng lại trên máy mới từ bản sao lưu. Ghi lại thời gian |
 
 Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
+
+**Kết quả trên staging, 24 và 25/12/2026.** Có 50 tới 60 request mỗi giây trong lúc gây sự cố, và `check.sql` bằng 0 sau mỗi lần.
+- [x] Dòng 1. Một bản API bị `kill`, một bản khác chết giữa chừng: 1 request lỗi trên 11.252 (0,009%). Bản chết được bật lại thì khoẻ sau 5 tới 6 giây, nhưng nginx gọi địa chỉ cũ tới giây thứ 19. Sau khi có `resolver_timeout 2s` ở `ops/nginx/nginx.conf`, làm lại hai lần với 9.006 request: không request nào lỗi 5xx, nginx dùng lại bản đó sau 2 tới 3 giây kể từ lúc bật, kể cả khi nó đổi địa chỉ. Một khách bỏ giữ ghế đúng lúc bản API chết nhận `409 HOLD_NOT_ACTIVE`: nginx đã gửi lại yêu cầu cho bản khác, còn ghế thì đã nhả từ lần đầu.
+- [x] Thêm: một bản website bị `kill`, hai lần. Không trang nào lỗi, bản đó được dùng lại sau 1 tới 4 giây.
+- [x] Dòng 2. Worker chết ngay sau 2 đơn `PAID`, 3 đơn nữa trả tiền trong lúc nó chết. Bật lại sau 2 phút: 1,3 giây sau có đủ 10 vé cho 10 ghế, 5 email gửi đủ, không cái nào trùng. Cảnh báo không kịp tới trong 2 phút: Sentry cần 3 tới 5 phút để nhận ra worker đã ngừng, đã thử riêng ở [5.3](#53-kiểm-tra-từ-bên-ngoài).
+- [x] Dòng 3. Redis dừng 2 phút: hàng chờ trả 503 trong dưới 0,1 giây, sơ đồ ghế và giữ ghế vẫn chạy. Bật lại thì 300 số thứ tự còn nguyên, và 5 giây đầu không request nào lỗi.
+- [ ] Dòng 4. Chưa thử: chưa được phép khởi động lại PostgreSQL trên staging trong lúc đo.
+- [ ] Dòng 5, 6, 7. Chưa thử: phải sửa file `.env` trên máy chủ.
+- [x] Dòng 8. Bản hỏng của PR #20: tự quay về bản cũ sau 27 giây, 0 trên 4.302 request lỗi ([4.6](#46-deploy-tự-động-và-quay-lui)).
+- [ ] Dòng 9. Chưa thử.
 
 **Đạt khi** chín dòng đều đúng, và [Phụ lục D](#phụ-lục-d-sổ-tay-xử-lý-sự-cố) đã sửa theo những gì bạn học được.
 
@@ -3176,7 +3218,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | 5xx, hết giờ | Xem [D.1](#d1-api-không-trả-lời) |
 
 2. Đối soát đang bù cho các đơn còn chờ. Khách chỉ thấy chậm hơn vài phút.
-3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét 48 giờ.
+3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét ở [D.1](#d1-api-không-trả-lời). Hỏng quá 48 giờ thì tăng `hours` cho đủ: worker khởi động lại chỉ tự quét 48 giờ gần nhất, và mỗi lần deploy là một lần khởi động lại.
 
 ### D.8 Redis hỏng hoặc đầy
 
@@ -3208,6 +3250,14 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 3. `SELECT * FROM admin_actions ORDER BY created_at DESC LIMIT 50`. Kiểm tra mọi user có role `admin`.
 4. Dựng lại trên VPS mới từ bản sao lưu. Không dùng lại máy cũ.
 5. Lộ dữ liệu cá nhân thì có nghĩa vụ thông báo. Gọi luật sư trong ngày; một số loại dữ liệu có hạn 72 giờ.
+
+### D.11 Trang web không mở được
+
+API vẫn chạy, nên không có cảnh báo từ bên ngoài. Vé đã mua vẫn nằm trong email của khách.
+
+1. `docker compose ps web_a web_b`. Không thấy hai container này: chạy lại lượt deploy của chính bản đang chạy ([4.6](#46-deploy-tự-động-và-quay-lui), phần quay lui).
+2. Có mà không khoẻ: `docker compose logs --tail 50 web_a`, rồi `docker compose up -d --no-deps --force-recreate web_a web_b`.
+3. Cả hai đều khoẻ: hỏi thẳng nginx bằng `docker compose exec nginx curl -sI localhost`. Được 200 ở đây mà khách vẫn không vào được thì lỗi ở Cloudflare: xem luật chặn và cấu hình Tunnel.
 
 ## Phụ lục E: Những thứ cố ý không làm
 

@@ -127,7 +127,7 @@ def _email_key(email: str) -> str:
     return hashlib.sha256(email.lower().encode()).hexdigest()
 
 
-def _client_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
     """The caller's address. Behind a proxy it is only right if uvicorn trusts that proxy
     (FORWARDED_ALLOW_IPS); reading X-Forwarded-For here would let callers forge it."""
     if request.client is None:
@@ -144,7 +144,7 @@ def _client_ip(request: Request) -> str:
 
 
 async def _check_captcha(request: Request, token: str, action: str) -> None:
-    # The full address, not _client_ip's /64: Cloudflare compares it with who solved it.
+    # The full address, not client_ip's /64: Cloudflare compares it with who solved it.
     await verify_captcha(token, request.client and request.client.host, action)
 
 
@@ -178,7 +178,7 @@ async def register(
     captcha_token: str = Header(default=""),
     session: AsyncSession = Depends(get_session),
 ) -> User:
-    await rate_limit(f"register:ip:{_client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
+    await rate_limit(f"register:ip:{client_ip(request)}", REGISTRATIONS_PER_IP, REGISTER_WINDOW)
     _check_terms(body.terms_version)  # first: a CAPTCHA token works only once
     await _check_captcha(request, captcha_token, "register")
     user = User(
@@ -270,7 +270,7 @@ async def login(
     form: OAuth2PasswordRequestForm = Depends(),
     session: AsyncSession = Depends(get_session),
 ) -> TokenOut:
-    ip, email = _client_ip(request), _email_key(form.username)
+    ip, email = client_ip(request), _email_key(form.username)
     # Counted before the password check, so parallel guesses cannot all pass; a success is
     # taken back out below. Narrowest first: a blocked IP adds nothing to the account's counter.
     counted = [
@@ -303,7 +303,7 @@ async def request_password_reset(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     # Counted whether or not the email exists, so a 429 does not reveal accounts either.
-    await rate_limit(f"reset:ip:{_client_ip(request)}", RESETS_PER_IP, RESET_WINDOW)
+    await rate_limit(f"reset:ip:{client_ip(request)}", RESETS_PER_IP, RESET_WINDOW)
     # Before the limit per address, which a script could otherwise use up for its owner.
     await _check_captcha(request, captcha_token, "password-reset")
     await rate_limit(f"reset:email:{_email_key(body.email)}", RESETS_PER_EMAIL, RESET_WINDOW)

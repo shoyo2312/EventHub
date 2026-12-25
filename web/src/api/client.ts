@@ -1,4 +1,5 @@
 import createClient, { type Middleware } from 'openapi-fetch'
+import { learnTime } from '../lib/clock'
 import { getToken, setToken } from '../lib/session'
 import type { components, paths } from './schema'
 
@@ -36,6 +37,7 @@ const auth: Middleware = {
     if (token) request.headers.set('Authorization', `Bearer ${token}`)
   },
   async onResponse({ request, response }) {
+    learnTime(response.headers)
     if (response.ok) return
     // Cloudflare or a proxy may answer with a page of its own instead of the API's JSON.
     const { error } = await response.json().catch(() => ({ error: null }))
@@ -57,9 +59,50 @@ const auth: Middleware = {
   },
 }
 
+/** A phone that changes networks may otherwise wait minutes for an answer that never comes. */
+function impatient(request: Request) {
+  if (request.headers.get('Content-Type')?.startsWith('multipart/')) return fetch(request) // pictures
+  const safeTwice = request.method === 'GET' || request.headers.has('Idempotency-Key')
+  const limit = new AbortController()
+  const timer = setTimeout(() => limit.abort(), safeTwice ? 15_000 : 40_000)
+  request.signal.addEventListener('abort', () => limit.abort())
+  return fetch(request, { signal: limit.signal }).finally(() => clearTimeout(timer))
+}
+
+const sending = new Map<string, Promise<Response>>()
+
+/** A button pressed twice before the page could disable it sends one request, not two. */
+async function once(request: Request) {
+  if (request.method === 'GET' || request.headers.get('Content-Type')?.startsWith('multipart/'))
+    return impatient(request)
+  const what = `${request.method} ${request.url} ${await request.clone().text()}`
+  let answer = sending.get(what)
+  if (!answer) {
+    answer = impatient(request).finally(() => sending.delete(what))
+    sending.set(what, answer)
+  }
+  return (await answer).clone()
+}
+
+/**
+ * Whether to send a request again by itself: one that only reads, or has a key by which the server
+ * knows it. Not without a network: the page says so, and asks again when it is back.
+ */
+export const retry = (count: number, error: Error) =>
+  error instanceof ApiError &&
+  error.temporary &&
+  count < 3 &&
+  navigator.onLine &&
+  (error.retryAfter ?? 0) <= 15
+
+export const retryDelay = (count: number, error: Error) =>
+  error instanceof ApiError && error.retryAfter
+    ? error.retryAfter * 1000
+    : 1000 * 2 ** count * (0.5 + Math.random()) // spread out: everyone failed at once
+
 // No address: the API is at the website's own. That works on every host name the website has, and
 // where Cloudflare Access guards one, the requests carry its cookie.
-export const api = createClient<paths>()
+export const api = createClient<paths>({ fetch: once })
 api.use(auth)
 
 /** The body of an answer. Errors were thrown by the middleware above. */
@@ -76,6 +119,7 @@ const MESSAGES: Record<string, string> = {
   CAPTCHA_UNAVAILABLE: 'Hệ thống xác nhận người thật đang lỗi. Vui lòng thử lại sau ít phút.',
   EMAIL_NOT_VERIFIED: 'Hãy xác minh email trước khi mua vé.',
   NOT_ADMITTED: 'Lượt vào mua vé đã hết. Vui lòng xếp hàng lại.',
+  QUEUE_DISABLED: 'Phòng chờ vừa được tắt. Bấm “Thử lại” để chọn ghế.',
   NOT_FOUND: 'Không tìm thấy nội dung này.',
   EMAIL_TAKEN: 'Email này đã có tài khoản.',
   SEAT_UNAVAILABLE: 'Ghế bạn chọn vừa có người khác giữ. Vui lòng chọn ghế khác.',

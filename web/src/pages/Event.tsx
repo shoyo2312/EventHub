@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { ApiError, type Schemas } from '../api/client'
 import { NotFound } from '../components/Layout'
-import { Badge, Countdown, Failure, Loading, Poster, SeatMapPicture, type Tone } from '../components/ui'
+import {
+  Badge,
+  copy,
+  Countdown,
+  Failure,
+  Loading,
+  Poster,
+  SeatMapPicture,
+  type Tone,
+} from '../components/ui'
 import { clock, date, dateTime, GENRES, money } from '../lib/format'
 import { useEvent, useMe, useNow } from '../lib/hooks'
 
@@ -15,6 +24,8 @@ function saleState(show: Show, now: number): { label: string; tone: Tone; open: 
   if (show.sale_starts_at && Date.parse(show.sale_starts_at) > now)
     // The waiting room takes customers in before the sale starts.
     return { label: 'Sắp mở bán', tone: 'warn', open: show.queue_enabled }
+  // Still open: seats on hold that are not paid for go on sale again.
+  if (show.available_seats === 0) return { label: 'Hết vé', tone: 'bad', open: true }
   return { label: 'Đang mở bán', tone: 'good', open: true }
 }
 
@@ -39,18 +50,20 @@ export function EventPage() {
   const { title, description, poster_url, seat_map_url, genre, shows } = event.data
   const show =
     shows.find((s) => s.id === params.get('show')) ??
+    shows.find((s) => saleState(s, now).open && s.available_seats > 0) ??
     shows.find((s) => saleState(s, now).open) ??
     shows[0]
   const state = show && saleState(show, now)
   const buyPath = show && `/events/${eventId}/buy/${show.id}`
   const upcoming = show?.sale_starts_at && Date.parse(show.sale_starts_at) > now
-  const buyLabel = upcoming ? 'Vào phòng chờ' : 'Mua vé ngay'
+  const soldOut = !upcoming && show?.available_seats === 0
+  const buyLabel = upcoming ? 'Vào phòng chờ' : soldOut ? 'Xem ghế được trả lại' : 'Mua vé ngay'
 
   return (
     <div className="pb-24 lg:pb-0">
       <title>{`${title} | EventHub`}</title>
       <div className="page grid gap-8 pt-8 lg:grid-cols-[1fr_24rem]">
-        <Poster url={poster_url} className="rounded-3xl" />
+        <Poster url={poster_url} first className="rounded-3xl" />
 
         <aside className="card self-start shadow-sm lg:sticky lg:top-24 lg:row-span-2">
           <div className="flex items-start justify-between gap-3">
@@ -78,7 +91,7 @@ export function EventPage() {
                     {shows.map((s) => (
                       <option key={s.id} value={s.id}>
                         {dateTime(s.starts_at)}, {s.venue.city}
-                        {s.cancelled_at ? ' (đã huỷ)' : ''}
+                        {s.cancelled_at ? ' (đã huỷ)' : s.available_seats === 0 ? ' (hết vé)' : ''}
                       </option>
                     ))}
                   </select>
@@ -117,9 +130,16 @@ export function EventPage() {
                 )}
               </dl>
               {state?.open && buyPath ? (
-                <Link to={buyPath} className="btn btn-primary mt-6 w-full">
-                  {buyLabel}
-                </Link>
+                <>
+                  <Link to={buyPath} className="btn btn-primary mt-6 w-full">
+                    {buyLabel}
+                  </Link>
+                  {soldOut && (
+                    <p className="mt-3 text-sm leading-6 text-muted">
+                      Ghế có người giữ mà không thanh toán thì được bán lại, nên đôi khi vẫn còn chỗ.
+                    </p>
+                  )}
+                </>
               ) : (
                 <button type="button" className="btn btn-primary mt-6 w-full" disabled>
                   {state?.label}
@@ -135,13 +155,8 @@ export function EventPage() {
           {seat_map_url && (
             <section>
               <h2 className="text-xl font-bold">Sơ đồ chỗ ngồi</h2>
-              <button
-                type="button"
-                className="mt-4 flex items-center gap-4 rounded-2xl border border-line p-3 pr-6 hover:bg-wash"
-                onClick={() => setMapOpen(true)}
-              >
-                <img src={seat_map_url} alt="" className="h-16 w-28 rounded-xl object-cover" />
-                <span className="link">Xem sơ đồ</span>
+              <button type="button" className="btn btn-quiet mt-4" onClick={() => setMapOpen(true)}>
+                Xem sơ đồ
               </button>
               {mapOpen && <SeatMapPicture url={seat_map_url} onClose={() => setMapOpen(false)} />}
             </section>
@@ -188,12 +203,10 @@ function ShareButton({ title }: { title: string }) {
     <button
       type="button"
       className="link ml-auto text-sm"
-      onClick={() => {
+      onClick={async () => {
         const url = location.href
-        const shared = navigator.share
-          ? navigator.share({ title, url })
-          : navigator.clipboard.writeText(url).then(() => setCopied(true))
-        shared.catch(() => {}) // the customer closed the share sheet
+        if (navigator.share) navigator.share({ title, url }).catch(() => {}) // closed again
+        else setCopied(await copy(url))
       }}
     >
       {copied ? 'Đã chép link' : 'Chia sẻ'}

@@ -12,12 +12,16 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, body, explain } from '../api/client'
-import { siteConfig, useMe } from '../lib/hooks'
-import { isOutdated, reload } from '../lib/outdated'
-import { setToken, useToken } from '../lib/session'
+import { signOut, siteConfig, useLanding, useMe } from '../lib/hooks'
+import { isPartMissing, reload, reloadIn } from '../lib/outdated'
+import { report } from '../lib/report'
+import { useToken } from '../lib/session'
 import { Loading } from './ui'
 
 export function Layout() {
+  const { pathname } = useLocation()
+  const [params] = useSearchParams()
+  const page = useLanding<HTMLElement>(`${pathname}?${params.get('q') ?? ''}`)
   return (
     <div className="flex min-h-dvh flex-col">
       <a href="#main" className="sr-only focus:not-sr-only focus:p-4">
@@ -25,7 +29,7 @@ export function Layout() {
       </a>
       <Header />
       <AccountNotices />
-      <main id="main" className="flex-1">
+      <main ref={page} id="main" tabIndex={-1} className="flex-1 outline-none">
         <Outlet />
       </main>
       <Footer />
@@ -75,12 +79,24 @@ function Header() {
 function Menu() {
   const token = useToken()
   const { data: me } = useMe()
-  const client = useQueryClient()
   const { pathname } = useLocation()
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
     if (menu.current) menu.current.open = false
   }, [pathname])
+  useEffect(() => {
+    // A press or the focus somewhere else closes it. `blur` would not do: Safari does not focus a
+    // link that is pressed, and the menu would be gone before the press counts.
+    const leave = (e: Event) => {
+      if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false
+    }
+    document.addEventListener('click', leave)
+    document.addEventListener('focusin', leave)
+    return () => {
+      document.removeEventListener('click', leave)
+      document.removeEventListener('focusin', leave)
+    }
+  }, [])
 
   if (!token)
     return (
@@ -95,7 +111,15 @@ function Menu() {
     )
   const item = 'block w-full rounded-xl px-4 py-2.5 text-left hover:bg-wash aria-[current]:font-semibold'
   return (
-    <details ref={menu} className="relative">
+    <details
+      ref={menu}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return
+        e.currentTarget.open = false
+        e.currentTarget.querySelector('summary')!.focus()
+      }}
+    >
       <summary className="flex min-h-11 max-w-48 list-none items-center rounded-full border border-line px-5 font-medium">
         <span className="truncate">{me?.full_name ?? 'Tài khoản'}</span>
       </summary>
@@ -124,14 +148,7 @@ function Menu() {
         <NavLink to="/account" className={item}>
           Tài khoản
         </NavLink>
-        <button
-          type="button"
-          className={item}
-          onClick={() => {
-            setToken(null)
-            client.clear() // nothing of this account stays for the next one
-          }}
-        >
+        <button type="button" className={item} onClick={signOut}>
           Đăng xuất
         </button>
       </nav>
@@ -156,7 +173,7 @@ function AccountNotices() {
     },
     onSuccess: refresh,
   })
-  if (!me) return null
+  if (!me || (me.email_verified && !me.email_undeliverable && !me.terms_outdated)) return null
   const bar = 'border-b border-line bg-warn-wash text-warn'
   const row = 'page flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-sm'
   const action = 'min-h-8 font-semibold underline underline-offset-4 disabled:opacity-60'
@@ -238,6 +255,8 @@ export function RequireAuth() {
 export const NotFound = () => (
   <div className="page py-24 text-center">
     <title>Không tìm thấy trang | EventHub</title>
+    {/* The server answers every address with this site, so nothing else tells search engines. */}
+    <meta name="robots" content="noindex" />
     <h1 className="text-3xl font-bold">Không tìm thấy trang này</h1>
     <p className="mt-3 text-muted">Link có thể đã cũ, hoặc sự kiện không còn mở bán.</p>
     <Link to="/" className="btn btn-primary mt-8">
@@ -246,20 +265,45 @@ export const NotFound = () => (
   </div>
 )
 
+/** In place of a page that failed: it broke, or its part of the site could not be loaded. */
 export function Crashed() {
   const error = useRouteError()
-  const [outdated] = useState(isOutdated)
+  const [wait, setWait] = useState(reloadIn)
+  const [offline, setOffline] = useState(() => isPartMissing() && !navigator.onLine)
   useEffect(() => {
-    if (outdated) reload()
-    else console.error(error)
-  }, [outdated, error])
-  if (outdated) return <Loading label="Đang tải bản mới của trang…" />
+    console.error(error)
+    report(error)
+  }, [error])
+  useEffect(() => {
+    if (wait === undefined) return
+    const id = setTimeout(
+      () =>
+        reload().catch(() => {
+          setWait(undefined)
+          setOffline(true)
+        }),
+      wait,
+    )
+    return () => clearTimeout(id)
+  }, [wait])
+  useEffect(() => {
+    if (!offline) return
+    const back = () => setWait(0)
+    window.addEventListener('online', back)
+    return () => window.removeEventListener('online', back)
+  }, [offline])
+
+  if (wait !== undefined) return <Loading label="Đang tải lại trang…" />
   return (
-    <div className="page py-24 text-center">
+    <div className="page py-24 text-center" role="alert">
       <title>Trang gặp lỗi | EventHub</title>
-      <h1 className="text-3xl font-bold">Trang gặp lỗi</h1>
-      <p className="mt-3 text-muted">Đơn hàng và vé của bạn không bị ảnh hưởng.</p>
-      <button className="btn btn-primary mt-8" onClick={() => location.reload()}>
+      <h1 className="text-3xl font-bold">{offline ? 'Chưa tải được trang này' : 'Trang gặp lỗi'}</h1>
+      <p className="mt-3 text-muted">
+        {offline
+          ? 'Kiểm tra mạng của bạn. Có mạng lại thì trang tự mở.'
+          : 'Đơn hàng và vé của bạn không bị ảnh hưởng.'}
+      </p>
+      <button className="btn btn-primary mt-8" onClick={() => setWait(0)}>
         Tải lại trang
       </button>
     </div>

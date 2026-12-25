@@ -99,6 +99,7 @@ Every error uses the same body:
 | POST | `/me/password` | Any user | |
 | POST | `/me/terms` | Any user | |
 | GET | `/config` | Public | |
+| POST | `/page-errors` | Public | |
 | GET | `/cities` | Public | |
 | GET | `/shows` | Public | US-01 |
 | GET | `/events/{event_id}` | Public, or the owning organizer | US-02 |
@@ -328,6 +329,16 @@ What the website cannot know when it is built, because staging and production di
 
 `terms_version` is the version `POST /auth/register` and `POST /me/terms` accept. `turnstile_site_key` is the CAPTCHA widget's public key, `null` when this server has none. Sent with `Cache-Control: public, max-age=60`.
 
+### `POST /page-errors`
+
+The website sends this when a page breaks in someone's browser. Nobody else would tell us: the error goes to the log, and from there to Sentry.
+
+```json
+{ "message": "x is undefined", "page": "/events/0190...", "where": "at Buy (index-BwMam7GY.js:1:2)" }
+```
+
+`204`. `page` is a path without its query, because the links in our emails carry a token there; with a query it is `422`. `message` and `where` hold at most 300 characters. At most 10 an hour from one address and 50 a day in all, then `429 RATE_LIMITED`: anyone can send these, and Sentry takes 5,000 errors a month.
+
 ### `GET /shows` (US-01)
 
 Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `starts_at` then `id`.
@@ -362,7 +373,7 @@ Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Con
 
 ### `GET /events/{event_id}` (US-02)
 
-An event with its shows and each show's ticket categories. `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
+An event with its shows, and each show's ticket categories and `available_seats` (as in `GET /shows`: a few seconds old, and seats on hold are not counted). `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
 
 ### `GET /shows/{show_id}/seats` (US-02)
 
@@ -514,7 +525,7 @@ How the show sells, from what the sale itself recorded (no tracking of what cust
 
 ### `POST /shows/{show_id}/invitations` (3.15)
 
-`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "seat", "category", "price": 0, "guest_email", "guest_name", "created_at", "checked_in_at" }`, where `seat` is `{ "section", "row_label", "number" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat. Seats can be blocked at any time, but guests are invited only once the event is `PUBLISHED` (`409 INVALID_STATE` before, and after the show has started) and not to a cancelled show (`409 SHOW_CANCELLED`), because the email cannot be taken back.
+`{ "seat_id": "...", "email": "guest@example.com", "full_name": "..." }`. Issues a free ticket for a `BLOCKED` seat, which becomes `INVITED`, and emails it to the guest with the same QR code as a sold ticket. The guest needs no account. `201` with `{ "id", "code", "seat_id", "seat", "category", "price": 0, "guest_email", "guest_name", "created_at", "checked_in_at" }`, where `seat` is `{ "section", "row_label", "number" }`. `409 SEAT_NOT_BLOCKED` unless the seat is blocked in this show: one invitation per seat. Seats can be blocked at any time, but guests are invited only once the event is `PUBLISHED` (`409 INVALID_STATE` before, and after the show has started) and not to a cancelled show (`409 SHOW_CANCELLED`), because the email cannot be taken back. `429 RATE_LIMITED` after 500 in an hour for one organizer, counting those sent again: tickets are emailed with the same quota.
 
 ### `GET /shows/{show_id}/invitations` (3.15)
 
@@ -616,7 +627,7 @@ Before on-sale time `position` is left out, since numbers are not drawn yet, and
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }
 ```
 
-Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Polls need no database: while PostgreSQL is too busy to answer, they go on with the show as last read. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
+Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Polls need no database: while PostgreSQL is too busy to answer, they go on with the show as last read. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back. Once the organizer turns the waiting room off and the show is on sale, everyone still waiting is `ADMITTED` at their next poll: newcomers go straight to the seats then.
 
 `404` if the token is not the caller's, or the queue was lost (join again).
 
@@ -807,7 +818,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets` (each with `checked_in_by`, the email of whoever scanned it), `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`; each is deleted 90 days after it was processed, so an old order may show none) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
 | `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are emailed too |
-| `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future, within 5 years, and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. Tickets scanned more than 12 hours before the new time open the gate again: the show moved to another day with its gates already open. `409 SHOW_CANCELLED` for a cancelled show |
+| `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future, within 5 years, and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. Tickets scanned more than 12 hours before the new time open the gate again: the show moved to another day with its gates already open. The time the show already has changes nothing and emails nobody, so sending it twice is safe. `409 SHOW_CANCELLED` for a cancelled show |
 | `POST /admin/orders/{order_id}/accept` | `NEEDS_REVIEW → PAID`, for a customer who sent slightly too little. Body `{ "note": "..." }`. The same seats are sold and the tickets issued and emailed. `409 INVALID_STATE` if a seat is taken, the show has started or the customer would pass 8 tickets. The audit log keeps how much was `short`. Revenue counts the full ticket prices, so it is higher than the money received by that amount |
 | `POST /admin/orders/{order_id}/cancel` | `PAID → NEEDS_REFUND`, for one order: bought twice, or for the wrong day. Body `{ "note": "..." }`. Its tickets are deleted, so their codes are `404` at the gate; its seats go back on sale and no longer count towards the customer's 8 tickets; the customer is emailed how much comes back. Send the money, then call `/refund`. `409 INVALID_STATE` for an order that is not `PAID`, or once one of its tickets was scanned: if that was a mistake, the organizer undoes the scan first |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |

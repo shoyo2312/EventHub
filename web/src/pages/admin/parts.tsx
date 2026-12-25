@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { api, body, type Schemas } from '../../api/client'
 import { Badge, Failure, Loading } from '../../components/ui'
 import { dateTime, GENRES, money } from '../../lib/format'
+import { useLanding } from '../../lib/hooks'
 
 /** An action whose reason is kept in the log: the first press opens a form for it. */
 export function NoteAction(props: {
@@ -16,10 +17,15 @@ export function NoteAction(props: {
   action: { mutate: (note: string) => void; isPending: boolean; error: unknown }
 }) {
   const { label, what, note = 'Ghi chú', certain, action } = props
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<boolean>()
   if (!open)
     return (
-      <button type="button" className="btn btn-quiet min-h-11" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        autoFocus={open === false}
+        className="btn btn-quiet min-h-11"
+        onClick={() => setOpen(true)}
+      >
         {label}
       </button>
     )
@@ -149,6 +155,7 @@ function lines({ before, after, ...rest }: Record<string, unknown>) {
 /** ponytail: the newest 50 per target, enough for one order or event; page through if it is not. */
 export function History({ targets, folded }: { targets: string[]; folded?: boolean }) {
   const [open, setOpen] = useState(!folded)
+  const section = useLanding<HTMLElement>(open)
   const logs = useQueries({
     queries: targets.map((target_id) => ({
       queryKey: ['admin-log', target_id],
@@ -168,7 +175,7 @@ export function History({ targets, folded }: { targets: string[]; folded?: boole
     .flatMap((l) => l.data?.items ?? [])
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
   return (
-    <section className={folded ? 'mt-4 w-full' : 'card'}>
+    <section ref={section} className={folded ? 'mt-4 w-full' : 'card'}>
       <h2 className={`mb-3 font-bold ${folded ? '' : 'text-xl'}`}>Nhật ký quản trị</h2>
       <Failure error={logs.find((l) => l.error)?.error} />
       {logs.some((l) => l.isPending) && <Loading />}

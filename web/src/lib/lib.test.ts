@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import { ApiError, explain, fieldError } from '../api/client'
+import { learnTime, serverNow } from './clock'
 import { duration, fromInput, toInput } from './format'
 import { linkToken, safeNext } from './links'
+import { describeError } from './report'
 import { once } from './scan'
 import { letters, lost, sections, withStatus, type SeatMap } from './seats'
 import { pricedSections } from './shows'
@@ -141,5 +143,48 @@ describe('venueSections', () => {
     [Array.from({ length: 11 }, (_, i) => group(`${i}`, '1', '20', '500')), '100.000'],
   ])('says what is wrong: %#', (groups, problem) => {
     expect(venueSections(groups).problem).toContain(problem)
+  })
+})
+
+test('the time is the server\'s, from its best answer', () => {
+  const answer = (msAgo: number, cache = 'no-store') =>
+    new Headers({ Date: new Date(real + msAgo).toUTCString(), 'Cache-Control': cache })
+  // The server is 20 minutes ahead of this device.
+  const real = Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000
+  const off = () => Math.round((serverNow() - real) / 1000)
+  learnTime(answer(-60_000, 'public, max-age=60')) // a kept copy says nothing about now
+  expect(off()).toBeLessThan(-1000)
+  learnTime(answer(-5000)) // five seconds on its way
+  expect(off()).toBe(-5)
+  learnTime(answer(0))
+  learnTime(answer(-8000))
+  learnTime(new Headers())
+  expect(off()).toBe(0)
+})
+
+describe('what is told to the server about an error', () => {
+  const at = 'https://site.vn'
+  const failed = (stack: string, message = "Cannot read properties of null (reading 'map')") =>
+    describeError(Object.assign(new TypeError(message), { stack }), at)
+
+  test('its message, and the first place in our own files', () => {
+    expect(failed(`TypeError: x\n    at Array.map (<anonymous>)\n    at Xe (${at}/assets/index-a1.js:12:345)`)).toEqual({
+      message: "TypeError: Cannot read properties of null (reading 'map')",
+      where: 'at Xe (/assets/index-a1.js:12:345)',
+    })
+    expect(failed(`map@[native code]\nXe@${at}/assets/index-a1.js:12:345`)?.where).toBe('Xe@/assets/index-a1.js:12:345') // Safari
+  })
+  test('nothing of what someone typed', () => {
+    const stack = `Xe@${at}/assets/index-a1.js:1:2`
+    expect(failed(stack, 'Unexpected token \'N\', "Nguyễn Lan" is not valid JSON')?.message).not.toContain('Lan')
+    expect(failed(stack, 'no lan@example.com here')?.message).not.toContain('lan@')
+    expect(failed(stack, 'x'.repeat(999))?.message).toHaveLength(300)
+  })
+  test('nothing about what is not ours, or already shown', () => {
+    expect(failed(`TypeError: x\n    at fetch (chrome-extension://abc/x.js:1:2)\n    at Xe (${at}/assets/index-a1.js:1:2)`)).toBeNull()
+    expect(failed(`global code@${at}/events/1:1:20`)).toBeNull() // put into the page by Zalo's browser
+    expect(failed(`TypeError: Failed to fetch dynamically imported module: ${at}/assets/Buy-a1.js`)).toBeNull()
+    expect(describeError('Script error.', at)).toBeNull()
+    expect(describeError(new ApiError(500, 'X', ''), at)).toBeNull()
   })
 })

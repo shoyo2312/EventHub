@@ -139,14 +139,25 @@ jobs:
             grep -q '<div id="root">' page
             grep -q 'property="og:title"' page # filled in by nginx
           done
+          at tickets / | grep -q 'rel="preload" as="fetch" crossorigin href="/api/v1/shows?limit=24"'
+          test "$(at tickets '/?q=x' | grep -c preload)" = 0 # another list than the first
+          at tickets /robots.txt | grep -qx 'Sitemap: https://tickets.example.com/sitemap.xml'
+          test "$(status tickets /sitemap.xml)" = 503 # passed on to the API
           at tickets / -D - -o /dev/null | grep -i '^content-security-policy: .*script-src .self. https://challenges.cloudflare.com;.* img-src .self. https://media.example.com;'
           script=$(at tickets / | grep -oE '/assets/[^"]+\.js' | head -1)
           at tickets "$script" -D - -o /dev/null -H 'Accept-Encoding: gzip' > headers
           grep -qi '^cache-control: public, max-age=31536000, immutable' headers
           grep -qi '^content-encoding: gzip' headers
-          test "$(status tickets /assets/of-an-older-release.js)" = 404 # not the home page
+          at tickets /assets/of-an-older-release.js -D - -o /dev/null > headers
+          grep -q '^HTTP/1.1 404' headers # not the home page
+          grep -qi '^cache-control: no-store' headers # or Cloudflare keeps the 404 for 3 minutes
           test "$(status tickets /_head/)" = 404
-          docker stop web_a # and there is no web_b
+          # In the middle of a deploy one copy of the website does not have this file.
+          docker run -d --name web_b --network site --user nginx --read-only --tmpfs /tmp \
+            --tmpfs /srv/web/assets --cap-drop ALL eventhub-web:ci
+          sleep 6 # nginx looks the names up every 5 seconds
+          for _ in 1 2 3 4; do test "$(status tickets "$script")" = 200; done
+          docker stop web_a web_b
           test "$(status tickets /)" = 503
           # nginx made that 503 itself: a browser may read when to retry and the request ID.
           headers=$(curl -s -D - -o /dev/null -H 'Host: api.example.com' localhost:8080/health/live)

@@ -1,5 +1,5 @@
 import { expect, test } from './test'
-import { call, mailedLink, newCustomer, newEmail, newOrganizer, PASSWORD } from './world'
+import { call, mailedLink, newCustomer, newEmail, newEvent, order, PASSWORD } from './world'
 
 test('a forgotten password is reset from the emailed link', async ({ page }) => {
   const { email } = await newCustomer()
@@ -91,22 +91,28 @@ test('the bot check runs under the content policy, and the form waits for it', a
   await expect(submit).toBeEnabled({ timeout: 20_000 })
 })
 
-test('a page opened before a deploy reloads itself once when a part of it is gone', async ({ page }) => {
-  const { token } = await newOrganizer()
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
+test('nothing of an account is left for the next one, also when another tab signed out', async ({
+  page,
+  context,
+}) => {
+  const event = await newEvent({ title: 'Đơn của người trước' })
+  const { token, order: first } = await order(event.showId, ['A-1-1'])
+  const next = await newCustomer()
   await page.goto('/')
-  const open = async () => {
-    await page.getByRole('button', { name: 'Ban tổ chức' }).or(page.locator('summary')).first().click()
-    await page.getByRole('link', { name: 'Ban tổ chức' }).click()
-  }
-  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }), { times: 1 })
-  await open()
-  await expect(page.getByRole('heading', { name: 'Sự kiện của tôi' })).toBeVisible()
-  await expect(page).toHaveURL(/\/organizer$/)
+  await page.evaluate((t) => localStorage.setItem('eventhub.token', t), token)
+  await page.goto(`/orders/${first.id}`)
+  await expect(page.getByRole('heading', { name: event.title })).toBeVisible()
 
-  // Gone for good: says so, and does not reload for ever.
-  await page.route('**/assets/Events-*.js', (r) => r.fulfill({ status: 404 }))
-  await page.goto('/')
-  await open()
-  await expect(page.getByRole('heading', { name: 'Trang gặp lỗi' })).toBeVisible()
+  const other = await context.newPage()
+  await other.goto('/')
+  await other.getByText('Nguyễn Thị Lan').click()
+  await other.getByRole('button', { name: 'Đăng xuất' }).click()
+
+  await page.route('**/api/v1/orders/*', () => {}) // no answer: whatever shows now was kept
+  await page.getByLabel('Email').fill(next.email)
+  await page.getByLabel('Mật khẩu').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await expect(page).toHaveURL(new RegExp(`/orders/${first.id}$`))
+  await expect(page.getByText('Đang tải…')).toBeVisible()
+  await expect(page.getByText(event.title)).toBeHidden()
 })

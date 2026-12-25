@@ -4,13 +4,16 @@ import asyncio
 import contextlib
 import faulthandler
 import logging
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import func, select, text, update
 
 from app import worker
@@ -275,6 +278,97 @@ async def test_worker_measures_what_needs_attention(client):
     assert metric("orders_flagged") == 0
     assert metric("sales_invariant_violations", check="outbox events given up on") == 1
     assert metric("sales_invariant_violations", check="seats with two tickets") == 0
+
+
+async def test_what_runs_out_is_reported_once_it_has_lasted_ten_minutes(monkeypatch, caplog):
+    """A full disk stops PostgreSQL, and nobody was told that it was filling up."""
+    monkeypatch.setattr(worker, "_lasting", Counter())
+    caplog.set_level(logging.ERROR, logger="eventhub.worker")
+    disk = shutil.disk_usage("/")
+    free = {"of": 5}
+    monkeypatch.setattr(
+        worker.shutil, "disk_usage", lambda _: disk._replace(free=disk.total // free["of"] - 1)
+    )
+
+    async def measure(times):
+        for _ in range(times):
+            await worker.measure()
+        return [r.getMessage() for r in caplog.records if r.name == "eventhub.worker"]
+
+    assert await measure(9) == []
+    full = "Less than 20% of the server's disk is free: roadmap 5.5"
+    assert await measure(3) == [full]
+    free["of"] = 2  # someone made room, and it fills up again
+    assert await measure(1) == [full]
+    free["of"] = 5
+    assert await measure(10) == [full, full]
+
+
+async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, monkeypatch):
+    now = datetime.now(UTC)
+    hour_ago = now - timedelta(hours=1)
+
+    async def seen(archived=None, failed=None) -> list[bool]:
+        async with SessionLocal() as session:
+            # A temporary table is found before the system's own of that name.
+            await session.execute(
+                text(
+                    "CREATE TEMP TABLE pg_stat_archiver ON COMMIT DROP AS SELECT"
+                    " CAST(:archived AS timestamptz) AS last_archived_time,"
+                    " CAST(:failed AS timestamptz) AS last_failed_time"
+                ),
+                {"archived": archived, "failed": failed},
+            )
+            backup, *_, redis = (await worker._running_out(session)).values()
+            return [backup, redis]
+
+    assert await seen() == [False, False]  # no backup set up, as in development
+    assert await seen(archived=hour_ago) == [False, False]  # a quiet hour
+    assert await seen(archived=now, failed=hour_ago) == [False, False]
+    assert await seen(archived=hour_ago, failed=now) == [True, False]
+    assert await seen(failed=now) == [True, False]  # never worked, such as a wrong key
+
+    async def info(_):
+        return {"used_memory": 71, "maxmemory": 100}
+
+    monkeypatch.setattr(worker.redis_client, "info", info)
+    assert await seen() == [False, True]
+
+
+async def test_a_website_that_does_not_open_is_noticed(monkeypatch):
+    """After the first release with a website every page was a 503, and nothing said so."""
+
+    def answers(answer):
+        def handler(request):
+            assert str(request.url) == "http://nginx/"
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer)
+
+        real, mock = httpx.AsyncClient, httpx.MockTransport(handler)
+        return lambda **kw: real(**kw | {"transport": mock})
+
+    assert await worker._website_is_down() is False  # not asked in development
+    monkeypatch.setattr(worker.settings, "app_env", "production")
+    for answer, down in ((200, False), (503, True), (httpx.ConnectError("gone"), True)):
+        with monkeypatch.context() as m:
+            m.setattr(httpx, "AsyncClient", answers(answer))
+            assert await worker._website_is_down() is down
+
+
+async def test_a_backup_that_was_not_made_last_night_is_noticed():
+    ask = str(worker._BACKUP_IS_OLD)
+    # This server archives nothing: turned around, it answers as one that does.
+    archiving = ask.replace("= 'on'", "= 'off'")
+    made = "(SELECT now() - interval '%d hours' AS modification, 'x.backup' AS name) AS files"
+    cases = {
+        ask: False,  # no backup to wait for, as in development
+        archiving: True,  # there has never been one
+        archiving.replace("pg_ls_waldir()", made % 25): False,
+        archiving.replace("pg_ls_waldir()", made % 27): True,
+    }
+    async with SessionLocal() as session:
+        assert [await session.scalar(text(case)) for case in cases] == list(cases.values())
 
 
 async def test_seats_waiting_for_their_tickets_raise_no_alarm(

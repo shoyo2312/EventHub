@@ -1405,6 +1405,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/page-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Page Error
+         * @description A page of the website broke in someone's browser. Nobody else would tell us.
+         */
+        post: operations["page_error_api_v1_page_errors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -2167,6 +2187,18 @@ export interface components {
             /** Created At */
             created_at: string;
         };
+        /** PageError */
+        PageError: {
+            /** Message */
+            message: string;
+            /** Page */
+            page: string;
+            /**
+             * Where
+             * @default
+             */
+            where: string;
+        };
         /** Page[AdminActionOut] */
         Page_AdminActionOut_: {
             /** Items */
@@ -2476,6 +2508,8 @@ export interface components {
             venue: components["schemas"]["VenueBrief"];
             /** Categories */
             categories: components["schemas"]["CategoryOut"][];
+            /** Available Seats */
+            available_seats: number;
         };
         /** ShowPatch */
         ShowPatch: {
@@ -5261,6 +5295,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SiteConfig"];
+                };
+            };
+        };
+    };
+    page_error_api_v1_page_errors_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageError"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

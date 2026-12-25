@@ -1,13 +1,8 @@
-import { chromium, expect, test, type Page } from './test'
+import { chromium, expect, signIn, test, type Page } from './test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buy, call, newCustomer, newEvent } from './world'
-
-const signIn = async (page: Page, path: string, token: string) => {
-  await page.addInitScript((t) => localStorage.setItem('eventhub.token', t), token)
-  await page.goto(path)
-}
 
 /** An event tonight, two sold tickets, and someone at its gate. */
 async function tonight() {
@@ -65,6 +60,39 @@ test('the wrong show, a stranger at the gate, and a lost network', async ({ page
   const stranger = await browser.newPage()
   await signIn(stranger, `/gate/${a.showId}`, a.buyer)
   await expect(stranger.getByText('không soát vé cho suất diễn này')).toBeVisible()
+})
+
+test('a scanner in the hand: too fast, and after a refusal', async ({ page }) => {
+  const { showId, codes, staff } = await tonight()
+  await page.route('**/api/v1/check-ins', async (r) => {
+    await new Promise((f) => setTimeout(f, 1000))
+    await r.continue()
+  })
+  await signIn(page, `/gate/${showId}`, staff)
+  await type(page, codes[0]!)
+  await type(page, codes[1]!) // the next guest, while the first answer is on its way
+  await expect(page.getByText('Mời vào')).toBeVisible()
+  const skipped = page.getByText('Vé quét sau chưa được kiểm tra')
+  await expect(page.getByText('Vé trước:')).toBeVisible()
+  await expect(skipped).toBeVisible() // for as long as it takes
+  await type(page, codes[1]!)
+  await expect(page.getByText('Đã vào 2/2')).toBeVisible()
+  await expect(skipped).toHaveCount(0)
+
+  // The scanner types where the cursor is, so it must be back in the field.
+  await type(page, 'khong-phai-ve')
+  await page.getByRole('button', { name: 'Quét vé tiếp' }).click()
+  await expect(page.getByLabel('Nhập mã')).toBeFocused()
+})
+
+test('a welcome does not stay for the next guest', async ({ page }) => {
+  const { showId, codes, organizer } = await tonight()
+  await signIn(page, `/gate/${showId}`, organizer)
+  await type(page, codes[0]!)
+  await expect(page.getByText('Mời vào')).toBeVisible()
+  await expect(page.getByText('Mời vào')).toHaveCount(0)
+  await expect(page.getByText('Vé trước: Khu A, hàng 1, ghế')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hoàn tác lượt quét' })).toBeVisible()
 })
 
 /** What a camera sees: ticket 1, nothing, ticket 2, nothing, and again from the start. */
@@ -131,6 +159,12 @@ for (const reader of ['of the phone', 'in JavaScript'])
       await gate.getByRole('button', { name: 'Bật camera' }).click()
       await expect(gate.getByText('Mời vào')).toBeVisible()
       await expect(gate.getByText('Đã vào 1/2')).toBeVisible()
+      if (reader === 'in JavaScript') // iPhones take the camera away: a call, a locked phone
+        await gate.evaluate(() => {
+          const [track] = (document.querySelector('video')!.srcObject as MediaStream).getTracks()
+          track!.stop()
+          track!.dispatchEvent(new Event('ended'))
+        })
       // The first ticket was in view for two seconds without being called used.
       await expect(gate.getByText('Đã vào 2/2')).toBeVisible()
       await expect(gate.getByText('Mời vào')).toBeVisible()
