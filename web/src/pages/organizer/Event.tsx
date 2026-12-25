@@ -273,7 +273,7 @@ function Shows({ event, editable }: { event: Event; editable: boolean }) {
       {!event.shows.length && <p className="text-muted">Chưa có suất diễn nào.</p>}
       <ul className="divide-y divide-line">
         {event.shows.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 py-4 first:pt-0">
+          <li key={s.id} className="split py-4 first:pt-0">
             <div>
               <p className="font-semibold">{dateTime(s.starts_at)}</p>
               <p className="text-sm text-muted">

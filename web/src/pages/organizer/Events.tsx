@@ -73,7 +73,7 @@ export function MyEvents() {
           <ul className="mt-8 space-y-3">
             {items.map((e) => (
               <li key={e.id} className="relative rounded-2xl border border-line p-5 hover:bg-wash">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="split">
                   <div>
                     <Link
                       to={`/organizer/events/${e.id}`}

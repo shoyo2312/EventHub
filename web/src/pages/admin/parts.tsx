@@ -235,7 +235,7 @@ export function Job({ job, linked }: { job: Schemas['OutboxOut']; linked?: boole
   })
   return (
     <li className="py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="split">
         <div>
           <p className="font-medium">{EVENTS[job.event_type] ?? job.event_type}</p>
           <p className="text-sm text-muted">{dateTime(job.created_at)}</p>

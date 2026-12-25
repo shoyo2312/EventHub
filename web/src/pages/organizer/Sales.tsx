@@ -5,7 +5,16 @@ import { duration, money } from '../../lib/format'
 
 type Show = Schemas['ShowOut']
 
-const cell = 'py-3 text-right tabular-nums'
+const cell = 'py-3 pl-2.5 text-right tabular-nums sm:pl-4'
+const head = 'py-2 pl-2.5 text-right align-bottom font-normal sm:pl-4'
+
+/** The start of a row. A phone has no room for a column of sums: there each stands under its name. */
+const Named = ({ name, sum }: { name: string; sum: number }) => (
+  <th className="py-3 text-left font-medium in-[tfoot]:font-bold">
+    {name}
+    <span className="block tabular-nums sm:hidden">{money(sum)}</span>
+  </th>
+)
 
 /** `gate`: false for admins, who may not read who came in. */
 export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolean }) {
@@ -49,24 +58,24 @@ export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolea
       {f.waiting_for_admin > 0 && (
         <Notice tone="warn">{f.waiting_for_admin} đơn đang chờ quản trị xử lý tiền.</Notice>
       )}
-      {/* Wider than a phone: focusable, so the keyboard can scroll it too. */}
+      {/* May be wider than a phone: focusable, so the keyboard can scroll it too. */}
       <section className="card overflow-x-auto" aria-label="Doanh thu" tabIndex={0}>
         <h2 className="mb-3 text-xl font-bold">Doanh thu</h2>
-        <table className="w-full min-w-md">
+        <table className="w-full">
           <thead className="text-sm text-muted">
             <tr>
-              <th className="py-2 text-left font-normal">Hạng vé</th>
-              <th className="py-2 text-right font-normal">Doanh thu</th>
-              <th className="py-2 text-right font-normal">Đã bán</th>
-              <th className="py-2 text-right font-normal">Vé mời</th>
-              {gate.data && <th className="py-2 text-right font-normal">Đã vào cổng</th>}
+              <th className="py-2 text-left align-bottom font-normal">Hạng vé</th>
+              <th className={`${head} max-sm:hidden`}>Doanh thu</th>
+              <th className={head}>Đã bán</th>
+              <th className={head}>Vé mời</th>
+              {gate.data && <th className={head}>Đã vào cổng</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {r.categories.map((c) => (
               <tr key={c.category_id}>
-                <th className="py-3 text-left font-medium">{c.name}</th>
-                <td className={cell}>{money(c.revenue)}</td>
+                <Named name={c.name} sum={c.revenue} />
+                <td className={`${cell} max-sm:hidden`}>{money(c.revenue)}</td>
                 <td className={cell}>{c.tickets_sold.toLocaleString('vi-VN')}</td>
                 <td className={cell}>{c.invitations.toLocaleString('vi-VN')}</td>
                 {gate.data && (
@@ -81,8 +90,8 @@ export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolea
           </tbody>
           <tfoot className="border-t-2 border-line font-bold">
             <tr>
-              <th className="py-3 text-left">Tổng</th>
-              <td className={cell}>{money(r.total_revenue)}</td>
+              <Named name="Tổng" sum={r.total_revenue} />
+              <td className={`${cell} max-sm:hidden`}>{money(r.total_revenue)}</td>
               <td className={cell}>{r.total_tickets_sold.toLocaleString('vi-VN')}</td>
               <td className={cell}>{r.total_invitations.toLocaleString('vi-VN')}</td>
               {gate.data && (
@@ -102,7 +111,7 @@ export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolea
                   {label}
                   {note && <span className="block text-sm font-normal text-muted">{note}</span>}
                 </th>
-                <td className={`${cell} font-semibold`}>{value}</td>
+                <td className={`${cell} font-semibold whitespace-nowrap`}>{value}</td>
               </tr>
             ))}
           </tbody>

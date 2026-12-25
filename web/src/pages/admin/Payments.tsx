@@ -77,7 +77,7 @@ export function PaymentLine({ payment: p, linked }: { payment: Payment; linked?:
   const outcome = OUTCOMES[p.outcome ?? '']
   return (
     <li className="space-y-3 py-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="split">
         <div>
           <p className="text-lg font-semibold tabular-nums">{money(p.amount)}</p>
           <p className="text-sm text-muted">{dateTime(p.received_at)}</p>

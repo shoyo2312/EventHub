@@ -107,7 +107,7 @@ export function NewShow() {
             />
           </div>
           <label className="flex items-start gap-3">
-            <input type="checkbox" name="queue_enabled" defaultChecked className="mt-1 size-5 accent-brand" />
+            <input type="checkbox" name="queue_enabled" defaultChecked className="mt-1 size-5 shrink-0 accent-brand" />
             <span>
               Bật phòng chờ
               <span className="block text-sm text-muted">

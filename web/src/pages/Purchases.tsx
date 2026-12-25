@@ -82,7 +82,7 @@ export function MyOrders() {
           const status = ORDER_STATUS[o.status]
           return (
             <li key={o.id} className="relative rounded-2xl border border-line p-5 hover:bg-wash">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="split">
                 <div>
                   <Link to={`/orders/${o.id}`} className="font-semibold after:absolute after:inset-0">
                     {o.event_title}
@@ -92,9 +92,9 @@ export function MyOrders() {
                   </p>
                   <p className="mt-1 text-sm text-muted">Đặt lúc {dateTime(o.created_at)}</p>
                 </div>
-                <div className="text-right">
+                <div className="flex w-full items-center justify-between sm:block sm:w-auto sm:text-right">
                   <Badge tone={status?.tone}>{status?.label ?? o.status}</Badge>
-                  <p className="mt-2 font-semibold tabular-nums">{money(o.total)}</p>
+                  <p className="font-semibold tabular-nums sm:mt-2">{money(o.total)}</p>
                 </div>
               </div>
             </li>

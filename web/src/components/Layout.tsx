@@ -40,8 +40,9 @@ export function Layout() {
 
 function Header() {
   const [params] = useSearchParams()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
-  const q = params.get('q') ?? ''
+  const q = (pathname === '/' && params.get('q')) || '' // admins search with a q of their own
   return (
     <header className="top-0 z-20 sm:sticky border-b border-line bg-white">
       <div className="page flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
@@ -173,13 +174,14 @@ function AccountNotices() {
     },
     onSuccess: refresh,
   })
-  if (!me || (me.email_verified && !me.email_undeliverable && !me.terms_outdated)) return null
+  const unverified = !!me && !me.email_verified && me.role === 'customer' // the others buy nothing
+  if (!me || (!unverified && !me.email_undeliverable && !me.terms_outdated)) return null
   const bar = 'border-b border-line bg-warn-wash text-warn'
   const row = 'page flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-sm'
   const action = 'min-h-8 font-semibold underline underline-offset-4 disabled:opacity-60'
   return (
     <aside aria-label="Việc cần làm với tài khoản">
-      {!me.email_verified && (
+      {unverified && (
         <div className={bar}>
           <p className={row}>
             {sent

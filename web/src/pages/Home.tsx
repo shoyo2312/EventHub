@@ -82,7 +82,7 @@ export function Home() {
               <span className="mb-1 block text-muted">Từ ngày</span>
               <input
                 type="date"
-                className="input min-h-11"
+                className="input min-h-11 px-3"
                 min={today()}
                 max={to || undefined}
                 value={from}
@@ -93,7 +93,7 @@ export function Home() {
               <span className="mb-1 block text-muted">Đến ngày</span>
               <input
                 type="date"
-                className="input min-h-11"
+                className="input min-h-11 px-3"
                 min={from || today()}
                 value={to}
                 onChange={(e) => change('to', e.target.value)}
