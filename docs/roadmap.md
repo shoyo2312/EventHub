@@ -957,7 +957,10 @@ SMTP_PORT=587
 SMTP_USER=resend
 SMTP_PASSWORD=re_...
 MAIL_FROM=EventHub <ve@mail.<domain>>
+SUPPORT_EMAIL=hotro@<domain>
 ```
+
+`mail.<domain>` chỉ gửi, không nhận thư. `SUPPORT_EMAIL` là hộp thư có người đọc: email nào cũng ghi nó ở `Reply-To`, vì khách được hoàn tiền trả lời kèm số tài khoản. Cách miễn phí: Cloudflare → Email → Email Routing, chuyển `hotro@<domain>` về hộp thư của bạn. Bật Email Routing là thêm bản ghi MX cho cả `<domain>`, nên xem tên miền đang nhận thư ở đâu trước.
 
 11. Chống gửi trùng khi worker chết giữa chừng (#141): `send_email` nhận thêm `idempotency_key`, gắn vào header `Resend-Idempotency-Key`. Dùng `outbox-<id sự kiện>`; riêng email đặt lại mật khẩu dùng `outbox-<id>-<lần thử>`, vì nội dung mỗi lần một khác và Resend từ chối cùng khoá với nội dung khác. Resend nhớ khoá trong 24 giờ.
 12. Giới hạn tốc độ của Resend là 10 email mỗi giây cho cả tài khoản. `EMAIL_SENDERS = 4`, mỗi email mất vài trăm mili giây, nên gần chạm mức này. Vượt thì outbox tự thử lại.
@@ -2747,6 +2750,7 @@ Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
 **Cách làm.** Một sự kiện thật, nhỏ (dưới 100 vé), organizer quen biết, khách biết trước đây là lần đầu.
 
 **Kiểm tra, trong và sau khi bán:**
+- [ ] Trả lời một email của hệ thống: thư tới hộp `SUPPORT_EMAIL`, và có người đọc hộp này mỗi ngày.
 - [ ] Có số điện thoại hoặc kênh chat để khách hỏi, và bạn trực suốt thời gian bán.
 - [ ] Mỗi sáng: `daily_money.sql` khớp sao kê ngân hàng tới từng đồng.
 - [ ] Ghi lại **mọi** lần phải mở `psql`. Mỗi lần như vậy là một tính năng còn thiếu.
@@ -2996,6 +3000,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` | ✅ | 3.2 | `smtp.resend.com`, `587`, `resend` |
 | `SMTP_PASSWORD` | ✅ | 3.2 | 🔑 API key của Resend |
 | `MAIL_FROM` | ✅ | 3.2 | `EventHub <ve@mail.<domain>>` |
+| `SUPPORT_EMAIL` | ✅ | 3.2 | `hotro@<domain>`: hộp thư có người đọc, nhận thư khách trả lời và hiện ở chân trang web. Staging (`SENTRY_ENVIRONMENT=staging`) chạy được khi thiếu |
 | `RESEND_WEBHOOK_SECRET` | ✅ | 3.2 | 🔑 `whsec_...` |
 | `TURNSTILE_SECRET_KEY` | ✅ | 3.4 | 🔑 Từ chối khoá thử `1x`, `2x`, `3x` |
 | `TURNSTILE_SITE_KEY` | | 3.4 | Công khai, cùng widget với khoá trên. Thiếu thì app vẫn chạy nhưng không ai đăng ký được trên trang web |

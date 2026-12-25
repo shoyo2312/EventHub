@@ -16,8 +16,13 @@ async def test_the_website_reads_its_settings_from_the_api(client, monkeypatch):
     """One build of the website runs everywhere: nothing about a server is compiled into it."""
     monkeypatch.setattr(settings, "terms_version", "2027-01")
     monkeypatch.setattr(settings, "turnstile_site_key", "0x4AAA")
+    monkeypatch.setattr(settings, "support_email", "hotro@eventhub.example")
     r = await client.get("/config")
-    assert r.json() == {"terms_version": "2027-01", "turnstile_site_key": "0x4AAA"}
+    assert r.json() == {
+        "terms_version": "2027-01",
+        "turnstile_site_key": "0x4AAA",
+        "support_email": "hotro@eventhub.example",
+    }
     assert r.headers["cache-control"] == "public, max-age=60"
     monkeypatch.setattr(settings, "turnstile_site_key", "")
     assert (await client.get("/config")).json()["turnstile_site_key"] is None

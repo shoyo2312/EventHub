@@ -91,6 +91,19 @@ test('the bot check runs under the content policy, and the form waits for it', a
   await expect(submit).toBeEnabled({ timeout: 20_000 })
 })
 
+test('every page says where to write to', async ({ page }) => {
+  await page.route('**/api/v1/config', (r) =>
+    r.fulfill({
+      json: { terms_version: 'dev', turnstile_site_key: null, support_email: 'hotro@example.com' },
+    }),
+  )
+  await page.goto('/login')
+  await expect(page.getByRole('link', { name: 'Hỗ trợ: hotro@example.com' })).toHaveAttribute(
+    'href',
+    'mailto:hotro@example.com',
+  )
+})
+
 test('nothing of an account is left for the next one, also when another tab signed out', async ({
   page,
   context,
