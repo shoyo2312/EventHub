@@ -324,10 +324,10 @@ An admin cannot remove their own admin role (`409 INVALID_STATE`), so only anoth
 What the website cannot know when it is built, because staging and production differ. Nothing in it is secret.
 
 ```json
-{ "terms_version": "2026-12", "turnstile_site_key": "0x4AAA..." }
+{ "terms_version": "2026-12", "turnstile_site_key": "0x4AAA...", "support_email": "hotro@example.com" }
 ```
 
-`terms_version` is the version `POST /auth/register` and `POST /me/terms` accept. `turnstile_site_key` is the CAPTCHA widget's public key, `null` when this server has none. Sent with `Cache-Control: public, max-age=60`.
+`terms_version` is the version `POST /auth/register` and `POST /me/terms` accept. `turnstile_site_key` is the CAPTCHA widget's public key, `null` when this server has none. `support_email` is where customers write to, and where their replies to our emails go. Sent with `Cache-Control: public, max-age=60`.
 
 ### `POST /page-errors`
 
@@ -373,7 +373,7 @@ Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), and sent with `Cache-Con
 
 ### `GET /events/{event_id}` (US-02)
 
-An event with its shows and each show's ticket categories. `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
+An event with its shows, and each show's ticket categories and `available_seats` (as in `GET /shows`: a few seconds old, and seats on hold are not counted). `seat_map_url` is the organizer's picture of the stage and its sections, or `null`. Returns `404` unless the event is `PUBLISHED`, except for its own organizer and admins.
 
 ### `GET /shows/{show_id}/seats` (US-02)
 

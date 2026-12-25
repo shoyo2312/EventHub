@@ -8,6 +8,7 @@ import pytest
 
 from app import site
 from app.config import settings
+from tests.test_booking import seat_map
 from tests.test_catalog import make_event, make_venue, publish
 
 
@@ -15,8 +16,13 @@ async def test_the_website_reads_its_settings_from_the_api(client, monkeypatch):
     """One build of the website runs everywhere: nothing about a server is compiled into it."""
     monkeypatch.setattr(settings, "terms_version", "2027-01")
     monkeypatch.setattr(settings, "turnstile_site_key", "0x4AAA")
+    monkeypatch.setattr(settings, "support_email", "hotro@eventhub.example")
     r = await client.get("/config")
-    assert r.json() == {"terms_version": "2027-01", "turnstile_site_key": "0x4AAA"}
+    assert r.json() == {
+        "terms_version": "2027-01",
+        "turnstile_site_key": "0x4AAA",
+        "support_email": "hotro@eventhub.example",
+    }
     assert r.headers["cache-control"] == "public, max-age=60"
     monkeypatch.setattr(settings, "turnstile_site_key", "")
     assert (await client.get("/config")).json()["turnstile_site_key"] is None
@@ -54,6 +60,18 @@ async def test_a_shared_event_link_is_previewed_with_its_title_date_and_poster(c
     assert show["startDate"] == detail["starts_at"]
     prices = [c["price"] for c in detail["categories"]]
     assert (show["offers"]["price"], show["offers"]["priceCurrency"]) == (min(prices), "VND")
+    assert show["offers"]["availability"] == "https://schema.org/InStock"
+
+
+async def test_search_engines_hear_that_a_show_is_sold_out(client, published, monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 0)
+    show, org_h = published["show_id"], published["organizer"]
+    seats = {"seat_ids": [s["seat_id"] for s in await seat_map(client, show)]}
+    r = await client.post(f"/shows/{show}/seats/block", json=seats, headers=org_h)
+    assert r.status_code == 204
+    event_id = (await client.get("/me/events", headers=org_h)).json()["items"][0]["id"]
+    r = await client.get(f"http://test/_head/events/{event_id}")
+    assert '"availability": "https://schema.org/SoldOut"' in r.text
 
 
 async def test_the_sitemap_lists_the_events_still_on(client, make_user):

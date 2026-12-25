@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
   Link,
@@ -226,25 +226,33 @@ function AccountNotices() {
   )
 }
 
-const Footer = () => (
-  <footer className="mt-20 border-t border-line bg-wash">
-    <div className="page flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-muted">
-      <p>EventHub, nền tảng bán vé sự kiện</p>
-      <nav aria-label="Cuối trang" className="flex flex-wrap gap-6">
-        {/* For gate staff: their accounts are ordinary ones, so the menu cannot tell. */}
-        <Link to="/gate" className="hover:underline">
-          Soát vé
-        </Link>
-        <Link to="/terms" className="hover:underline">
-          Điều khoản sử dụng
-        </Link>
-        <Link to="/privacy" className="hover:underline">
-          Chính sách dữ liệu
-        </Link>
-      </nav>
-    </div>
-  </footer>
-)
+function Footer() {
+  const support = useQuery(siteConfig).data?.support_email
+  return (
+    <footer className="mt-20 border-t border-line bg-wash">
+      <div className="page flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-muted">
+        <p>EventHub, nền tảng bán vé sự kiện</p>
+        <nav aria-label="Cuối trang" className="flex flex-wrap gap-6">
+          {support && (
+            <a href={`mailto:${support}`} className="hover:underline">
+              Hỗ trợ: {support}
+            </a>
+          )}
+          {/* For gate staff: their accounts are ordinary ones, so the menu cannot tell. */}
+          <Link to="/gate" className="hover:underline">
+            Soát vé
+          </Link>
+          <Link to="/terms" className="hover:underline">
+            Điều khoản sử dụng
+          </Link>
+          <Link to="/privacy" className="hover:underline">
+            Chính sách dữ liệu
+          </Link>
+        </nav>
+      </div>
+    </footer>
+  )
+}
 
 export function RequireAuth() {
   const token = useToken()

@@ -32,15 +32,17 @@ PAGE_ERRORS_FROM_ALL = 50  # a day
 class SiteConfig(BaseModel):
     terms_version: str
     turnstile_site_key: str | None
+    support_email: str | None
 
 
 @router.get("/config")
 async def site_config(response: Response) -> SiteConfig:
-    """The settings the website's registration page needs. None of them is a secret."""
+    """The settings the website needs. None of them is a secret."""
     response.headers["Cache-Control"] = "public, max-age=60"
     return SiteConfig(
         terms_version=settings.terms_version,
         turnstile_site_key=settings.turnstile_site_key or None,
+        support_email=settings.support_email or None,
     )
 
 
@@ -140,6 +142,9 @@ def _shows_for_search(event: dict, url: str) -> str:
                 "price": min((c["price"] for c in show["categories"]), default=None),
                 "priceCurrency": "VND",
                 "validFrom": show["sale_starts_at"],
+                # Missing from an answer kept from the release before.
+                "availability": "https://schema.org/"
+                + ("SoldOut" if show.get("available_seats") == 0 else "InStock"),
             },
         }
         for show in event["shows"]
