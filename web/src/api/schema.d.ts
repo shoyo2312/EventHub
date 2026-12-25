@@ -2508,6 +2508,8 @@ export interface components {
             venue: components["schemas"]["VenueBrief"];
             /** Categories */
             categories: components["schemas"]["CategoryOut"][];
+            /** Available Seats */
+            available_seats: number;
         };
         /** ShowPatch */
         ShowPatch: {

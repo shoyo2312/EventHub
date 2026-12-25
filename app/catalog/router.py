@@ -76,6 +76,8 @@ EDITABLE = ("DRAFT", "REJECTED")
 MAX_AHEAD = timedelta(days=5 * 365)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_POSTER_BYTES = 5 * 1024 * 1024
+# Per organizer. Tickets are emailed with the same quota, which a stolen account could use up.
+INVITATIONS_PER_HOUR = 500
 Genre = Literal[GENRES]
 POSTER_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
@@ -136,6 +138,7 @@ class ShowOut(BaseModel):
     cancelled_at: LocalDatetime | None
     venue: VenueBrief
     categories: list[CategoryOut]
+    available_seats: int
 
 
 class EventDetail(EventOut):
@@ -286,6 +289,8 @@ async def _owned_show(
     if show is None:
         raise not_found("Show")
     await _owned_event(session, show.event_id, user, lock)
+    if lock and await session.get(Show, show_id, populate_existing=True) is None:
+        raise not_found("Show")  # deleted while this waited for the lock
     return show
 
 
@@ -306,7 +311,7 @@ async def _has_ticket_holders(session: AsyncSession, show_id: uuid.UUID) -> bool
 
 
 async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
-    """Shows matching `where`, earliest first. Two queries, however many shows there are."""
+    """Shows matching `where`, earliest first. Three queries, however many shows there are."""
     rows = (
         await session.execute(
             select(Show, Venue)
@@ -322,6 +327,7 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
         .order_by(TicketCategory.id)
     ):
         categories[c.show_id].append(CategoryOut.model_validate(c))
+    available = await _available_seats(session, list(categories))
     return [
         ShowOut(
             id=show.id,
@@ -331,6 +337,7 @@ async def _shows_out(session: AsyncSession, *where) -> list[ShowOut]:
             cancelled_at=show.cancelled_at,
             venue=VenueBrief.model_validate(venue),
             categories=categories[show.id],
+            available_seats=available[show.id],
         )
         for show, venue in rows
     ]
@@ -865,7 +872,9 @@ async def create_show(
         raise invalid_state("Shows can only be added while the event is DRAFT or REJECTED.")
     _future(body.starts_at)
     _sale_before_show(body)
-    if await session.get(Venue, body.venue_id) is None:
+    # Locked as its foreign key will be, so an admin deleting the venue now is waited for.
+    lock = {"read": True, "key_share": True}
+    if await session.get(Venue, body.venue_id, with_for_update=lock) is None:
         raise validation_error(
             "Venue not found.", [{"loc": ["body", "venue_id"], "message": "not found"}]
         )
@@ -921,7 +930,7 @@ async def update_show(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
-    show = await _owned_show(session, show_id, user)
+    show = await _owned_show(session, show_id, user, lock=True)
     # Waits for a payment or a cancellation being recorded, and then sees it.
     await session.refresh(show, with_for_update=True)
     if show.cancelled_at is not None:
@@ -1148,6 +1157,7 @@ async def invite(
     event = await session.get(Event, show.event_id)
     if event.status != "PUBLISHED":
         raise invalid_state("Guests can be invited once the event is published.")
+    await rate_limit(f"invitations:{user.id}", INVITATIONS_PER_HOUR, 3600)
     # Waits for a cancellation or a new time being recorded, and then sees it.
     await session.refresh(show, with_for_update={"read": True})
     if show.cancelled_at is not None:
@@ -1225,6 +1235,7 @@ async def resend_invitation(
 ) -> Response:
     await _owned_invitation(session, show_id, invitation_id, user)
     await rate_limit(f"invitation-resend:{invitation_id}", RESENDS_PER_ORDER, RESEND_WINDOW)
+    await rate_limit(f"invitations:{user.id}", INVITATIONS_PER_HOUR, 3600)
     payload = {"ticket_id": str(invitation_id)}
     session.add(Outbox(event_type="InvitationIssued", aggregate_id=invitation_id, payload=payload))
     await session.commit()

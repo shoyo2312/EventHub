@@ -1,20 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { api, ApiError, body, type Schemas } from '../../api/client'
+import { SeatGrid } from '../../components/SeatGrid'
 import { Failure, Loading, Notice, SeatMapPicture } from '../../components/ui'
 import { seatName } from '../../lib/format'
-import { useOpenSection } from '../../lib/hooks'
+import { useLanding, useOpenSection } from '../../lib/hooks'
 import { letters, sections, withStatus, type SeatMap } from '../../lib/seats'
 import { Guests } from './Guests'
 
 type Event = Schemas['EventDetail']
 type Show = Schemas['ShowOut']
 
+// Borders differ too, for people who do not see the colours apart.
 const LOOK: Record<string, { label: string; style: string }> = {
   A: { label: 'Đang bán', style: 'border-2 border-good text-good enabled:hover:bg-good-wash' },
   B: { label: 'Đã khoá', style: 'bg-muted text-white' },
-  I: { label: 'Khách mời', style: 'bg-brand-wash text-brand' },
-  H: { label: 'Khách đang giữ', style: 'bg-warn-wash text-warn' },
+  I: { label: 'Khách mời', style: 'border-4 border-double border-brand bg-brand-wash text-brand' },
+  H: { label: 'Khách đang giữ', style: 'border-2 border-dashed border-warn bg-warn-wash text-warn' },
   S: { label: 'Đã bán', style: 'bg-line text-muted' },
 }
 const MAX_AT_ONCE = 1000 // seats in one request
@@ -39,6 +41,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
     staleTime: Infinity, // read again only when asked to
   })
   const [open, openSection, closeSection] = useOpenSection()
+  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const [picture, setPicture] = useState(false)
   const [conflict, setConflict] = useState('')
@@ -135,7 +138,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
   return (
     <div className="space-y-10">
       <section>
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Ghế'}</h2>
           <div className="flex flex-wrap gap-3">
             {event.seat_map_url && (
@@ -174,20 +177,18 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
                 </li>
               ))}
             </ul>
-            <div className="mt-5 overflow-x-auto rounded-3xl border border-line p-4">
-              <div className="mx-auto w-max space-y-1.5">
-                {section.rows.map((row) => (
-                  <Row
-                    key={row.row_label}
-                    row={row}
-                    section={section.name}
-                    status={status.slice(row.start, row.start + row.seats.length)}
-                    mine={row.seats.map((s) => (picked.has(s.seat_id) ? '1' : '0')).join('')}
-                    onToggle={toggle}
-                  />
-                ))}
-              </div>
-            </div>
+            <SeatGrid>
+              {section.rows.map((row) => (
+                <Row
+                  key={row.row_label}
+                  row={row}
+                  section={section.name}
+                  status={status.slice(row.start, row.start + row.seats.length)}
+                  mine={row.seats.map((s) => (picked.has(s.seat_id) ? '1' : '0')).join('')}
+                  onToggle={toggle}
+                />
+              ))}
+            </SeatGrid>
           </>
         ) : (
           <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -263,6 +264,7 @@ const Row = memo(function Row(props: {
     <div role="group" aria-label={`Hàng ${row.row_label}`} className="flex items-center gap-1.5">
       <button
         type="button"
+        tabIndex={-1}
         className="sticky left-0 z-[1] h-9 w-12 shrink-0 rounded-lg bg-white text-sm font-semibold text-muted hover:bg-wash"
         aria-label={`Chọn cả hàng ${row.row_label}`}
         onClick={() => onToggle(row.seats.map((s) => s.seat_id))}
@@ -276,6 +278,7 @@ const Row = memo(function Row(props: {
           <button
             key={s.seat_id}
             type="button"
+            tabIndex={-1}
             aria-pressed={selected}
             aria-label={`${seatName({ section, row_label: row.row_label, number: s.number })}, ${LOOK[letter]?.label}`}
             disabled={letter !== 'A' && letter !== 'B'}

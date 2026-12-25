@@ -5,7 +5,7 @@ import { ApiError } from '../api/client'
 import { NotFound } from '../components/Layout'
 import { Countdown, Failure, Loading, Notice } from '../components/ui'
 import { dateTime } from '../lib/format'
-import { seatMap, useEvent, useIsPast, useMe } from '../lib/hooks'
+import { seatMap, useEvent, useIsPast, useLanding, useMe } from '../lib/hooks'
 import { onDevice } from '../lib/session'
 import { Checkout } from './Checkout'
 import { SeatPicker } from './SeatPicker'
@@ -22,7 +22,8 @@ export function Buy() {
   const { eventId = '', showId = '' } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const event = useEvent(eventId)
+  // Not the browser's own copy: what the organizer changes during the sale counts here.
+  const event = useEvent(eventId, 'no-cache')
   const me = useMe()
   const [admission, setAdmission] = useState<Admission | null>(null)
   const [notice, setNotice] = useState('')
@@ -52,6 +53,8 @@ export function Buy() {
   const opened = useIsPast(show?.sale_starts_at)
   // Already while waiting for the sale or for a turn: a stadium's map takes seconds on a slow phone.
   useQuery({ ...seatMap(showId), enabled: !!show && !show.cancelled_at && !begun && !holdId })
+  const step = holdId ? 'checkout' : show?.queue_enabled && !admission ? 'queue' : 'seats'
+  const steps = useLanding<HTMLElement>(show && me.data && step)
 
   if (event.error instanceof ApiError && [404, 422].includes(event.error.status)) return <NotFound />
   // Only while there is nothing to show: a lost connection must not cost anyone the seats they picked.
@@ -69,7 +72,8 @@ export function Buy() {
 
   return (
     <div className="page pt-8">
-      <title>{`Mua vé ${event.data.title} | EventHub`}</title>
+      {/* People wait for their turn in another tab. The waiting room has a title of its own. */}
+      <title>{`${admission && !holdId ? 'Tới lượt bạn' : 'Mua vé'}: ${event.data.title} | EventHub`}</title>
       <Link to={`/events/${eventId}?show=${showId}`} className="link">
         ← Về trang sự kiện
       </Link>
@@ -82,7 +86,7 @@ export function Buy() {
           <Notice tone="warn">{notice}</Notice>
         </div>
       )}
-      <div className="mt-8">
+      <section ref={steps} aria-label="Mua vé" className="mt-8">
         {show.cancelled_at ? (
           <Notice tone="bad">Suất diễn này đã bị huỷ.</Notice>
         ) : me.data.role !== 'customer' ? (
@@ -96,7 +100,14 @@ export function Buy() {
         ) : begun ? (
           <Notice tone="warn">Suất diễn này đã bắt đầu, nên không bán vé nữa.</Notice>
         ) : show.queue_enabled && !admission ? (
-          <WaitingRoom show={show} onAdmitted={setAdmission} />
+          <div aria-live="polite">
+            <WaitingRoom
+              title={event.data.title}
+              show={show}
+              onAdmitted={setAdmission}
+              recheck={event.refetch}
+            />
+          </div>
         ) : show.sale_starts_at && !opened ? (
           <div className="card max-w-xl">
             <h2 className="text-xl font-bold">Chưa mở bán</h2>
@@ -116,10 +127,11 @@ export function Buy() {
             onExpelled={(why) => {
               setNotice(why)
               setAdmission(null)
+              event.refetch() // the waiting room may have been turned on during the sale
             }}
           />
         )}
-      </div>
+      </section>
     </div>
   )
 }

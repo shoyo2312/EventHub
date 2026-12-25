@@ -140,6 +140,9 @@ def _shows_for_search(event: dict, url: str) -> str:
                 "price": min((c["price"] for c in show["categories"]), default=None),
                 "priceCurrency": "VND",
                 "validFrom": show["sale_starts_at"],
+                # Missing from an answer kept from the release before.
+                "availability": "https://schema.org/"
+                + ("SoldOut" if show.get("available_seats") == 0 else "InStock"),
             },
         }
         for show in event["shows"]

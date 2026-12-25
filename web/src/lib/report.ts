@@ -9,7 +9,9 @@ export function describeError(error: unknown, origin: string) {
   const place = error.stack?.split('\n').find((line) => /(^\s*at .*|@)[\w-]+:\/\//.test(line))
   if (!place?.includes(`${origin}/assets/`)) return null
   // Some messages quote what was read, which may be what someone typed.
-  const message = `${error.name}: ${error.message}`.replace(/"[^"]*"/g, '"…"').replace(/\S+@\S+/g, '…')
+  const message = `${error.name}: ${error.message}`
+    .replace(/"[^"]*"/g, '"…"')
+    .replace(/\S+@\S+/g, '…')
   return { message: message.slice(0, 300), where: place.trim().replace(origin, '').slice(0, 300) }
 }
 

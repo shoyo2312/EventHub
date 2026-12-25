@@ -6,7 +6,7 @@ import { venueSections, type RowGroup } from '../../lib/venues'
 
 export function Venues() {
   const client = useQueryClient()
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<boolean>()
   const venues = useQuery({ queryKey: ['venues'], queryFn: () => body(api.GET('/api/v1/venues')) })
   const refresh = () => client.invalidateQueries({ queryKey: ['venues'] })
   const remove = useMutation({
@@ -22,6 +22,7 @@ export function Venues() {
         {!adding && (
           <button
             type="button"
+            autoFocus={adding === false}
             className="btn btn-primary min-h-11"
             onClick={() => setAdding(true)}
           >
@@ -102,7 +103,7 @@ function NewVenue({ onDone, onClose }: { onDone: () => void; onClose: () => void
       }}
     >
       <h2 className="text-xl font-bold">Địa điểm mới</h2>
-      <Field label="Tên" name="name" required maxLength={200} />
+      <Field label="Tên" name="name" autoFocus required maxLength={200} />
       <div className="grid gap-5 sm:grid-cols-[1fr_14rem]">
         <Field label="Địa chỉ" name="address" required maxLength={500} />
         <Field label="Thành phố" name="city" required maxLength={100} />

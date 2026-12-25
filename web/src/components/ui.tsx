@@ -1,5 +1,14 @@
 import type { UseInfiniteQueryResult } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { explain } from '../api/client'
 import { duration } from '../lib/format'
 import { useNow } from '../lib/hooks'
@@ -114,7 +123,12 @@ export function Field({ label, hint, problem, ...input }: FieldProps) {
         {...input}
       />
       {(problem || hint) && (
-        <p id={`${id}-note`} className={`mt-1.5 text-sm ${problem ? 'text-bad' : 'text-muted'}`}>
+        <p
+          key={problem} // a new one, or a screen reader says nothing
+          id={`${id}-note`}
+          role={problem ? 'alert' : undefined}
+          className={`mt-1.5 text-sm ${problem ? 'text-bad' : 'text-muted'}`}
+        >
           {problem ?? hint}
         </p>
       )}
@@ -130,7 +144,7 @@ export function Submit({ busy, children, ...button }: ComponentProps<'button'> &
   )
 }
 
-/** For what cannot be taken back: the first press only asks. */
+/** For what cannot be taken back: the first press only asks, and the focus goes to the way out. */
 export function ConfirmButton(props: {
   label: string
   question: string
@@ -139,11 +153,12 @@ export function ConfirmButton(props: {
   main?: boolean
   onConfirm: () => void
 }) {
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<boolean>() // at first not even false: nothing to go back to
   if (!asking)
     return (
       <button
         type="button"
+        autoFocus={asking === false}
         className={props.main ? 'btn btn-primary min-h-11' : 'link'}
         disabled={props.busy}
         onClick={() => setAsking(true)}
@@ -152,7 +167,7 @@ export function ConfirmButton(props: {
       </button>
     )
   return (
-    <span className="flex flex-wrap items-center gap-3">
+    <span role="group" aria-label={props.question} className="flex flex-wrap items-center gap-3">
       <span>{props.question}</span>
       <button
         type="button"
@@ -165,7 +180,12 @@ export function ConfirmButton(props: {
       >
         {props.label}
       </button>
-      <button type="button" className="btn btn-quiet min-h-10 px-4" onClick={() => setAsking(false)}>
+      <button
+        type="button"
+        autoFocus
+        className="btn btn-quiet min-h-10 px-4"
+        onClick={() => setAsking(false)}
+      >
         Thôi
       </button>
     </span>
@@ -223,7 +243,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       className="min-h-9 shrink-0 rounded-full border border-line px-3 text-sm font-medium hover:bg-wash"
-      aria-label={`Sao chép ${label}`}
+      aria-label={`${copied ? 'Đã chép' : 'Sao chép'} ${label}`}
       onClick={async () => setCopied(await copy(text))} // else the text is there to select by hand
     >
       {copied ? 'Đã chép' : 'Sao chép'}
@@ -235,7 +255,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 export function Dialog(props: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
-  useEffect(() => {
+  // A layout effect ends while the dialog is still on the page. Closed later than that, it does not
+  // give the focus back to the button that opened it.
+  useLayoutEffect(() => {
     const dialog = ref.current
     dialog?.showModal()
     return () => dialog?.close()

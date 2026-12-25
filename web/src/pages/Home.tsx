@@ -56,7 +56,7 @@ export function Home() {
 
   return (
     <>
-      <title>EventHub | Mua vé concert và sự kiện</title>
+      <title>{q ? `Kết quả cho “${q}” | EventHub` : 'EventHub | Mua vé concert và sự kiện'}</title>
       {!filtered && <Featured shows={items} />}
       <div className="page pt-10">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -123,7 +123,7 @@ export function Home() {
           {shows.isPending && <Loading />}
           {!items.length && <Failure error={shows.error} retry={shows.refetch} />}
           {shows.data && !items.length && (
-            <div className="py-16 text-center">
+            <div role="status" className="py-16 text-center">
               <p className="text-lg font-medium">
                 {filtered ? 'Không có suất diễn nào khớp.' : 'Chưa có suất diễn nào đang mở bán.'}
               </p>
@@ -192,11 +192,14 @@ function Featured({ shows }: { shows: Show[] }) {
   const featured = [...first.values()].slice(0, 6)
   if (!featured.length) return null
   const slide = (direction: number) =>
-    strip.current?.scrollBy({ left: direction * strip.current.clientWidth, behavior: 'smooth' })
+    strip.current?.scrollBy({ left: direction * strip.current.clientWidth })
   return (
     <section aria-label="Sự kiện nổi bật" className="bg-ink py-8 text-white">
       <div className="page">
-        <ul ref={strip} className="flex snap-x snap-mandatory [scrollbar-width:none] gap-6 overflow-x-auto">
+        <ul
+          ref={strip}
+          className="flex snap-x snap-mandatory [scrollbar-width:none] gap-6 overflow-x-auto scroll-smooth"
+        >
           {featured.map((s, i) => (
             <li key={s.event.id} className="w-full shrink-0 snap-center">
               <Link to={eventPath(s)} className="grid items-center gap-6 md:grid-cols-[3fr_2fr]">

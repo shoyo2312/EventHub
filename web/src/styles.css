@@ -6,6 +6,7 @@
   --color-ink: #14131a;
   --color-muted: #63606e;
   --color-line: #e6e4ea;
+  --color-edge: #8a8793; /* of a field: 3.5:1 on white, where 3:1 is needed to see it */
   --color-wash: #f6f5f7;
   /* White text on it has a contrast of 4.7:1. */
   --color-brand: #d63a12;
@@ -20,8 +21,14 @@
 }
 
 @layer base {
+  html {
+    scroll-padding-block: 5rem 12rem; /* whatever gets the focus is not under a bar that stays */
+  }
   body {
     @apply bg-white text-ink antialiased;
+  }
+  ::placeholder {
+    @apply text-muted;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-brand;
@@ -55,7 +62,7 @@
     @apply border border-line bg-white text-ink hover:bg-wash;
   }
   .input {
-    @apply min-h-12 w-full rounded-xl border border-line bg-white px-4 aria-invalid:border-bad disabled:cursor-not-allowed disabled:bg-wash disabled:text-muted;
+    @apply min-h-12 w-full rounded-xl border border-edge bg-white px-4 aria-invalid:border-bad disabled:cursor-not-allowed disabled:bg-wash disabled:text-muted;
   }
   .card {
     @apply rounded-3xl border border-line bg-white p-6;

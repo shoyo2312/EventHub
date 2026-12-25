@@ -21,7 +21,7 @@ export default defineConfig({
     { name: 'desktop', testMatch: /.*\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
     {
       name: 'phone',
-      testMatch: /(buy|gate|organizer|trouble)\.spec\.ts/,
+      testMatch: /(buy|gate|organizer|pages|trouble)\.spec\.ts/,
       use: { ...devices['Pixel 7'], channel: 'chrome' },
     },
     { name: 'seed', testMatch: /seed\.ts/ },

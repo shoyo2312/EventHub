@@ -89,6 +89,8 @@ async def test_organizer_to_customer_happy_path(client, make_user):
     assert listed["items"][0]["min_price"] == 800_000
     assert listed["items"][0]["available_seats"] == 9
     assert listed["next_cursor"] is None
+    detail = (await client.get(f"/events/{event_id}")).json()
+    assert detail["shows"][0]["available_seats"] == 9
 
     seat_map = (await client.get(f"/shows/{show['id']}/seats")).json()
     assert [s["section"] for s in seat_map["sections"]] == ["A", "B"]

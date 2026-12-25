@@ -161,8 +161,10 @@ async function hold(token: string, showId: string, names: string[]) {
   })
 }
 
-export const holdAsSomeoneElse = async (showId: string, names: string[]) =>
-  hold((await newCustomer()).token, showId, names)
+export async function holdAsSomeoneElse(showId: string, names: string[]) {
+  const { token } = await newCustomer()
+  return { token, id: (await hold(token, showId, names)).id as string }
+}
 
 /** A new customer orders these seats and has not paid yet. */
 export async function order(showId: string, names: string[]) {

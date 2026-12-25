@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from app.db import SessionLocal
 from app.models import Event, Order, Outbox, Show, ShowSeat, Ticket, User
 from app.ticketing import router as ticketing
+from tests.test_admin import blocked_or_done
 from tests.test_booking import hold, seat_map
 from tests.test_payments import capture_emails, checkout, db, pay, start_show
 
@@ -183,6 +184,28 @@ async def test_tickets_scanned_before_their_show_moved_to_another_day_open_the_g
     assert (await move(25))["scans_cleared"] == 1
     await _starts_in(show, 1)
     assert (await scan())["valid"]
+
+
+async def test_a_scan_while_the_show_moves_to_another_day_does_not_use_the_ticket_up(
+    client, make_user, published, monkeypatch
+):
+    capture_emails(monkeypatch)
+    show, org_h = published["show_id"], published["organizer"]
+    _, h = await make_user()
+    seat = (await seat_map(client, show))[0]["seat_id"]
+    await pay(client, await checkout(client, h, show, [seat]))
+    await ticketing.process_outbox()
+    [ticket] = (await client.get("/me/tickets", headers=h)).json()["items"]
+    await _starts_in(show, 1)
+    async with SessionLocal() as admin:  # reschedule_show, just before its commit
+        moved = update(Show).values(starts_at=datetime.now(UTC) + timedelta(days=1))
+        await admin.execute(moved.where(Show.id == uuid.UUID(show)))
+        body = {"code": ticket["code"], "show_id": show}
+        scan = asyncio.ensure_future(client.post("/check-ins", json=body, headers=org_h))
+        await blocked_or_done(scan, 1)
+        await admin.commit()
+    assert (await scan).json() == {"valid": False, "reason": "TOO_EARLY"}
+    assert await db(select(func.count(Ticket.checked_in_at))) == 0
 
 
 async def test_a_scan_records_who_made_it_and_the_organizer_can_undo_it(
