@@ -161,15 +161,15 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
 - [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
-- [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`
+- [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`; còn hộp thư `SUPPORT_EMAIL`, thiếu nó thì production không khởi động
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
-- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; trang đăng ký có widget; còn `TURNSTILE_SITE_KEY` và tên miền trang web ở staging, rồi đăng ký thật
+- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; trang đăng ký có widget, `TURNSTILE_SITE_KEY` của staging đã đặt; còn tên miền trang web ở staging, rồi đăng ký thật
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴 · code, test và ô đồng ý ở trang đăng ký xong; còn nội dung điều khoản do luật sư soạn
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · code và test xong; còn diễn thử với người đóng vai khách
-- [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · trang web nằm trong repo (`web/`); CI so kiểu dữ liệu của nó với API và chạy test trình duyệt trên cụm production; còn luồng mua vé ở staging
+- [x] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · trang web nằm trong repo (`web/`); CI so kiểu dữ liệu của nó với API và chạy test trình duyệt trên cụm production; mua vé trọn luồng ở staging đạt ngày 25/12/2026
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
 - [x] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · huỷ 10.000 đơn trên staging mất 0,33 giây
 - [x] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
@@ -1804,6 +1804,17 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 | Merge bản cố ý hỏng kèm một migration (PR #20) | Migration chạy, `api_a` mới không khởi động được, `deploy.sh` nhận ra sau 5 giây và đưa bản cũ trở lại; cả lần chạy hết 27 giây. Workflow đỏ, `production` bị bỏ qua, `/health/live` luôn trả mã cũ | 0 trên 4.302 |
 | Merge bản gỡ phần hỏng (PR #22) | Bản mới trả lời sau 4 phút 46 giây | 0 trên 4.837 |
 
+**Từ khi có website (25/12/2026).** Tải 61 request mỗi giây, khoảng một phần sáu là trang chủ và file JavaScript của nó; `deploy.sh` chạy khoảng một phút.
+
+| Lần deploy | Request lỗi |
+| --- | --- |
+| PR #37, kèm một migration | API: 0 trên khoảng 6.460. Website: 10 trong khoảng 2 giây, 9 lần file JavaScript trả 404 và 1 trang chủ trả 503 |
+| PR #39 | 0 trên 8.831, chậm nhất 1,05 giây |
+
+- **Lỗi 404** xảy ra khi trang lấy từ bản website mới còn file của nó được hỏi ở bản cũ. `proxy_next_upstream … http_404` cho nginx hỏi bản còn lại. PR #37 chưa có lợi gì từ dòng đó, vì `deploy.sh` nạp lại cấu hình nginx ở bước cuối; PR #39 là lần đầu có nó.
+- **Lỗi 503** là một request đang chờ ở địa chỉ cũ của bản vừa tắt đúng lúc nginx nhận danh sách địa chỉ mới. nginx 1.30 khi đó trả `no live upstreams` chứ không thử bản còn lại. Có thể còn gặp một hai lần mỗi lượt deploy; khách tải lại trang là được. Chưa vá, vì phải hỏi lại qua `error_page` cho một lỗi rất hiếm.
+- Tab mở từ trước khi deploy mà hỏi một file không bản nào còn thì nhận 404 kèm `no-store`, và website tự tải lại trang.
+
 - Bản hỏng phải là bản **CI không thấy được**. CI có khởi động thử image, nên một dòng `raise RuntimeError` trơn sẽ bị chặn từ trước khi deploy.
 - Migration rỗng `f8754100da74` của lần thử đó phải giữ lại mãi, vì DB của staging đang ở đúng bản đó.
 - Với khoá của GitHub, mọi lệnh khác (đọc file, mở shell, thêm `; id` sau mã commit) chỉ nhận dòng hướng dẫn cách dùng; mở đường hầm và chép file đều bị từ chối.
@@ -2189,7 +2200,7 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Nhiều lỗi 5xx | Trên 1% trong 5 phút | [D.1](#d1-api-không-trả-lời) |
 | 🟡 | Chậm | p95 của `POST /holds` trên 1 giây trong 5 phút | [D.3](#d3-hệ-thống-chậm-trong-lúc-bán) |
 | 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
-| 🟡 | Webhook bị từ chối | Trên 5 lần 401 ở đường dẫn webhook trong 10 phút (#99) | [D.7](#d7-webhook-sepay-bị-từ-chối) |
+| 🟡 | Webhook của SePay không tới | Ba giao dịch gần nhất trong 24 giờ đều do đối soát tìm thấy, không cái nào do webhook báo (#99), trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.7](#d7-webhook-sepay-bị-từ-chối) |
 | 🟡 | Đơn chờ xử lý | `orders_flagged + payments_flagged > 0` quá 24 giờ | Mở trang admin |
 | 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
@@ -2202,6 +2213,11 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 **Đã làm ngày 25/12/2026: trang web không mở được.** Lượt deploy đầu tiên có trang web chạy bằng `deploy.sh` của bản trước, nên không bật `web_a` và `web_b`: mọi trang trả 503 trong khoảng một phút, API vẫn chạy và không cảnh báo nào kêu. Nay worker hỏi `http://nginx/` mỗi phút.
 
 **Đã làm ngày 25/12/2026: sao lưu cũ.** PostgreSQL giữ file lịch sử của bản sao lưu gần nhất (`*.backup`) trong `pg_wal` cho tới khi có bản sau, nên worker chỉ cần hỏi PostgreSQL giờ của file đó, không cần quyền gì trên máy chủ. Trên staging giờ này khớp `pgbackrest info` tới từng giây. Migration `9a4f0c6d21be` cho role của app gọi `pg_ls_waldir()`: hàm này chỉ liệt kê tên, cỡ và giờ của file, không đọc được nội dung.
+
+**Đã làm ngày 25/12/2026: webhook của SePay không tới.** Diễn tập dòng 5 của [7.4](#74-diễn-tập-sự-cố) cho thấy: khoá webhook sai thì khách vẫn nhận vé nhờ đối soát, chậm nhiều nhất khoảng 6 phút, nhưng không gì báo cho bạn. API chỉ ghi mỗi lần 401 ở mức INFO, còn Sentry chỉ nhận mức ERROR. Nay mỗi phút worker xem ba giao dịch gần nhất trong 24 giờ, và báo khi cả ba đều lấy từ danh sách của SePay.
+- Không đếm số lần 401: người lạ gửi webhook giả cũng làm số đó tăng, còn webhook bị Cloudflare chặn hoặc bị tắt trên SePay thì không có lần 401 nào.
+- Phân biệt được nhờ `payload` đã lưu: webhook có `transferAmount`, danh sách có `amount_in`. Không cần migration.
+- Giới hạn: ngày nào có dưới ba giao dịch thì không báo. Test: `test_messages_of_sepay_that_do_not_arrive_are_noticed`.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
@@ -2679,7 +2695,7 @@ Bảng `refund_accounts` chưa có. Khi làm [3.8](#38-báo-khách-khi-tiền-c�
 
 Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 
-**Kiểm tra.** Với mỗi câu hỏi trong bảng đầu: ai trả lời, ngày nào, văn bản lưu ở đâu. Chạy thử câu lệnh ẩn danh trên staging với một tài khoản có đơn `PAID`: đăng nhập không được nữa, nhưng doanh thu của show không đổi.
+**Kiểm tra.** Với mỗi câu hỏi trong bảng đầu: ai trả lời, ngày nào, văn bản lưu ở đâu. Chạy thử câu lệnh ẩn danh trên staging với một tài khoản có đơn `PAID`: đăng nhập không được nữa, nhưng doanh thu của show không đổi. Đã thử trên máy dev ngày 25/12/2026: phiên đang mở và mật khẩu cũ đều nhận 401, trang admin của đơn ghi “Deleted user”, doanh thu như trước.
 
 **Đạt khi** có câu trả lời bằng văn bản cho từng câu hỏi, điều khoản và chính sách dữ liệu đã đăng, và có hợp đồng mẫu với organizer.
 
@@ -2735,6 +2751,7 @@ Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
 **Kết quả trên staging, 24 và 25/12/2026.** Có 50 tới 60 request mỗi giây trong lúc gây sự cố, và `check.sql` bằng 0 sau mỗi lần.
 - [x] Dòng 1. Một bản API bị `kill`, một bản khác chết giữa chừng: 1 request lỗi trên 11.252 (0,009%). Bản chết được bật lại thì khoẻ sau 5 tới 6 giây, nhưng nginx gọi địa chỉ cũ tới giây thứ 19. Sau khi có `resolver_timeout 2s` ở `ops/nginx/nginx.conf`, làm lại hai lần với 9.006 request: không request nào lỗi 5xx, nginx dùng lại bản đó sau 2 tới 3 giây kể từ lúc bật, kể cả khi nó đổi địa chỉ. Một khách bỏ giữ ghế đúng lúc bản API chết nhận `409 HOLD_NOT_ACTIVE`: nginx đã gửi lại yêu cầu cho bản khác, còn ghế thì đã nhả từ lần đầu.
 - [x] Thêm: một bản website bị `kill`, hai lần. Không trang nào lỗi, bản đó được dùng lại sau 1 tới 4 giây.
+- [x] Thêm: tắt cả hai bản website khoảng 12 giây. 49 trên 817 request nhận trang “EventHub đang bận” kèm `Retry-After`, API không lỗi. Cảnh báo `The website does not open` ([D.11](#d11-trang-web-không-mở-được)) lên log ở lần đo thứ 10 liên tiếp, tức sau khoảng 10 phút, nên lần tắt ngắn này không báo gì. Chưa ai thấy email Sentry của cảnh báo này: muốn thử thì để website tắt hơn 10 phút.
 - [x] Dòng 2. Worker chết ngay sau 2 đơn `PAID`, 3 đơn nữa trả tiền trong lúc nó chết. Bật lại sau 2 phút: 1,3 giây sau có đủ 10 vé cho 10 ghế, 5 email gửi đủ, không cái nào trùng. Cảnh báo không kịp tới trong 2 phút: Sentry cần 3 tới 5 phút để nhận ra worker đã ngừng, đã thử riêng ở [5.3](#53-kiểm-tra-từ-bên-ngoài).
 - [x] Dòng 3. Redis dừng 2 phút: hàng chờ trả 503 trong dưới 0,1 giây, sơ đồ ghế và giữ ghế vẫn chạy. Bật lại thì 300 số thứ tự còn nguyên, và 5 giây đầu không request nào lỗi.
 - [ ] Dòng 4. Chưa thử: chưa được phép khởi động lại PostgreSQL trên staging trong lúc đo.
@@ -3223,8 +3240,9 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | 403 | Cloudflare chặn. Xem Security → Events, kiểm tra Bot Fight Mode đã tắt |
 | 5xx, hết giờ | Xem [D.1](#d1-api-không-trả-lời) |
 
-2. Đối soát đang bù cho các đơn còn chờ. Khách chỉ thấy chậm hơn vài phút.
+2. Đối soát đang bù cho các đơn còn chờ. Khách nhận vé chậm hơn, nhiều nhất khoảng 6 phút.
 3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét ở [D.1](#d1-api-không-trả-lời). Hỏng quá 48 giờ thì tăng `hours` cho đủ: worker khởi động lại chỉ tự quét 48 giờ gần nhất, và mỗi lần deploy là một lần khởi động lại.
+4. Cảnh báo `The messages of SePay do not arrive` tự hết khi có một giao dịch mới do webhook báo. Webhook tới muộn hơn lượt đối soát, ba lần liền, cũng làm nó kêu: giao dịch đã ghi từ danh sách thì giữ nguyên, webhook tới sau không đổi gì.
 
 ### D.8 Redis hỏng hoặc đầy
 

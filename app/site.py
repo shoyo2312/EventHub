@@ -88,7 +88,7 @@ async def event_head(
 ) -> HTMLResponse:
     """The tags Facebook, Zalo and others preview a shared event from. They run no JavaScript."""
     event = json.loads((await get_event(event_id, None, session)).body)
-    url = f"{settings.frontend_url}/events/{event_id}"
+    url = f"{settings.frontend_url}/events/{event['id']}"
     about = " ".join(event["description"].split())
     if show := next((s for s in event["shows"] if not s["cancelled_at"]), None):
         when = datetime.fromisoformat(show["starts_at"])
@@ -112,7 +112,7 @@ async def event_head(
                 f'<link rel="canonical" href="{url}">',
                 # The page's first request, sent before its code is there. The same address as in
                 # web/src/lib/hooks.ts, or it is asked twice.
-                f'<link rel="preload" as="fetch" crossorigin href="/api/v1/events/{event_id}">',
+                f'<link rel="preload" as="fetch" crossorigin href="/api/v1/events/{event["id"]}">',
                 _shows_for_search(event, url),
             ]
         )
