@@ -206,7 +206,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) Kiểm chứng SePay bằng tiền thật 🔴
 - [ ] [7.2](#72-pháp-lý-và-kế-toán) Pháp lý và kế toán 🔴
 - [ ] [7.3](#73-rà-soát-bảo-mật) Rà soát bảo mật 🔴 · phần làm được trong repo xong (quyền theo `{id}`, token, upload, thư viện, bí mật trong git); quét image trên máy dev: sạch, trừ alloy (chờ bản mới) và `gosu` (ngoại lệ: không gọi tới code lỗi); còn các ô phải làm trên production
-- [ ] [7.4](#74-diễn-tập-sự-cố) Diễn tập sự cố 🔴
+- [ ] [7.4](#74-diễn-tập-sự-cố) Diễn tập sự cố 🔴 · tám dòng đầu đạt ở staging; còn dòng 9, dựng lại trên máy mới từ bản sao lưu
 - [ ] [7.5](#75-bán-thử) Bán thử 🔴
 - [ ] [7.6](#76-ngày-mở-bán-lớn) Ngày mở bán lớn 🔴
 
@@ -2754,8 +2754,11 @@ Sau **mỗi** sự cố, chạy `check.sql`: mọi dòng phải bằng 0.
 - [x] Thêm: tắt cả hai bản website khoảng 12 giây. 49 trên 817 request nhận trang “EventHub đang bận” kèm `Retry-After`, API không lỗi. Cảnh báo `The website does not open` ([D.11](#d11-trang-web-không-mở-được)) lên log ở lần đo thứ 10 liên tiếp, tức sau khoảng 10 phút, nên lần tắt ngắn này không báo gì. Chưa ai thấy email Sentry của cảnh báo này: muốn thử thì để website tắt hơn 10 phút.
 - [x] Dòng 2. Worker chết ngay sau 2 đơn `PAID`, 3 đơn nữa trả tiền trong lúc nó chết. Bật lại sau 2 phút: 1,3 giây sau có đủ 10 vé cho 10 ghế, 5 email gửi đủ, không cái nào trùng. Cảnh báo không kịp tới trong 2 phút: Sentry cần 3 tới 5 phút để nhận ra worker đã ngừng, đã thử riêng ở [5.3](#53-kiểm-tra-từ-bên-ngoài).
 - [x] Dòng 3. Redis dừng 2 phút: hàng chờ trả 503 trong dưới 0,1 giây, sơ đồ ghế và giữ ghế vẫn chạy. Bật lại thì 300 số thứ tự còn nguyên, và 5 giây đầu không request nào lỗi.
-- [ ] Dòng 4. Chưa thử: chưa được phép khởi động lại PostgreSQL trên staging trong lúc đo.
-- [ ] Dòng 5, 6, 7. Chưa thử: phải sửa file `.env` trên máy chủ.
+- [x] Dòng 4. Khởi động lại PostgreSQL hai lần, mỗi lần nó vắng 1,5 giây. 52 trên 4.893 và 48 trên 3.065 request nhận 503, tất cả trong 3 giây đầu. Không phải khởi động lại app. Khách trả tiền đúng lúc đó vẫn có đủ vé: webhook nhận 503, gửi lại 1 giây sau thì được nhận (SePay thật gửi lại sau 1 phút). Mọi lượt giữ ghế đã trả `201` đều còn trong database. Một email gửi xong đúng lúc PostgreSQL tắt nên không ghi lại được: worker gửi lần nữa sau 5 phút, cùng khoá chống gửi trùng ([3.2](#32-email-tiếng-việt-qua-outbox-và-resend)).
+- Dòng 5, 6, 7 thử mà không sửa `.env.app`: tắt worker thật, rồi chạy chính code đó trong container `api_d` với một giá trị sai (`docker exec -e`). Webhook và API của SePay là đồ giả, vì không tắt được SePay. Không chạy k6 cùng lúc: ba dòng này thử tiền và email, không thử tải. Thời gian hỏng là 7, 15 và 7 phút, ngắn hơn trong bảng. Các mốc trong code còn ngắn hơn: 5 phút trả tiền, 6 phút gia hạn, 10 phút giữa hai lượt quét.
+- [x] Dòng 5. Webhook ký bằng khoá khác bị 401 cả 8 lần. Hai đơn vẫn `PAID` và có vé, 5,7 phút sau khi khách trả tiền, nhờ đối soát. Khoá đúng trở lại, SePay gửi lại webhook cũ: nhận 200, không đổi gì. **Không có cảnh báo nào**, vì 401 chỉ ghi ở mức INFO. Đã thêm cảnh báo ở [5.5](#55-cảnh-báo).
+- [x] Dòng 6. Không có webhook, API của SePay trả 503 rồi không trả lời. Bốn đơn đã chuyển tiền hết hạn sau đúng 12 phút, 8 ghế bán lại ngay. Một đơn khác được trả tiền lúc SePay chưa chạy lại: `PAID` 5,0 phút sau khi khách trả tiền, không hết hạn. SePay chạy lại 7,3 phút thì mọi khoản tiền đã được ghi, không sót, không trùng, kể cả khoản chuyển từ một giờ trước: hai đơn còn ghế thì có vé, hai đơn mà ghế đã bán cho người khác thì thành `NEEDS_REFUND`, khách nhận email xin số tài khoản.
+- [x] Dòng 7. Khoá SMTP sai trong 7 phút: khách vẫn thấy vé trong app. Khoá đúng trở lại thì ba email hỏng tự đi, hai cái sau 4 tới 6 giây, cái muộn nhất sau 2,6 phút. Mục [D.4](#d4-khách-không-nhận-được-email) đã sửa: trong 4 giờ đầu, email hỏng chưa có trong `GET /admin/outbox`.
 - [x] Dòng 8. Bản hỏng của PR #20: tự quay về bản cũ sau 27 giây, 0 trên 4.302 request lỗi ([4.6](#46-deploy-tự-động-và-quay-lui)).
 - [ ] Dòng 9. Chưa thử.
 
@@ -3198,13 +3201,15 @@ FROM pg_stat_activity WHERE state <> 'idle' ORDER BY running DESC LIMIT 10;
 
 1. Trấn an khách: vé luôn có trong mục "Vé của tôi".
 2. `GET /admin/orders?email=...`: đơn có `PAID` và có vé không?
-3. `GET /admin/outbox?failed=true`: đọc `last_error`.
+3. `GET /admin/outbox`: đọc `last_error`. Danh sách này chỉ có email mà worker đã bỏ cuộc, sau 15 lần hỏng trong khoảng 4 giờ. Mới hỏng thì xem Sentry, hoặc `docker compose logs --since 1h worker | grep SMTP`.
 
 | `last_error` | Làm gì |
 | --- | --- |
-| Có chữ `quota` hoặc 429 | Nâng gói Resend, rồi `POST /admin/outbox/{id}/retry` |
-| `authentication` | API key bị thu hồi. Tạo key mới |
+| Có chữ `quota` hoặc 429 | Nâng gói Resend |
+| `Authentication` | API key bị thu hồi hoặc sai. Tạo key mới, sửa `SMTP_PASSWORD` ([4.9](#49-xoay-khoá)) |
 | Không có lỗi, đã gửi | Xem trong Resend. Khách kiểm tra thư rác. `email_undeliverable` thì nhờ khách đổi email |
+
+4. Sửa xong thì email tự gửi bù. Mỗi lần hỏng, worker chờ gấp đôi rồi mới thử lại, nên email cuối cùng đi muộn nhất là sau một khoảng bằng thời gian đã hỏng, và không quá một giờ. Email nào worker đã bỏ cuộc mới cần `POST /admin/outbox/{id}/retry`.
 
 ### D.5 Dữ liệu bán vé sai
 
@@ -3239,10 +3244,12 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | 401 | Sai `SEPAY_WEBHOOK_SECRET`, hoặc đồng hồ máy chủ lệch quá 5 phút: `timedatectl` |
 | 403 | Cloudflare chặn. Xem Security → Events, kiểm tra Bot Fight Mode đã tắt |
 | 5xx, hết giờ | Xem [D.1](#d1-api-không-trả-lời) |
+| Không có lần gửi nào | Webhook bị tắt trên SePay, hoặc chính SePay hỏng: xem mục 5 |
 
 2. Đối soát đang bù cho các đơn còn chờ. Khách nhận vé chậm hơn, nhiều nhất khoảng 6 phút.
 3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét ở [D.1](#d1-api-không-trả-lời). Hỏng quá 48 giờ thì tăng `hours` cho đủ: worker khởi động lại chỉ tự quét 48 giờ gần nhất, và mỗi lần deploy là một lần khởi động lại.
 4. Cảnh báo `The messages of SePay do not arrive` tự hết khi có một giao dịch mới do webhook báo. Webhook tới muộn hơn lượt đối soát, ba lần liền, cũng làm nó kêu: giao dịch đã ghi từ danh sách thì giữ nguyên, webhook tới sau không đổi gì.
+5. SePay hỏng cả webhook lẫn API (Sentry: `could not check SePay`, `sweep_transfers failed`): khách trả tiền rồi mà đơn vẫn hết hạn sau 12 phút, và ghế được bán lại. Đang bán đông thì dừng bán ([D.5](#d5-dữ-liệu-bán-vé-sai)), để khỏi phải hoàn tiền bằng tay. SePay chạy lại thì không phải làm gì: trong 10 phút, worker tự ghi nhận mọi khoản tiền.
 
 ### D.8 Redis hỏng hoặc đầy
 
@@ -3264,6 +3271,7 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | `NEEDS_REFUND`, `NEEDS_REVIEW` | Giải thích lý do, xin tài khoản nhận hoàn tiền |
 | `PAID`, khách xin huỷ và bạn đồng ý | `POST /admin/orders/{id}/cancel`, chuyển khoản lại, rồi `refund`. Ghế mở bán lại ngay |
 | `EXPIRED`, chưa nhận gì | Tìm trong `GET /admin/payments`: có giao dịch `UNMATCHED` cùng số tiền không? Có thì `apply` vào đơn |
+| `EXPIRED`, và SePay đang hỏng hoặc vừa hỏng | Chờ SePay chạy lại, thêm 10 phút. Ghế còn trống thì khách tự có vé, ghế đã bán thì đơn thành `NEEDS_REFUND` ([D.7](#d7-webhook-sepay-bị-từ-chối)) |
 
 2. Không tìm thấy ở đâu: xin ảnh chụp giao dịch, so **số tài khoản nhận**. Khách có thể đã chuyển nhầm nơi khác.
 
