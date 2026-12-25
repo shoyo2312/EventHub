@@ -33,14 +33,21 @@ export const siteConfig = queryOptions({
  * minute old, which after saving looks as if nothing was saved.
  * ponytail: Cloudflare may still answer with its own old copy once; a path it does not cache
  * would end that.
+ *
+ * Customers keep these pages open until the sale starts, and a show may be moved or cancelled
+ * meanwhile: so they ask again every minute, and not the browser's copy.
  */
 export function useEvent(eventId: string, cache?: RequestCache) {
   return useQuery({
     queryKey: ['event', eventId],
-    queryFn: () =>
+    queryFn: ({ client, queryKey }) =>
       body(
-        api.GET('/api/v1/events/{event_id}', { params: { path: { event_id: eventId } }, cache }),
+        api.GET('/api/v1/events/{event_id}', {
+          params: { path: { event_id: eventId } },
+          cache: cache ?? (client.getQueryData(queryKey) ? 'no-cache' : 'default'),
+        }),
       ),
+    refetchInterval: cache !== 'no-store' && 60_000,
   })
 }
 
@@ -62,9 +69,10 @@ export function useOpenSection() {
 /**
  * For what makes way for something else once it is pressed: a page, a step, a section. When `what`
  * changes, the focus goes to the heading inside, or a keyboard and a screen reader would start again
- * at the top of the site. `undefined` while there is nothing to show yet.
+ * at the top of the site. `undefined` while there is nothing to show yet. `scroll` also brings all of
+ * it into sight, or its beginning when the screen is too small.
  */
-export function useLanding<T extends HTMLElement>(what: unknown) {
+export function useLanding<T extends HTMLElement>(what: unknown, scroll = false) {
   const ref = useRef<T>(null)
   const before = useRef(what)
   useEffect(() => {
@@ -74,6 +82,7 @@ export function useLanding<T extends HTMLElement>(what: unknown) {
     if (!changed || !place) return
     place.tabIndex = -1
     place.focus({ preventScroll: true })
+    if (scroll) ref.current!.scrollIntoView({ block: 'nearest' })
   }, [what])
   return ref
 }

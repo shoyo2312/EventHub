@@ -22,7 +22,10 @@
 
 @layer base {
   html {
-    scroll-padding-block: 5rem 12rem; /* whatever gets the focus is not under a bar that stays */
+    scroll-padding-block: 1rem 12rem; /* whatever gets the focus is not under a bar that stays */
+    @variant sm {
+      scroll-padding-top: 5rem;
+    }
   }
   body {
     @apply bg-white text-ink antialiased;
@@ -32,6 +35,11 @@
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-brand;
+  }
+  /* Where a script puts the focus, for a screen reader and the next Tab. Nobody can press these, and
+     Safari would draw the outline after every tap. */
+  :is(main, section, h1, h2)[tabindex='-1'] {
+    outline: none;
   }
   button,
   select,
@@ -45,6 +53,9 @@
   h2,
   h3 {
     text-wrap: balance;
+  }
+  .grid {
+    grid-auto-columns: minmax(0, 1fr); /* or a long name makes the page wider than a phone */
   }
 }
 
@@ -61,11 +72,31 @@
   .btn-quiet {
     @apply border border-line bg-white text-ink hover:bg-wash;
   }
+  /* Safari on an iPhone: with a look of its own a select is 25 pixels high and a date wider than its
+     box, and letters under 16 pixels make the page zoom in. */
   .input {
-    @apply min-h-12 w-full rounded-xl border border-edge bg-white px-4 aria-invalid:border-bad disabled:cursor-not-allowed disabled:bg-wash disabled:text-muted;
+    @apply min-h-12 w-full min-w-0 appearance-none rounded-xl border border-edge bg-white px-4 text-base aria-invalid:border-bad disabled:cursor-not-allowed disabled:bg-wash disabled:text-muted;
+  }
+  select.input {
+    @apply bg-no-repeat pr-10 text-ellipsis;
+    /* The two halves of an arrow: a picture would be one more file to load. */
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-position:
+      right 1.375rem center,
+      right 1rem center;
+    background-size: 0.375rem 0.375rem;
   }
   .card {
     @apply rounded-3xl border border-line bg-white p-6;
+  }
+  /* Text, and beside it a badge, a price or a button. That goes under the text when there is no room. */
+  .split {
+    @apply flex flex-wrap items-start justify-between gap-3;
+    > :first-child {
+      @apply grow basis-40;
+    }
   }
   .link {
     @apply font-medium text-brand underline-offset-4 hover:underline;

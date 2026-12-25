@@ -31,7 +31,7 @@ export function TicketCard({ ticket, cancelled }: { ticket: Schemas['TicketOut']
         )}
       </div>
       {open && (
-        <Dialog title={seatName(ticket.seat)} onClose={() => setOpen(false)}>
+        <Dialog small title={seatName(ticket.seat)} onClose={() => setOpen(false)}>
           <QRCodeSVG
             value={ticket.code}
             size={320}

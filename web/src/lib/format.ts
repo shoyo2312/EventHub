@@ -14,7 +14,7 @@ const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }) // yyyy-mm-dd
 
 export const money = (amount: number) => vnd.format(amount)
 export const date = (iso: string) => {
-  const text = day.format(new Date(iso))
+  const text = day.format(new Date(iso)).replace(' ', '\u00a0') // no line ends within "Thứ Sáu"
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 export const clock = (iso: string) => time.format(new Date(iso))

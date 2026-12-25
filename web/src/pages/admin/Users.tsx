@@ -77,7 +77,7 @@ function UserLine({ user }: { user: User }) {
   const self = me?.id === user.id
   return (
     <li className="space-y-3 py-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="split">
         <div>
           <p className="font-semibold">{user.full_name}</p>
           <p className="text-sm break-all text-muted">{user.email}</p>
@@ -109,19 +109,21 @@ function UserLine({ user }: { user: User }) {
         <p className="text-sm text-muted">Đây là bạn. Chỉ quản trị khác mới đổi được quyền này.</p>
       )}
       {role !== user.role && !save.isSuccess && (
-        <ConfirmButton
-          key={role}
-          label={`Đổi thành ${ROLES[role]}`}
-          question={
-            role === 'admin'
-              ? 'Người này sẽ xem được mọi đơn hàng và đổi được quyền của người khác, kể cả của bạn.'
-              : role === 'organizer'
-                ? 'Người này sẽ tạo được sự kiện và gửi duyệt.'
-                : 'Người này sẽ mất mọi quyền đang có.'
-          }
-          busy={save.isPending}
-          onConfirm={() => save.mutate()}
-        />
+        <div>
+          <ConfirmButton
+            key={role}
+            label={`Đổi thành ${ROLES[role]}`}
+            question={
+              role === 'admin'
+                ? 'Người này sẽ xem được mọi đơn hàng và đổi được quyền của người khác, kể cả của bạn.'
+                : role === 'organizer'
+                  ? 'Người này sẽ tạo được sự kiện và gửi duyệt.'
+                  : 'Người này sẽ mất mọi quyền đang có.'
+            }
+            busy={save.isPending}
+            onConfirm={() => save.mutate()}
+          />
+        </div>
       )}
       {save.error instanceof ApiError && save.error.code === 'INVALID_STATE' ? (
         <Notice tone="bad">Người này phải xác minh email trước khi nhận quyền này.</Notice>

@@ -19,8 +19,9 @@ export function SeatPicker(props: {
   admission: Admission | null
   onHeld: (holdId: string, why?: string) => void
   onExpelled: (why: string) => void
+  recheck: () => void
 }) {
-  const { event, show, admission, onHeld, onExpelled } = props
+  const { event, show, admission, onHeld, onExpelled, recheck } = props
   const map = useQuery(seatMap(show.id))
   const live = useQuery({
     queryKey: ['seat-status', show.id],
@@ -33,7 +34,7 @@ export function SeatPicker(props: {
     staleTime: 0,
   })
   const [open, openSection, closeSection] = useOpenSection()
-  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
+  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''), !!open)
   const [picked, setPicked] = useState<ReadonlyMap<string, PickedSeat>>(new Map())
   const [taken, setTaken] = useState('')
   const [picture, setPicture] = useState(false)
@@ -90,6 +91,7 @@ export function SeatPicker(props: {
       if (error.code === 'ACTIVE_HOLD_EXISTS' && error.details.hold_id)
         onHeld(error.details.hold_id, 'Bạn đang giữ sẵn các ghế này. Thanh toán, hoặc bỏ giữ để chọn lại.')
       if (error.code === 'NOT_ADMITTED') onExpelled(explain(error))
+      if (error.code === 'SHOW_CANCELLED' || error.code === 'INVALID_STATE') recheck()
     },
   })
 
@@ -112,8 +114,8 @@ export function SeatPicker(props: {
     hold.error instanceof ApiError && hold.error.code === 'RATE_LIMITED' ? hold.error.retryAfter : null
 
   return (
-    <div className="pb-48">
-      <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
+    <div ref={head}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Chọn khu'}</h2>
         <div className="flex flex-wrap items-center gap-4">
           {admission && (
@@ -198,7 +200,7 @@ export function SeatPicker(props: {
         </ul>
       )}
 
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white shadow-[0_-8px_24px_rgb(0_0_0/0.06)]">
+      <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-y border-line bg-white shadow-[0_-8px_24px_rgb(0_0_0/0.06)] sm:-mx-6 xl:bottom-4 xl:rounded-3xl xl:border-x">
         <div className="page space-y-3 py-4">
           {taken && <Notice tone="warn">{taken}</Notice>}
           {!taken &&
@@ -214,9 +216,9 @@ export function SeatPicker(props: {
             <Notice tone="warn">Mạng hoặc hệ thống đang chậm, đang thử lại…</Notice>
           )}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="min-w-0 flex-1 basis-64">
+            <div className={`min-w-0 flex-1 ${picked.size ? 'basis-64' : ''}`}>
               {picked.size ? (
-                <ul className="flex flex-wrap gap-2">
+                <ul className="-m-1 flex max-h-34 flex-wrap gap-2 overflow-y-auto p-1">
                   {[...picked.values()].map((s) => (
                     <li key={s.seat_id}>
                       <button
@@ -284,7 +286,7 @@ function SectionGrid(props: {
           <span className="size-4 rounded bg-line" /> Không còn
         </li>
       </ul>
-      <SeatGrid color={color}>
+      <SeatGrid color={color} rows={section.rows}>
         {section.rows.map((row) => (
           <Row
             key={row.row_label}
@@ -317,7 +319,7 @@ const Row = memo(function Row(props: {
     <div role="group" aria-label={`Hàng ${row.row_label}`} className="flex items-center gap-1.5">
       <span
         aria-hidden
-        className="sticky left-0 z-[1] w-10 shrink-0 self-stretch bg-white text-center text-sm leading-9 font-semibold text-muted"
+        className="sticky left-0 z-[1] flex h-9 w-(--label,2.5rem) shrink-0 items-center justify-center bg-white text-center text-sm leading-4 font-semibold wrap-anywhere text-muted"
       >
         {row.row_label}
       </span>

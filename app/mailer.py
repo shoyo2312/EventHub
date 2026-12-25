@@ -75,6 +75,8 @@ def send_email(
     msg = EmailMessage()
     msg["From"], msg["To"] = settings.mail_from, to
     msg["Subject"] = " ".join(mail.subject.split())
+    if settings.support_email:
+        msg["Reply-To"] = settings.support_email
     if idempotency_key:
         msg["Resend-Idempotency-Key"] = idempotency_key
     msg.set_content(mail.text)

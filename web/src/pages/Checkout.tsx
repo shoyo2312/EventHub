@@ -8,8 +8,9 @@ export function Checkout(props: {
   holdId: string
   leave: (id: null, why?: string) => void
   onOrder: (id: string) => void
+  recheck: () => void
 }) {
-  const { holdId, leave, onOrder } = props
+  const { holdId, leave, onOrder, recheck } = props
   const path = { params: { path: { hold_id: holdId } } }
   const hold = useQuery({
     queryKey: ['hold', holdId],
@@ -32,6 +33,7 @@ export function Checkout(props: {
       if (!(error instanceof ApiError)) return
       if (error.code === 'ORDER_ALREADY_EXISTS') onOrder(error.details.order_id!)
       if (error.code === 'HOLD_EXPIRED' || error.code === 'HOLD_NOT_ACTIVE') hold.refetch()
+      if (error.code === 'SHOW_CANCELLED' || error.code === 'INVALID_STATE') recheck()
     },
   })
   const release = useMutation({

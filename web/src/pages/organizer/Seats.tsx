@@ -41,7 +41,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
     staleTime: Infinity, // read again only when asked to
   })
   const [open, openSection, closeSection] = useOpenSection()
-  const head = useLanding<HTMLDivElement>(map.data && (open ?? ''))
+  const head = useLanding<HTMLElement>(map.data && (open ?? ''), !!open)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const [picture, setPicture] = useState(false)
   const [conflict, setConflict] = useState('')
@@ -137,8 +137,8 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
 
   return (
     <div className="space-y-10">
-      <section>
-        <div ref={head} className="flex flex-wrap items-center justify-between gap-3">
+      <section ref={head}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Ghế'}</h2>
           <div className="flex flex-wrap gap-3">
             {event.seat_map_url && (
@@ -177,7 +177,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
                 </li>
               ))}
             </ul>
-            <SeatGrid>
+            <SeatGrid rows={section.rows}>
               {section.rows.map((row) => (
                 <Row
                   key={row.row_label}
@@ -219,7 +219,7 @@ export function Seats({ event, show }: { event: Event; show: Show }) {
           {conflict && <Notice tone="warn">{conflict}</Notice>}
           {!conflict && <Failure error={move.error} />}
           <div className="flex flex-wrap items-center gap-3">
-            <p className="mr-auto" aria-live="polite">
+            <p className="mr-auto max-sm:w-full" aria-live="polite">
               {picked.size ? `Đã chọn ${picked.size} ghế` : 'Chưa chọn ghế nào'}
               {picked.size >= MAX_AT_ONCE && ' (tối đa cho một lần)'}
             </p>
@@ -265,7 +265,7 @@ const Row = memo(function Row(props: {
       <button
         type="button"
         tabIndex={-1}
-        className="sticky left-0 z-[1] h-9 w-12 shrink-0 rounded-lg bg-white text-sm font-semibold text-muted hover:bg-wash"
+        className="sticky left-0 z-[1] h-9 w-(--label,3rem) shrink-0 rounded-lg bg-white text-sm leading-4 font-semibold wrap-anywhere text-muted hover:bg-wash"
         aria-label={`Chọn cả hàng ${row.row_label}`}
         onClick={() => onToggle(row.seats.map((s) => s.seat_id))}
       >

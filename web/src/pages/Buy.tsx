@@ -81,7 +81,7 @@ export function Buy() {
       <p className="mt-1 text-muted">
         {dateTime(show.starts_at)}, {show.venue.name}
       </p>
-      {notice && (
+      {notice && !show.cancelled_at && !begun && (
         <div className="mt-6">
           <Notice tone="warn">{notice}</Notice>
         </div>
@@ -96,7 +96,12 @@ export function Buy() {
         ) : !me.data.email_verified ? (
           <Unverified email={me.data.email} recheck={me.refetch} />
         ) : holdId ? (
-          <Checkout holdId={holdId} leave={openHold} onOrder={openOrder} />
+          <Checkout
+            holdId={holdId}
+            leave={openHold}
+            onOrder={openOrder}
+            recheck={event.refetch}
+          />
         ) : begun ? (
           <Notice tone="warn">Suất diễn này đã bắt đầu, nên không bán vé nữa.</Notice>
         ) : show.queue_enabled && !admission ? (
@@ -129,6 +134,7 @@ export function Buy() {
               setAdmission(null)
               event.refetch() // the waiting room may have been turned on during the sale
             }}
+            recheck={event.refetch}
           />
         )}
       </section>

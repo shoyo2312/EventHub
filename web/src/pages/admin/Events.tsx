@@ -152,7 +152,7 @@ export function EventReview() {
           {event.shows.map((s) => (
             <li
               key={s.id}
-              className="flex flex-wrap items-start justify-between gap-3 py-4 first:pt-0"
+              className="split py-4 first:pt-0"
             >
               <div className="space-y-1">
                 <p className="font-semibold">{dateTime(s.starts_at)}</p>

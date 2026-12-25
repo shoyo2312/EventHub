@@ -443,6 +443,7 @@ PRODUCTION_REQUIRED = {
     "smtp_user": "resend",
     "smtp_password": "re_x",
     "mail_from": "EventHub <ve@mail.eventhub.example>",
+    "support_email": "hotro@eventhub.example",
     "frontend_url": "https://eventhub.example",
     "s3_endpoint_url": "https://acc.r2.cloudflarestorage.com",
     "s3_access_key_id": "k",
@@ -470,6 +471,9 @@ def test_production_requires_real_settings():
         Settings(**PRODUCTION | {"frontend_url": "http://eventhub.example"})
     with pytest.raises(ValidationError, match="bank_bin"):
         Settings(**PRODUCTION | {"bank_bin": "MB"})  # the six digits, not the name
+    with pytest.raises(ValidationError, match="support_email"):
+        Settings(**PRODUCTION | {"support_email": "EventHub <hotro@eventhub.example>"})
+    Settings(**PRODUCTION | {"support_email": "", "sentry_environment": "staging"})
     without_sender = {k: v for k, v in PRODUCTION.items() if k != "mail_from"}
     with pytest.raises(ValidationError, match="MAIL_FROM"):
         Settings(**without_sender)

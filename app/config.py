@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     mail_from: str = "EventHub <no-reply@eventhub.local>"
+    # A mailbox someone reads: replies to our emails go there, and the website shows it. The domain
+    # of mail_from only sends. Customers who are owed money reply with their account number.
+    support_email: str = Field(default="", pattern=r"^([^\s@<>]+@[^\s@<>]+)?$")
     # Signs Resend's webhooks (whsec_...), which report addresses that cannot receive email.
     # Empty rejects every one.
     resend_webhook_secret: str = ""
@@ -113,6 +116,8 @@ class Settings(BaseSettings):
             missing.append("FRONTEND_URL (https://...)")
         if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender
             missing.append("MAIL_FROM (a sender on your verified domain)")
+        if self.sentry_environment != "staging" and not self.support_email:  # nobody replies there
+            missing.append("SUPPORT_EMAIL (a mailbox someone reads)")
         if self.terms_version == type(self).model_fields["terms_version"].default:
             missing.append("TERMS_VERSION (the version of the published terms)")
         if self.turnstile_secret_key.startswith(("1x", "2x", "3x")):  # 1x... accepts any token

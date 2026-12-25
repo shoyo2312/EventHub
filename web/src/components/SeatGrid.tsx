@@ -26,7 +26,14 @@ function move(e: KeyboardEvent<HTMLElement>) {
  * seat and Tab leaves: a section has up to 1,000 seats, and whatever comes after them would be as
  * many presses away.
  */
-export function SeatGrid({ children, color }: { children: ReactNode; color?: string }) {
+export function SeatGrid(props: {
+  rows: { row_label: string }[]
+  children: ReactNode
+  color?: string
+}) {
+  const { rows, children, color } = props
+  // Seats stand under each other, so one long name makes room beside every row.
+  const label = rows.some((r) => r.row_label.length > 4) ? '[--label:5rem]' : ''
   const grid = useRef<HTMLDivElement>(null)
   /** The one seat Tab stops at. React writes `tabIndex` once and then leaves it alone. */
   const stopAt = (seat: Element | null) => {
@@ -41,10 +48,10 @@ export function SeatGrid({ children, color }: { children: ReactNode; color?: str
   return (
     <div
       ref={grid}
-      className="group mt-5 overflow-x-auto rounded-3xl border border-line p-4 scroll-pl-16 [&_button:focus-visible]:outline-3 [&_button:focus-visible]:outline-ink"
+      className={`group mt-5 overflow-x-auto rounded-3xl border border-line p-4 scroll-pl-[calc(var(--label,3rem)+1rem)] [&_button:focus-visible]:outline-3 [&_button:focus-visible]:outline-ink ${label}`}
       style={{ color }}
       onKeyDown={move}
-      onFocus={(e) => stopAt(e.target)}
+      onFocus={(e) => e.target !== e.currentTarget && stopAt(e.target)}
     >
       <p className="sr-only text-sm text-muted group-has-focus-visible:not-sr-only group-has-focus-visible:pb-3">
         Phím mũi tên để đi giữa các ghế, phím cách để chọn.

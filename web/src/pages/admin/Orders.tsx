@@ -88,7 +88,7 @@ export function Orders() {
         <ul className="space-y-3">
           {items.map((o) => (
             <li key={o.id} className="relative rounded-2xl border border-line p-5 hover:bg-wash">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="split">
                 <div>
                   <Link
                     to={`/admin/orders/${o.id}`}
@@ -177,7 +177,7 @@ export function OrderAdmin() {
             return (
               <li
                 key={seatName(s)}
-                className="flex flex-wrap items-start justify-between gap-2 py-3"
+                className="split py-3"
               >
                 <div>
                   <p className="font-medium">{seatName(s)}</p>
