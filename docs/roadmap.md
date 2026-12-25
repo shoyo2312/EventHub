@@ -161,15 +161,15 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 
 **Giai đoạn 3: Tính năng còn thiếu** (18 ngày, riêng 🔴 khoảng 10 ngày)
 - [x] [3.1](#31-poster-lên-cloudflare-r2) Poster lên Cloudflare R2 🔴
-- [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`
+- [x] [3.2](#32-email-tiếng-việt-qua-outbox-và-resend) Email tiếng Việt qua outbox và Resend 🔴 · mọi mục kiểm tra đã đạt, gồm thư bị trả về ở staging; từ 02/01/2027 xem báo cáo DMARC rồi đổi `p=none` thành `p=quarantine`; còn hộp thư `SUPPORT_EMAIL`, thiếu nó thì production không khởi động
 - [x] [3.3](#33-xác-minh-email) Xác minh email 🔴
-- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; trang đăng ký có widget; còn `TURNSTILE_SITE_KEY` và tên miền trang web ở staging, rồi đăng ký thật
+- [ ] [3.4](#34-captcha-khi-đăng-ký) CAPTCHA khi đăng ký 🔴 · code và test xong, widget Turnstile của staging đã tạo, đăng ký không có token nhận 403; trang đăng ký có widget, `TURNSTILE_SITE_KEY` của staging đã đặt; còn tên miền trang web ở staging, rồi đăng ký thật
 - [x] [3.5](#35-phiên-đăng-nhập-dài-và-thu-hồi-được) Phiên đăng nhập dài và thu hồi được 🔴 🧪
 - [ ] [3.6](#36-điều-khoản-và-đồng-ý-xử-lý-dữ-liệu) Điều khoản và đồng ý xử lý dữ liệu 🔴 · code, test và ô đồng ý ở trang đăng ký xong; còn nội dung điều khoản do luật sư soạn
 - [x] [3.7](#37-khách-tự-huỷ-đơn-chưa-trả-tiền) Khách tự huỷ đơn chưa trả tiền 🟡 🧪
 - [ ] [3.8](#38-báo-khách-khi-tiền-có-vấn-đề) Báo khách khi tiền có vấn đề 🔴 · đã gửi email báo tiền cần trả và báo đã hoàn; còn phần lưu số tài khoản, chờ hỏi luật
 - [ ] [3.9](#39-công-cụ-hỗ-trợ-khách-cho-admin) Công cụ hỗ trợ khách cho admin 🔴 · code và test xong; còn diễn thử với người đóng vai khách
-- [ ] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · trang web nằm trong repo (`web/`); CI so kiểu dữ liệu của nó với API và chạy test trình duyệt trên cụm production; còn luồng mua vé ở staging
+- [x] [3.10](#310-cors-và-openapi-cho-frontend) CORS và OpenAPI cho frontend 🔴 · trang web nằm trong repo (`web/`); CI so kiểu dữ liệu của nó với API và chạy test trình duyệt trên cụm production; mua vé trọn luồng ở staging đạt ngày 25/12/2026
 - [ ] [3.11](#311-tài-khoản-soát-vé) Tài khoản soát vé 🟡 · code và test xong; còn thử hai điện thoại ở staging
 - [x] [3.12](#312-huỷ-show-và-đổi-giờ-diễn) Huỷ show và đổi giờ diễn 🟡 · huỷ 10.000 đơn trên staging mất 0,33 giây
 - [x] [3.13](#313-tự-sinh-qr-chuyển-khoản) Tự sinh QR chuyển khoản 🟡
@@ -2679,7 +2679,7 @@ Bảng `refund_accounts` chưa có. Khi làm [3.8](#38-báo-khách-khi-tiền-c�
 
 Khi số yêu cầu quá vài lần mỗi tháng thì làm thành `DELETE /me`.
 
-**Kiểm tra.** Với mỗi câu hỏi trong bảng đầu: ai trả lời, ngày nào, văn bản lưu ở đâu. Chạy thử câu lệnh ẩn danh trên staging với một tài khoản có đơn `PAID`: đăng nhập không được nữa, nhưng doanh thu của show không đổi.
+**Kiểm tra.** Với mỗi câu hỏi trong bảng đầu: ai trả lời, ngày nào, văn bản lưu ở đâu. Chạy thử câu lệnh ẩn danh trên staging với một tài khoản có đơn `PAID`: đăng nhập không được nữa, nhưng doanh thu của show không đổi. Đã thử trên máy dev ngày 25/12/2026: phiên đang mở và mật khẩu cũ đều nhận 401, trang admin của đơn ghi “Deleted user”, doanh thu như trước.
 
 **Đạt khi** có câu trả lời bằng văn bản cho từng câu hỏi, điều khoản và chính sách dữ liệu đã đăng, và có hợp đồng mẫu với organizer.
 
