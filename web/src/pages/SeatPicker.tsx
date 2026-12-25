@@ -114,7 +114,7 @@ export function SeatPicker(props: {
     hold.error instanceof ApiError && hold.error.code === 'RATE_LIMITED' ? hold.error.retryAfter : null
 
   return (
-    <div ref={head} className="mb-48">
+    <div ref={head}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">{section ? `Khu ${section.name}` : 'Chọn khu'}</h2>
         <div className="flex flex-wrap items-center gap-4">
@@ -192,7 +192,7 @@ export function SeatPicker(props: {
         </ul>
       )}
 
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white shadow-[0_-8px_24px_rgb(0_0_0/0.06)]">
+      <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-y border-line bg-white shadow-[0_-8px_24px_rgb(0_0_0/0.06)] sm:-mx-6 xl:bottom-4 xl:rounded-3xl xl:border-x">
         <div className="page space-y-3 py-4">
           {taken && <Notice tone="warn">{taken}</Notice>}
           {!taken &&
@@ -210,7 +210,7 @@ export function SeatPicker(props: {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className={`min-w-0 flex-1 ${picked.size ? 'basis-64' : ''}`}>
               {picked.size ? (
-                <ul className="flex flex-wrap gap-2">
+                <ul className="-m-1 flex max-h-34 flex-wrap gap-2 overflow-y-auto p-1">
                   {[...picked.values()].map((s) => (
                     <li key={s.seat_id}>
                       <button
@@ -278,7 +278,7 @@ function SectionGrid(props: {
           <span className="size-4 rounded bg-line" /> Không còn
         </li>
       </ul>
-      <SeatGrid color={color}>
+      <SeatGrid color={color} rows={section.rows}>
         {section.rows.map((row) => (
           <Row
             key={row.row_label}
@@ -311,7 +311,7 @@ const Row = memo(function Row(props: {
     <div role="group" aria-label={`Hàng ${row.row_label}`} className="flex items-center gap-1.5">
       <span
         aria-hidden
-        className="sticky left-0 z-[1] w-10 shrink-0 self-stretch bg-white text-center text-sm leading-9 font-semibold text-muted"
+        className="sticky left-0 z-[1] flex h-9 w-(--label,2.5rem) shrink-0 items-center justify-center bg-white text-center text-sm leading-4 font-semibold wrap-anywhere text-muted"
       >
         {row.row_label}
       </span>

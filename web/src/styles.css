@@ -54,6 +54,9 @@
   h3 {
     text-wrap: balance;
   }
+  .grid {
+    grid-auto-columns: minmax(0, 1fr); /* or a long name makes the page wider than a phone */
+  }
 }
 
 @layer components {
@@ -87,6 +90,13 @@
   }
   .card {
     @apply rounded-3xl border border-line bg-white p-6;
+  }
+  /* Text, and beside it a badge, a price or a button. That goes under the text when there is no room. */
+  .split {
+    @apply flex flex-wrap items-start justify-between gap-3;
+    > :first-child {
+      @apply grow basis-40;
+    }
   }
   .link {
     @apply font-medium text-brand underline-offset-4 hover:underline;

@@ -34,6 +34,17 @@ export const seat = (page: Page, name: string) => {
 }
 export const openSection = (page: Page, name: string) =>
   page.getByRole('button', { name: new RegExp(`^Khu ${name} `) }).click()
+/** An admin's list of stray payments, down to this one: oldest first, and other tests leave some. */
+export async function findPayment(page: Page, note: string) {
+  const line = page.getByRole('listitem').filter({ hasText: note })
+  await expect(page.getByText('Nội dung:').first()).toBeVisible()
+  await expect(async () => {
+    if (!(await line.count()))
+      await page.getByRole('button', { name: 'Xem thêm' }).click({ timeout: 1000 })
+    await expect(line).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 20_000 })
+  return line
+}
 /** Coming back to a page after a while makes it ask the server again, a few times if it must.
  * Needs `page.clock.install()`. */
 export async function comeBackLater(page: Page) {
