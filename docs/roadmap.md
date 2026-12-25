@@ -1810,6 +1810,7 @@ command="/srv/eventhub/ops/deploy.sh",restrict ssh-ed25519 AAAA... github-action
 | --- | --- |
 | PR #37, kèm một migration | API: 0 trên khoảng 6.460. Website: 10 trong khoảng 2 giây, 9 lần file JavaScript trả 404 và 1 trang chủ trả 503 |
 | PR #39 | 0 trên 8.831, chậm nhất 1,05 giây |
+| PR #42 | 0 trên 7.838 |
 
 - **Lỗi 404** xảy ra khi trang lấy từ bản website mới còn file của nó được hỏi ở bản cũ. `proxy_next_upstream … http_404` cho nginx hỏi bản còn lại. PR #37 chưa có lợi gì từ dòng đó, vì `deploy.sh` nạp lại cấu hình nginx ở bước cuối; PR #39 là lần đầu có nó.
 - **Lỗi 503** là một request đang chờ ở địa chỉ cũ của bản vừa tắt đúng lúc nginx nhận danh sách địa chỉ mới. nginx 1.30 khi đó trả `no live upstreams` chứ không thử bản còn lại. Có thể còn gặp một hai lần mỗi lượt deploy; khách tải lại trang là được. Chưa vá, vì phải hỏi lại qua `error_page` cho một lỗi rất hiếm.
@@ -2218,6 +2219,7 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 - Không đếm số lần 401: người lạ gửi webhook giả cũng làm số đó tăng, còn webhook bị Cloudflare chặn hoặc bị tắt trên SePay thì không có lần 401 nào.
 - Phân biệt được nhờ `payload` đã lưu: webhook có `transferAmount`, danh sách có `amount_in`. Không cần migration.
 - Giới hạn: ngày nào có dưới ba giao dịch thì không báo. Test: `test_messages_of_sepay_that_do_not_arrive_are_noticed`.
+- Trên staging cùng ngày: worker khởi động lúc 09:24:46, log báo đúng một lần lúc 09:33:50, và cảnh báo tắt ngay khi có một webhook mới. Email Sentry của nó chưa xem.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
