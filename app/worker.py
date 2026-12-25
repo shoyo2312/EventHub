@@ -121,6 +121,17 @@ _BACKUP_IS_OLD = text("""
 """)
 
 
+# SePay sends a message about each transfer. One that no message told of is found in SePay's list
+# minutes later, and stored as the list has it. The last three all found there: messages do not
+# arrive. Counting refused messages would let anyone raise this alarm, by sending bad ones.
+_NO_MESSAGES = text("""
+    SELECT count(*) = 3 AND bool_and(payload ? 'amount_in') FROM (
+        SELECT payload FROM payment_events WHERE received_at > now() - interval '1 day'
+        ORDER BY received_at DESC LIMIT 3
+    ) AS latest
+""")
+
+
 async def _website_is_down() -> bool:
     """The check from outside (roadmap 5.3) asks the API, which goes on without the website."""
     if settings.app_env != "production":
@@ -145,6 +156,9 @@ async def _running_out(session: AsyncSession) -> dict[str, bool]:
         ),
         "Less than 20% of the server's disk is free: roadmap 5.5": disk.free < 0.2 * disk.total,
         "The website does not open: roadmap D.11": await _website_is_down(),
+        "The messages of SePay do not arrive: roadmap D.7": bool(
+            await session.scalar(_NO_MESSAGES)
+        ),
         "Redis is over 70% full: roadmap D.8": 0 < 0.7 * limit < memory["used_memory"],
     }
 

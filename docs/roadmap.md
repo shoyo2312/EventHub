@@ -2200,7 +2200,7 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🟡 | Nhiều lỗi 5xx | Trên 1% trong 5 phút | [D.1](#d1-api-không-trả-lời) |
 | 🟡 | Chậm | p95 của `POST /holds` trên 1 giây trong 5 phút | [D.3](#d3-hệ-thống-chậm-trong-lúc-bán) |
 | 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
-| 🟡 | Webhook bị từ chối | Trên 5 lần 401 ở đường dẫn webhook trong 10 phút (#99) | [D.7](#d7-webhook-sepay-bị-từ-chối) |
+| 🟡 | Webhook của SePay không tới | Ba giao dịch gần nhất trong 24 giờ đều do đối soát tìm thấy, không cái nào do webhook báo (#99), trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.7](#d7-webhook-sepay-bị-từ-chối) |
 | 🟡 | Đơn chờ xử lý | `orders_flagged + payments_flagged > 0` quá 24 giờ | Mở trang admin |
 | 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
@@ -2213,6 +2213,11 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 **Đã làm ngày 25/12/2026: trang web không mở được.** Lượt deploy đầu tiên có trang web chạy bằng `deploy.sh` của bản trước, nên không bật `web_a` và `web_b`: mọi trang trả 503 trong khoảng một phút, API vẫn chạy và không cảnh báo nào kêu. Nay worker hỏi `http://nginx/` mỗi phút.
 
 **Đã làm ngày 25/12/2026: sao lưu cũ.** PostgreSQL giữ file lịch sử của bản sao lưu gần nhất (`*.backup`) trong `pg_wal` cho tới khi có bản sau, nên worker chỉ cần hỏi PostgreSQL giờ của file đó, không cần quyền gì trên máy chủ. Trên staging giờ này khớp `pgbackrest info` tới từng giây. Migration `9a4f0c6d21be` cho role của app gọi `pg_ls_waldir()`: hàm này chỉ liệt kê tên, cỡ và giờ của file, không đọc được nội dung.
+
+**Đã làm ngày 25/12/2026: webhook của SePay không tới.** Diễn tập dòng 5 của [7.4](#74-diễn-tập-sự-cố) cho thấy: khoá webhook sai thì khách vẫn nhận vé nhờ đối soát, chậm nhiều nhất khoảng 6 phút, nhưng không gì báo cho bạn. API chỉ ghi mỗi lần 401 ở mức INFO, còn Sentry chỉ nhận mức ERROR. Nay mỗi phút worker xem ba giao dịch gần nhất trong 24 giờ, và báo khi cả ba đều lấy từ danh sách của SePay.
+- Không đếm số lần 401: người lạ gửi webhook giả cũng làm số đó tăng, còn webhook bị Cloudflare chặn hoặc bị tắt trên SePay thì không có lần 401 nào.
+- Phân biệt được nhờ `payload` đã lưu: webhook có `transferAmount`, danh sách có `amount_in`. Không cần migration.
+- Giới hạn: ngày nào có dưới ba giao dịch thì không báo. Test: `test_messages_of_sepay_that_do_not_arrive_are_noticed`.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
@@ -3235,8 +3240,9 @@ UPDATE shows SET sale_starts_at = starts_at - interval '1 minute' WHERE id = '<s
 | 403 | Cloudflare chặn. Xem Security → Events, kiểm tra Bot Fight Mode đã tắt |
 | 5xx, hết giờ | Xem [D.1](#d1-api-không-trả-lời) |
 
-2. Đối soát đang bù cho các đơn còn chờ. Khách chỉ thấy chậm hơn vài phút.
+2. Đối soát đang bù cho các đơn còn chờ. Khách nhận vé chậm hơn, nhiều nhất khoảng 6 phút.
 3. Sửa xong, bấm gửi lại trên SePay, rồi chạy lệnh quét ở [D.1](#d1-api-không-trả-lời). Hỏng quá 48 giờ thì tăng `hours` cho đủ: worker khởi động lại chỉ tự quét 48 giờ gần nhất, và mỗi lần deploy là một lần khởi động lại.
+4. Cảnh báo `The messages of SePay do not arrive` tự hết khi có một giao dịch mới do webhook báo. Webhook tới muộn hơn lượt đối soát, ba lần liền, cũng làm nó kêu: giao dịch đã ghi từ danh sách thì giữ nguyên, webhook tới sau không đổi gì.
 
 ### D.8 Redis hỏng hoặc đầy
 

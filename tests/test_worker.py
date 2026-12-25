@@ -18,11 +18,20 @@ from sqlalchemy import func, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Hold, Outbox, PasswordResetToken, Ticket
+from app.models import Hold, Outbox, PasswordResetToken, PaymentEvent, Ticket
+from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
 from tests.test_observability import metric
-from tests.test_payments import capture_emails, checkout, db, pay, webhook
+from tests.test_payments import (
+    api_row,
+    capture_emails,
+    checkout,
+    db,
+    pay,
+    sepay_answers,
+    webhook,
+)
 
 
 async def test_a_slow_job_does_not_hold_up_the_others():
@@ -369,6 +378,37 @@ async def test_a_backup_that_was_not_made_last_night_is_noticed():
     }
     async with SessionLocal() as session:
         assert [await session.scalar(text(case)) for case in cases] == list(cases.values())
+
+
+async def test_messages_of_sepay_that_do_not_arrive_are_noticed(client, monkeypatch):
+    """With another secret than SePay's every message was refused, and nothing said so. The money
+    was found in SePay's list, so the tickets came minutes late instead of seconds."""
+    listed = []
+    sepay_answers(monkeypatch, {"data": listed})
+
+    async def found(*transfers) -> None:
+        listed.extend(api_row("tien nha", 1_000, f"FT{n}") | {"id": f"T{n}"} for n in transfers)
+        assert await payments.sweep_transfers() == len(transfers)
+
+    async def noticed() -> bool:
+        async with SessionLocal() as session:
+            problems = await worker._running_out(session)
+        return problems["The messages of SePay do not arrive: roadmap D.7"]
+
+    assert not await noticed()
+    await found(1, 2)
+    assert not await noticed()  # one or two may only be late
+    await found(3)
+    assert await noticed()
+    assert (await webhook(client, 1_000, "tien nha")).status_code == 200
+    assert not await noticed()  # they arrive again
+    await found(4, 5, 6)
+    assert await noticed()
+    async with SessionLocal() as session:
+        earlier = PaymentEvent.received_at - timedelta(hours=25)
+        await session.execute(update(PaymentEvent).values(received_at=earlier))
+        await session.commit()
+    assert not await noticed()  # a day without a sale says nothing
 
 
 async def test_seats_waiting_for_their_tickets_raise_no_alarm(
