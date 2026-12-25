@@ -168,6 +168,15 @@ def test_idempotency_key_goes_in_resends_header(monkeypatch):
     assert sent[0]["Resend-Idempotency-Key"] == "outbox-1"
 
 
+def test_a_reply_reaches_someone(monkeypatch):
+    """Our emails ask for one, with the account to send the money back to. The address they come
+    from takes no mail."""
+    monkeypatch.setattr(settings, "support_email", "hotro@eventhub.example")
+    sent = fake_smtp(monkeypatch)
+    mailer.send_email("a@b.test", mailer.Email("Tiền cần hoàn lại", "<p>x</p>", "x"))
+    assert sent[0]["Reply-To"] == "hotro@eventhub.example"
+
+
 async def test_no_email_is_sent_inside_a_transaction(client, make_user, published, monkeypatch):
     """A mail server that is slow, or hangs, would keep the transaction open: VACUUM cleans nothing
     up behind it, and a migration that builds an index waits for it."""

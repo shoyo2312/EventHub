@@ -1394,7 +1394,7 @@ export interface paths {
         };
         /**
          * Site Config
-         * @description The settings the website's registration page needs. None of them is a secret.
+         * @description The settings the website needs. None of them is a secret.
          */
         get: operations["site_config_api_v1_config_get"];
         put?: never;
@@ -2526,6 +2526,8 @@ export interface components {
             terms_version: string;
             /** Turnstile Site Key */
             turnstile_site_key: string | null;
+            /** Support Email */
+            support_email: string | null;
         };
         /** StaffIn */
         StaffIn: {

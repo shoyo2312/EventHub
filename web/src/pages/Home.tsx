@@ -63,8 +63,8 @@ export function Home() {
           <h1 className="text-2xl font-bold">
             {q ? `Kết quả cho “${q}”` : 'Sự kiện sắp diễn ra'}
           </h1>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="text-sm">
+          <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto">
+            <label className="col-span-2 text-sm">
               <span className="mb-1 block text-muted">Thành phố</span>
               <select
                 className="input min-h-11 min-w-40"
@@ -82,7 +82,7 @@ export function Home() {
               <span className="mb-1 block text-muted">Từ ngày</span>
               <input
                 type="date"
-                className="input min-h-11"
+                className="input min-h-11 px-3"
                 min={today()}
                 max={to || undefined}
                 value={from}
@@ -93,7 +93,7 @@ export function Home() {
               <span className="mb-1 block text-muted">Đến ngày</span>
               <input
                 type="date"
-                className="input min-h-11"
+                className="input min-h-11 px-3"
                 min={from || today()}
                 value={to}
                 onChange={(e) => change('to', e.target.value)}

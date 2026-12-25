@@ -169,25 +169,27 @@ export function ConfirmButton(props: {
   return (
     <span role="group" aria-label={props.question} className="flex flex-wrap items-center gap-3">
       <span>{props.question}</span>
-      <button
-        type="button"
-        className="btn btn-primary min-h-10 px-4"
-        disabled={props.busy}
-        onClick={() => {
-          setAsking(false)
-          props.onConfirm()
-        }}
-      >
-        {props.label}
-      </button>
-      <button
-        type="button"
-        autoFocus
-        className="btn btn-quiet min-h-10 px-4"
-        onClick={() => setAsking(false)}
-      >
-        Thôi
-      </button>
+      <span className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          className="btn btn-primary min-h-10 px-4"
+          disabled={props.busy}
+          onClick={() => {
+            setAsking(false)
+            props.onConfirm()
+          }}
+        >
+          {props.label}
+        </button>
+        <button
+          type="button"
+          autoFocus
+          className="btn btn-quiet min-h-10 px-4"
+          onClick={() => setAsking(false)}
+        >
+          Thôi
+        </button>
+      </span>
     </span>
   )
 }
@@ -252,7 +254,12 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 /** The browser's own dialog: it traps focus and closes on Escape by itself. */
-export function Dialog(props: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog(props: {
+  title: string
+  small?: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   // A layout effect ends while the dialog is still on the page. Closed later than that, it does not
@@ -266,7 +273,7 @@ export function Dialog(props: { title: string; onClose: () => void; children: Re
     <dialog
       ref={ref}
       aria-labelledby={id}
-      className="m-auto max-h-[90dvh] w-[min(56rem,calc(100vw-2rem))] rounded-3xl p-0 backdrop:bg-black/70"
+      className={`m-auto max-h-[90dvh] w-[min(56rem,calc(100vw-2rem))] rounded-3xl p-0 backdrop:bg-black/70 ${props.small ? 'max-w-md' : ''}`}
       onCancel={(e) => {
         e.preventDefault()
         props.onClose()

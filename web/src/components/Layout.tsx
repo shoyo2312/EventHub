@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
   Link,
@@ -29,7 +29,7 @@ export function Layout() {
       </a>
       <Header />
       <AccountNotices />
-      <main ref={page} id="main" tabIndex={-1} className="flex-1 outline-none">
+      <main ref={page} id="main" tabIndex={-1} className="flex-1">
         <Outlet />
       </main>
       <Footer />
@@ -40,8 +40,9 @@ export function Layout() {
 
 function Header() {
   const [params] = useSearchParams()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
-  const q = params.get('q') ?? ''
+  const q = (pathname === '/' && params.get('q')) || '' // admins search with a q of their own
   return (
     <header className="top-0 z-20 sm:sticky border-b border-line bg-white">
       <div className="page flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
@@ -173,13 +174,14 @@ function AccountNotices() {
     },
     onSuccess: refresh,
   })
-  if (!me || (me.email_verified && !me.email_undeliverable && !me.terms_outdated)) return null
+  const unverified = !!me && !me.email_verified && me.role === 'customer' // the others buy nothing
+  if (!me || (!unverified && !me.email_undeliverable && !me.terms_outdated)) return null
   const bar = 'border-b border-line bg-warn-wash text-warn'
   const row = 'page flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-sm'
   const action = 'min-h-8 font-semibold underline underline-offset-4 disabled:opacity-60'
   return (
     <aside aria-label="Việc cần làm với tài khoản">
-      {!me.email_verified && (
+      {unverified && (
         <div className={bar}>
           <p className={row}>
             {sent
@@ -224,25 +226,33 @@ function AccountNotices() {
   )
 }
 
-const Footer = () => (
-  <footer className="mt-20 border-t border-line bg-wash">
-    <div className="page flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-muted">
-      <p>EventHub, nền tảng bán vé sự kiện</p>
-      <nav aria-label="Cuối trang" className="flex flex-wrap gap-6">
-        {/* For gate staff: their accounts are ordinary ones, so the menu cannot tell. */}
-        <Link to="/gate" className="hover:underline">
-          Soát vé
-        </Link>
-        <Link to="/terms" className="hover:underline">
-          Điều khoản sử dụng
-        </Link>
-        <Link to="/privacy" className="hover:underline">
-          Chính sách dữ liệu
-        </Link>
-      </nav>
-    </div>
-  </footer>
-)
+function Footer() {
+  const support = useQuery(siteConfig).data?.support_email
+  return (
+    <footer className="mt-20 border-t border-line bg-wash">
+      <div className="page flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-muted">
+        <p>EventHub, nền tảng bán vé sự kiện</p>
+        <nav aria-label="Cuối trang" className="flex flex-wrap gap-6">
+          {support && (
+            <a href={`mailto:${support}`} className="hover:underline">
+              Hỗ trợ: {support}
+            </a>
+          )}
+          {/* For gate staff: their accounts are ordinary ones, so the menu cannot tell. */}
+          <Link to="/gate" className="hover:underline">
+            Soát vé
+          </Link>
+          <Link to="/terms" className="hover:underline">
+            Điều khoản sử dụng
+          </Link>
+          <Link to="/privacy" className="hover:underline">
+            Chính sách dữ liệu
+          </Link>
+        </nav>
+      </div>
+    </footer>
+  )
+}
 
 export function RequireAuth() {
   const token = useToken()
@@ -272,7 +282,7 @@ export function Crashed() {
   const [offline, setOffline] = useState(() => isPartMissing() && !navigator.onLine)
   useEffect(() => {
     console.error(error)
-    report(error)
+    if (!isPartMissing()) report(error)
   }, [error])
   useEffect(() => {
     if (wait === undefined) return

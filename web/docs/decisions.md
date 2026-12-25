@@ -25,6 +25,8 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 | The site has no settings of its own. It calls the API at its own address and asks it for the terms version and the bot check's key | One build for staging and production, no CORS, and what is tested is what gets deployed | `siteConfig` in `hooks.ts` |
 | A page that needs a part which is gone reloads itself three times: at once, after 3 seconds and after 8 | A deploy takes the old files away, and for some seconds not every copy of the website has the new ones | `outdated.ts` |
 | Countdowns and "on sale" follow the server's clock, not the device's | Phones are minutes off, and the sale opens for everyone at the same second | `clock.ts` |
+| A page about an event asks for it again every minute | A show can be moved or cancelled while someone looks at it, picks seats or pays | `useEvent` in `hooks.ts` |
+| On a computer the button to buy stands above the prices | A stadium has more prices than fit on a screen | `Event.tsx` |
 | When the server is busy, pages wait and ask again by themselves, as long as it says to | Everyone pressing "try again" at once is what keeps it busy | `retry` in `client.ts` |
 | Pressing twice sends one request | The second press gets the answer of the first. A hold and an order also carry a key, so even a reload does not make two | `once` in `client.ts` |
 | Pictures are made small in the organizer's browser: a poster 1,600 pixels wide, the seats' picture 2,400 | A photo from a phone is 5 MB and every customer would load it. People zoom in on the seats' picture | `pictures.ts` |
@@ -50,6 +52,8 @@ Made while building the customer, organizer, gate and admin parts (December 2026
 - There is no page to give a bank account for a refund: the backend has no endpoint for it.
 - The camera was tested in desktop Chrome with a recorded picture of real tickets, with both readers.
   Try it on an iPhone and an Android phone, in the light of a real entrance, before the first event.
+- Safari was tried only on a simulated iPhone SE with iOS 26.2: a purchase, an organizer's draft with
+  its poster, and the gate, which has no camera there. Not on a real iPhone, and not on a Mac.
 - Nobody has used the site with a real screen reader (VoiceOver, NVDA, TalkBack). axe and the
   keyboard tests find what a program can find.
 - Pictures uploaded before they were made small in the browser stay as large as they are.

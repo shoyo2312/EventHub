@@ -1,4 +1,4 @@
-import { comeBackLater, expect, test, type Page } from './test'
+import { comeBackLater, expect, findPayment, test, type Page } from './test'
 import { ADMIN_SITE, API, SITE } from './where'
 import {
   admin,
@@ -141,11 +141,7 @@ test('a transfer with a mistyped reference is given to its order', async ({ page
   const typo = `${bought.reference.slice(0, -1)}0 chuyen tien`
   await transfer(801_000, typo)
   await signIn(page, '/admin/payments')
-  const line = page.getByRole('listitem').filter({ hasText: typo })
-  // Oldest first, and other tests leave some too.
-  const more = page.getByRole('button', { name: 'Xem thêm' })
-  await expect(page.getByText('Nội dung:').first()).toBeVisible()
-  while (!(await line.count())) await more.click({ timeout: 5000 })
+  const line = await findPayment(page, typo)
   await expect(line.getByText('Chưa biết của đơn nào')).toBeVisible()
   await line.getByLabel('Của đơn nào?').fill(bought.email)
   await line.getByRole('button', { name: 'Tìm đơn' }).click()

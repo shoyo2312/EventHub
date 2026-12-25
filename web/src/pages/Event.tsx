@@ -60,9 +60,9 @@ export function EventPage() {
   const buyLabel = upcoming ? 'Vào phòng chờ' : soldOut ? 'Xem ghế được trả lại' : 'Mua vé ngay'
 
   return (
-    <div className="pb-24 lg:pb-0">
+    <div>
       <title>{`${title} | EventHub`}</title>
-      <div className="page grid gap-8 pt-8 lg:grid-cols-[1fr_24rem]">
+      <div className="page grid gap-8 pt-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <Poster url={poster_url} first className="rounded-3xl" />
 
         <aside className="card self-start shadow-sm lg:sticky lg:top-24 lg:row-span-2">
@@ -111,15 +111,6 @@ export function EventPage() {
                     {show.venue.address}, {show.venue.city}
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-sm text-muted">Hạng vé</dt>
-                  {show.categories.map((c) => (
-                    <dd key={c.id} className="mt-1 flex justify-between gap-4">
-                      <span>{c.name}</span>
-                      <span className="font-medium tabular-nums">{money(c.price)}</span>
-                    </dd>
-                  ))}
-                </div>
                 {upcoming && show.sale_starts_at && (
                   <div>
                     <dt className="text-sm text-muted">Mở bán</dt>
@@ -129,9 +120,10 @@ export function EventPage() {
                   </div>
                 )}
               </dl>
+              {/* Above the prices: a stadium has more of them than fit on a screen. */}
               {state?.open && buyPath ? (
                 <>
-                  <Link to={buyPath} className="btn btn-primary mt-6 w-full">
+                  <Link to={buyPath} className="btn btn-primary mt-6 w-full max-lg:hidden">
                     {buyLabel}
                   </Link>
                   {soldOut && (
@@ -145,6 +137,15 @@ export function EventPage() {
                   {state?.label}
                 </button>
               )}
+              <dl className="mt-6">
+                <dt className="text-sm text-muted">Hạng vé</dt>
+                {show.categories.map((c) => (
+                  <dd key={c.id} className="mt-1 flex justify-between gap-4">
+                    <span>{c.name}</span>
+                    <span className="font-medium tabular-nums">{money(c.price)}</span>
+                  </dd>
+                ))}
+              </dl>
             </>
           ) : (
             <p className="mt-4 text-muted">Sự kiện chưa có suất diễn.</p>
@@ -182,7 +183,7 @@ export function EventPage() {
       </div>
 
       {show && state?.open && buyPath && (
-        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white p-3 lg:hidden">
+        <div className="sticky bottom-0 z-10 mt-8 border-y border-line bg-white p-3 lg:hidden">
           <div className="mx-auto flex max-w-xl items-center justify-between gap-4">
             <p className="text-sm font-medium">
               {date(show.starts_at)}, {clock(show.starts_at)}

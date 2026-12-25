@@ -22,7 +22,9 @@ test('a ticket is bought with the keyboard alone', async ({ page }) => {
   await page.getByRole('button', { name: /^Khu A / }).waitFor()
   await tabTo(page, /^Khu B /, 5) // from the page's content on, not from the top again
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Khu B' })).toBeFocused()
+  const section = page.getByRole('heading', { name: 'Khu B' })
+  await expect(section).toBeFocused()
+  await expect(section).toHaveCSS('outline-style', 'none') // Safari would draw it after every tap
 
   // Among the seats the arrows, and Tab to get past them.
   await tabTo(page, 'Khu B, hàng 1, ghế 1', 3)
