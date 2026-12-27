@@ -228,6 +228,15 @@ async def test_metrics_use_route_templates(client, show):
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-", r.text)
 
 
+async def test_made_up_methods_make_no_series_of_their_own(client):
+    """Anyone may send them, and Grafana Cloud's free tier holds 10,000 series."""
+    for method in ("PROPFIND", "MADE-UP"):
+        assert (await client.request(method, "/shows")).status_code == 405
+    r = await client.get("http://test/metrics")
+    assert "PROPFIND" not in r.text and "MADE-UP" not in r.text
+    assert 'method="other",route="/shows",status="405"' in r.text
+
+
 async def test_holds_and_payments_are_counted_by_result(client, make_user, show):
     from tests.test_booking import hold, seat_map
     from tests.test_payments import checkout, pay

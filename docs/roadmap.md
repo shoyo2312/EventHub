@@ -2153,7 +2153,7 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 
 | Tên | Loại | Nhãn |
 | --- | --- | --- |
-| `http_request_seconds` | Histogram | `method`, `route` (mẫu đường dẫn, không phải URL thật), `status` |
+| `http_request_seconds` | Histogram | `method` (kiểu lạ gộp thành `other`), `route` (mẫu đường dẫn, không phải URL thật), `status` |
 | `worker_job_last_success_timestamp_seconds` | Gauge | `job` |
 | `payments_total` | Counter | `outcome` |
 | `holds_total` | Counter | `result`: `ok`, `seat_unavailable`, `limit`, `not_admitted`, `unpaid_holds` |
@@ -2222,7 +2222,7 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 - Trên staging cùng ngày: worker khởi động lúc 09:24:46, log báo đúng một lần lúc 09:33:50, và cảnh báo tắt ngay khi có một webhook mới. Email Sentry của nó chưa xem.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
-- `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần.
+- `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần. Phần đọc Redis chạy sau cùng, nên Redis sập vẫn có cảnh báo này.
 - Lúc viết code, tìm ra một báo động giả. Dòng `sold seats without a ticket` lớn hơn 0 trong **mọi** đợt bán: ghế thành `SOLD` cùng lúc với thanh toán, còn vé do worker phát vài giây sau từ sự kiện `OrderPaid`. Cảnh báo `> 0` với lời dặn "dừng bán" sẽ kêu đúng lúc bán đông nhất. Dòng này giờ bỏ qua ghế có sự kiện `OrderPaid` đang chờ xử lý. Ghế vẫn bị đếm nếu sự kiện đã xử lý mà không có vé, như lỗi huỷ show đã sửa ở [3.12](#312-huỷ-show-và-đổi-giờ-diễn), hoặc nếu sự kiện đã bỏ cuộc. Test: `test_seats_waiting_for_their_tickets_raise_no_alarm`. Với `check.sql` cũ, test thấy 2 ghế "sai" ngay sau khi trả tiền.
 
 **Kiểm tra.** Gây từng sự cố 🔴 trên staging và xác nhận điện thoại báo. Ngày 24/12/2026:
