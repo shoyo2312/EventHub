@@ -121,10 +121,7 @@ export function SeatPicker(props: {
           {admission && (
             <p className="w-full text-sm sm:w-auto">
               Thời gian chọn ghế còn{' '}
-              <Countdown
-                until={admission.until}
-                onEnd={() => onExpelled('Đã hết 10 phút chọn ghế, nên bạn được xếp lại vào cuối hàng.')}
-              />
+              <Countdown until={admission.until} />
             </p>
           )}
           {event.seat_map_url && (
