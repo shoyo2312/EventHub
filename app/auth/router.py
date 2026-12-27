@@ -278,20 +278,29 @@ async def login(
         await rate_limit(f"login:ip:{ip}", LOGIN_FAILURES_PER_IP, LOGIN_WINDOW),
         await rate_limit(f"login:email:{email}", LOGIN_FAILURES_PER_ACCOUNT, LOGIN_WINDOW),
     ]
+    asked = datetime.now(UTC)
     user = await _find_by_email(session, form.username)
     await session.commit()  # hand the connection back before the slow hash
     ok = await in_hash_thread(
         verify_password, user.password_hash if user else DUMMY_HASH, form.password
     )
+    wrong = AppError(401, "INVALID_CREDENTIALS", "Wrong email or password.")
     if user is None or not ok:
-        raise AppError(401, "INVALID_CREDENTIALS", "Wrong email or password.")
+        raise wrong
+    # A new password may have been saved during the slow hash, or be about to be: the lock waits for
+    # one not committed yet. The old password signs nobody in after that.
+    same = select(User.id).where(User.id == user.id, User.password_hash == user.password_hash)
+    if await session.scalar(same.with_for_update(read=True)) is None:
+        raise wrong
+    await session.commit()
     await rate_limit_undo(*counted)
-    return _token_out(user)
+    return _token_out(user, asked)
 
 
-def _token_out(user: User) -> TokenOut:
+def _token_out(user: User, asked: datetime | None = None) -> TokenOut:
     return TokenOut(
-        access_token=create_access_token(user.id, user.role), expires_in=token_seconds(user.role)
+        access_token=create_access_token(user.id, user.role, asked),
+        expires_in=token_seconds(user.role),
     )
 
 
@@ -482,11 +491,15 @@ async def accept_terms(
     return user
 
 
+def _wrong_password() -> AppError:
+    return AppError(422, "WRONG_PASSWORD", "The current password is wrong.")
+
+
 async def _check_password(session: AsyncSession, user: User, password: str) -> None:
     """For what a borrowed, signed-in phone must not be enough for. Commits."""
     await session.commit()  # hand the connection back before the slow hash
     if not await in_hash_thread(verify_password, user.password_hash, password):
-        raise AppError(422, "WRONG_PASSWORD", "The current password is wrong.")
+        raise _wrong_password()
 
 
 # ---------- changing the email: nothing changes until the new address confirms ----------
@@ -595,11 +608,15 @@ async def change_password(
     await rate_limit(f"password-change:{user.id}", PASSWORD_CHANGES, PASSWORD_CHANGE_WINDOW)
     await _check_password(session, user, body.current_password)
     new_hash = await in_hash_thread(hash_password, body.new_password)
-    await session.execute(
+    # Only over the password checked above: the owner may have reset it during the slow hashes.
+    changed = await session.scalar(
         update(User)
-        .where(User.id == user.id)
+        .where(User.id == user.id, User.password_hash == user.password_hash)
         .values(password_hash=new_hash, tokens_valid_after=datetime.now(UTC))
+        .returning(User.id)
     )
+    if changed is None:
+        raise _wrong_password()
     _tell_of_new_password(session, user)
     await session.commit()
     return _token_out(user)  # issued after tokens_valid_after, so it stays valid

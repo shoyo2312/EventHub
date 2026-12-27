@@ -440,11 +440,33 @@ async def test_reconciliation_extends_then_expires(client, make_user, show, monk
     assert (extended.status, extended.extensions) == ("PAYING", 1)
     assert extended.expires_at > datetime.now(UTC)
     assert await payments.reconcile_payments() == 0  # not due again yet
+    # More time for money on its way. The customer's own time to pay stays over.
+    shown = (await client.get(f"/orders/{order['id']}", headers=h)).json()["payment"]["expires_at"]
+    assert datetime.fromisoformat(shown) < datetime.now(UTC)
 
     await overdue(order["hold_id"], extensions=3)
     await payments.reconcile_payments()
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "EXPIRED"
     assert (await statuses(client, show))[0] == "AVAILABLE"
+
+
+@pytest.mark.parametrize("extensions", [0, 2])
+async def test_two_workers_extend_an_order_once(client, make_user, show, monkeypatch, extensions):
+    """The slower one must not count the time just given as over, and put the seats on sale."""
+    both = asyncio.Barrier(2)
+
+    async def none(since):
+        await both.wait()  # by now each has found the order overdue
+        yield []
+
+    monkeypatch.setattr(payments, "find_transfers", none)
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await overdue(order["hold_id"], extensions=extensions)
+    await asyncio.gather(payments.reconcile_payments(), payments.reconcile_payments())
+    hold = await db(select(Hold).where(Hold.id == order["hold_id"]))
+    assert (hold.status, hold.extensions) == ("PAYING", extensions + 1)
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PENDING"
 
 
 async def test_reconciliation_expires_holds_while_sepay_is_down(

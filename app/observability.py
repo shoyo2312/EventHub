@@ -35,6 +35,7 @@ REQUESTS = Histogram(
     ["method", "route", "status"],
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 )
+_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}  # the rest: "other"
 JOB_LAST_SUCCESS = Gauge(
     "worker_job_last_success_timestamp_seconds", "When a job last ran without an error", ["job"]
 )
@@ -206,6 +207,7 @@ class RequestMiddleware:
         finally:
             route = getattr(scope.get("route"), "path", None) or "(no route)"
             seconds = time.perf_counter() - started
-            REQUESTS.labels(scope["method"], route, status).observe(seconds)
+            method = scope["method"] if scope["method"] in _METHODS else "other"
+            REQUESTS.labels(method, route, status).observe(seconds)
             log.info("%s %s %d %.0fms", scope["method"], route, status, seconds * 1000)
             request_id.reset(token)

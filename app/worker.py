@@ -169,11 +169,6 @@ async def measure() -> int:
     async with SessionLocal() as session:
         counts = (await session.execute(_ATTENTION)).mappings().one()
         checks = (await session.execute(CHECKS)).all()
-        running_out = await _running_out(session)
-    for problem, lasts in running_out.items():
-        _lasting[problem] = _lasting[problem] + 1 if lasts else 0
-        if _lasting[problem] == LASTING:
-            observability.alert(log, problem)
     for name, value in counts.items():
         observability.ATTENTION[name].set(value)
     for problem, value in checks:
@@ -183,6 +178,13 @@ async def measure() -> int:
             message = "check.sql: %d %s. Stop the sale: roadmap D.5"
             observability.alert(log, message, value, problem)
         _reported[problem] = value
+    # Last, because it fails without Redis, and the sale to stop goes on without Redis.
+    async with SessionLocal() as session:
+        running_out = await _running_out(session)
+    for problem, lasts in running_out.items():
+        _lasting[problem] = _lasting[problem] + 1 if lasts else 0
+        if _lasting[problem] == LASTING:
+            observability.alert(log, problem)
     return 0
 
 

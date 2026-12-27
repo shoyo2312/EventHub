@@ -83,7 +83,7 @@ export function EditEvent() {
   )
 }
 
-const useRefresh = (eventId: string) => {
+export const useRefresh = (eventId: string) => {
   const client = useQueryClient()
   return () => {
     client.invalidateQueries({ queryKey: ['my-events'] })

@@ -678,19 +678,26 @@ async def test_securing_the_account_ends_reset_links_sent_before(
     assert (await client.post("/auth/password-reset/confirm", json=confirm)).status_code == 204
 
 
-async def test_a_password_change_wins_over_a_reset_link_in_use(client, make_user, monkeypatch):
-    sent = capture_reset_links(monkeypatch)
-    user, h = await make_user()
-    thiefs = {"token": await _reset_link(client, user, sent), "new_password": "a thief's password"}
+def pause_hash(monkeypatch, password: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Stops where this password is hashed for the first time, as if that took long. Returns the
+    event that tells it got there, and the one that lets it go on."""
     hashing, go, real = asyncio.Event(), asyncio.Event(), auth_router.in_hash_thread
 
     async def slow(function, *args):
-        if args == (thiefs["new_password"],):
+        if args[-1] == password and not hashing.is_set():
             hashing.set()
             await go.wait()
         return await real(function, *args)
 
     monkeypatch.setattr(auth_router, "in_hash_thread", slow)
+    return hashing, go
+
+
+async def test_a_password_change_wins_over_a_reset_link_in_use(client, make_user, monkeypatch):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    thiefs = {"token": await _reset_link(client, user, sent), "new_password": "a thief's password"}
+    hashing, go = pause_hash(monkeypatch, "a thief's password")
     using = asyncio.create_task(client.post("/auth/password-reset/confirm", json=thiefs))
     await asyncio.wait_for(hashing.wait(), 5)  # the link was accepted, its password not yet saved
     body = {"current_password": PASSWORD, "new_password": "a brand new password"}
@@ -698,6 +705,58 @@ async def test_a_password_change_wins_over_a_reset_link_in_use(client, make_user
     go.set()
     assert (await using).status_code == 422
     assert (await _login(client, user.email, "a brand new password")).status_code == 200
+
+
+async def test_a_reset_wins_over_a_password_change_in_progress(client, make_user, monkeypatch):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    owners = {"token": await _reset_link(client, user, sent), "new_password": "owner's password"}
+    hashing, go = pause_hash(monkeypatch, "a thief's password")
+    thiefs = {"current_password": PASSWORD, "new_password": "a thief's password"}
+    changing = asyncio.create_task(client.post("/me/password", json=thiefs, headers=h))
+    await asyncio.wait_for(hashing.wait(), 5)  # the old password was right, the new one not saved
+    assert (await client.post("/auth/password-reset/confirm", json=owners)).status_code == 204
+    go.set()
+    assert (await changing).status_code == 422
+    assert (await _login(client, user.email, "owner's password")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "secured_by", ["/auth/password-reset/confirm", "/me/password", "/auth/logout-all"]
+)
+async def test_securing_the_account_ends_a_login_in_progress(
+    client, make_user, monkeypatch, secured_by
+):
+    sent = capture_reset_links(monkeypatch)
+    user, h = await make_user()
+    body = {"token": await _reset_link(client, user, sent), "current_password": PASSWORD}
+    body["new_password"] = "a brand new password"
+    hashing, go = pause_hash(monkeypatch, PASSWORD)
+    thiefs = asyncio.create_task(_login(client, user.email, PASSWORD))
+    await asyncio.wait_for(hashing.wait(), 5)
+    assert (await client.post(secured_by, json=body, headers=h)).is_success
+    go.set()
+    stolen = {"Authorization": f"Bearer {(await thiefs).json().get('access_token')}"}
+    assert (await client.get("/me", headers=stolen)).status_code == 401
+
+
+async def test_a_login_waits_for_a_new_password_being_saved(client, make_user, monkeypatch):
+    sent = capture_reset_links(monkeypatch)
+    user, _ = await make_user()
+    links = [await _reset_link(client, user, sent) for _ in range(2)]
+    unused = PasswordResetToken.token_hash == auth_router._token_hash(links[1])
+    async with SessionLocal() as session:
+        # The last thing a reset does is to end the other links: kept waiting there, its new
+        # password is written and not yet committed.
+        await session.scalar(select(PasswordResetToken).where(unused).with_for_update())
+        body = {"token": links[0], "new_password": "a brand new password"}
+        reset = asyncio.create_task(client.post("/auth/password-reset/confirm", json=body))
+        await blocked_or_done(reset, 1)
+        thiefs = asyncio.create_task(_login(client, user.email, PASSWORD))
+        await blocked_or_done(thiefs, 2)
+        await session.rollback()
+    assert (await reset).status_code == 204
+    assert (await thiefs).status_code == 401
 
 
 async def test_password_change_needs_the_current_password(client, make_user):

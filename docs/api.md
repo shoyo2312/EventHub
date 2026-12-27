@@ -56,6 +56,7 @@ Every error uses the same body:
 | 409 | `ACTIVE_HOLD_EXISTS` | Customer already has a `HELD` or `PAYING` hold for this show |
 | 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold or checking out a `RELEASED` one |
 | 409 | `ORDER_ALREADY_EXISTS` | Hold already has an order created with a different idempotency key |
+| 409 | `SHOW_EXISTS` | Adding a show at the venue and time of another show of the same event |
 | 409 | `SHOW_HAS_SALES` | Show has `PAID`, `PENDING` or `NEEDS_REVIEW` orders, or invited guests, and cannot be deleted |
 | 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats, checking out, inviting a guest or editing a show an admin cancelled |
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
@@ -456,7 +457,7 @@ A picture of the stage and its sections, which customers look at before picking 
 
 ### `POST /events/{event_id}/shows` (US-03)
 
-Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category. `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`; a `REJECTED` event goes back to `DRAFT`.
+Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category. `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`; a `REJECTED` event goes back to `DRAFT`. `409 SHOW_EXISTS` if the event has a show at this venue and time already, for example because the same request was sent again after its answer was lost.
 
 ```json
 {
@@ -475,11 +476,11 @@ Every section of the venue must be assigned to exactly one category, and `starts
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has a `PAID`, `PENDING` or `NEEDS_REVIEW` order or an invited guest, or `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`. Deleting a show of a `REJECTED` event moves the event back to `DRAFT`.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has a `PAID`, `PENDING` or `NEEDS_REVIEW` order or an invited guest, or `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`. Changing or deleting a show of a `REJECTED` event moves the event back to `DRAFT`.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
-Updates `name` or `price`. The price can change only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`: after that an admin changes it. Tickets already sold keep the price they were bought at.
+Updates `name` or `price`. The price can change only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`: after that an admin changes it. Tickets already sold keep the price they were bought at. Changing a category of a `REJECTED` event moves the event back to `DRAFT`.
 
 ### `GET /shows/{show_id}/revenue` (US-08)
 
@@ -729,7 +730,7 @@ Header: `Idempotency-Key` (required).
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response if `hold_id` matches, otherwise `422 VALIDATION_ERROR` |
 
-The customer transfers `amount` with exactly `transfer_content`. `qr_content` is the text of a VietQR code that fills both in: the frontend draws it as a QR image itself. It is `null` only where `BANK_BIN` is not set, which production does not allow.
+The customer transfers `amount` with exactly `transfer_content`. `qr_content` is the text of a VietQR code that fills both in: the frontend draws it as a QR image itself. It is `null` only where `BANK_BIN` is not set, which production does not allow. `expires_at` is when the customer's time to pay ends. It does not move when reconciliation waits longer for money on its way (US-23).
 
 Transfers with the same reference add up. `amount` is what is still due: the total, or after a transfer that was too small, only the rest. Too little leaves the order `PENDING` until its usual deadline, so the customer can top up. Too much confirms the order and flags only the surplus for a refund (US-22).
 
@@ -815,7 +816,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `PATCH /admin/events/{event_id}` | Fixes the `title`, `description` or `genre` of an event that is in review or published, without another review. `409 INVALID_STATE` while the organizer can still edit it (`DRAFT`, `REJECTED`). The old and new text are kept in the audit log |
 | `PATCH /admin/ticket-categories/{category_id}` | Changes the `name` or `price` of a category, at any time. Orders already placed keep their total; a customer who holds a seat pays the new price at checkout. The old and new values are kept in the audit log |
 | `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. With `reference` (the payment reference, case ignored) or `email` (the customer's, case ignored), the orders found in any status, oldest first, and `status` narrows them to any order status; without either, any other status is `422`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except what is flagged and refunded on its own: `DUPLICATE_PAYMENT` transfers, and the surplus of an `OVERPAID` one |
-| `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets` (each with `checked_in_by`, the email of whoever scanned it), `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`; each is deleted 90 days after it was processed, so an old order may show none) |
+| `GET /admin/orders/{order_id}` | One order, to answer "I paid, where are my tickets?": the fields of the list, plus `pay_by` (the payment deadline with reconciliation's extensions, only while `PENDING`), `event_title`, `starts_at`, `customer`, `seats`, `tickets` (each with `checked_in_by`, the email of whoever scanned it), `payments` (every transfer recorded for it) and `events` (issuing the tickets and each email, with `attempts`, `last_error`, `processed_at`, `failed_at`; each is deleted 90 days after it was processed, so an old order may show none) |
 | `POST /admin/orders/{order_id}/resend-tickets` | `202`. As `POST /orders/{order_id}/resend-tickets`, for any order and without the hourly limit |
 | `POST /admin/shows/{show_id}/cancel` | Cancels a show (the singer is ill). Body `{ "reason": "..." }`. In one transaction: every `PAID` order, and every `PENDING` one with part of its total received, goes to `NEEDS_REFUND` and its customer is emailed how much comes back; other `PENDING` orders go to `EXPIRED`; active holds expire. Returns `{ "show_id", "cancelled_at", "orders_to_refund", "orders_expired" }`. `409 INVALID_STATE` if already cancelled. The show then disappears from `GET /shows`, shows `cancelled_at` in `GET /events/{id}`, and every later transfer for it is `NEEDS_REFUND`. Invited guests are emailed too |
 | `PATCH /admin/shows/{show_id}` | Moves a show, which its organizer cannot do once it has sold tickets. Body `{ "starts_at": "..." }`, in the future, within 5 years, and after `sale_starts_at`. Every customer with a `PAID`, `PENDING` or `NEEDS_REVIEW` order and every invited guest is emailed the old and new time. Those who have not paid in full are asked not to pay if the new time does not suit them. Tickets scanned more than 12 hours before the new time open the gate again: the show moved to another day with its gates already open. The time the show already has changes nothing and emails nobody, so sending it twice is safe. `409 SHOW_CANCELLED` for a cancelled show |

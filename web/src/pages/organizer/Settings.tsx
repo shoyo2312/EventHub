@@ -5,6 +5,7 @@ import { api, ApiError, body, explain, fieldError, type Schemas } from '../../ap
 import { ConfirmButton, Failure, Field, Notice, Submit } from '../../components/ui'
 import { serverNow } from '../../lib/clock'
 import { fromInput, toInput } from '../../lib/format'
+import { useRefresh } from './Event'
 
 type Event = Schemas['EventDetail']
 type Show = Schemas['ShowOut']
@@ -49,13 +50,15 @@ export function Settings({ event, show }: { event: Event; show: Show }) {
   // Only once this page is gone: without its show it is "not found", which a slow phone would show
   // until the next page is ready.
   const removed = useRef(false)
+  const refresh = useRefresh(event.id)
   useEffect(
     () => () => {
-      if (removed.current)
-        client.setQueryData<Event>(
-          ['event', event.id],
-          (old) => old && { ...old, shows: old.shows.filter((s) => s.id !== show.id) },
-        )
+      if (!removed.current) return
+      client.setQueryData<Event>(
+        ['event', event.id],
+        (old) => old && { ...old, shows: old.shows.filter((s) => s.id !== show.id) },
+      )
+      refresh() // a rejected event is a draft again
     },
     [client, event.id, show.id],
   )
@@ -124,12 +127,15 @@ export function Settings({ event, show }: { event: Event; show: Show }) {
 /** Writes a show from the server's answer: a published event is read from a copy some seconds old. */
 export function useKeepShow(eventId: string) {
   const client = useQueryClient()
-  return (saved: Partial<Show> & { id: string }) =>
-    client.setQueryData<Event>(
+  const refresh = useRefresh(eventId)
+  return (saved: Partial<Show> & { id: string }) => {
+    const event = client.setQueryData<Event>(
       ['event', eventId],
       (old) =>
         old && { ...old, shows: old.shows.map((s) => (s.id === saved.id ? { ...s, ...saved } : s)) },
     )
+    if (event?.status === 'REJECTED') refresh() // corrected, so a draft again
+  }
 }
 
 export function Prices(props: { event: Event; show: Show; editable: boolean; admin?: boolean }) {

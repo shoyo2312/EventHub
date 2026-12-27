@@ -179,6 +179,21 @@ jobs:
           done > uploads
           wait
           test "$(grep -cx 429 uploads)" = 2
+          # One address opening event pages without end: every page opens, and the API is asked for the
+          # tags of some of them only. The admins' name tells such an address to wait as well.
+          docker run -d --name api_a --network site "$(grep -oE 'nginx:[^ ]+@sha256:[0-9a-f]+' compose.prod.yml)" \
+            sh -c "echo 'events {} http { server { listen 8000; return 200 from-the-api; } }' > /tmp/api.conf
+              exec nginx -c /tmp/api.conf -g 'daemon off;'"
+          docker start web_a
+          sleep 6
+          at tickets '/events/[1-1000]' > pages
+          test "$(grep -c '<div id="root">' pages)" = 1000
+          asked=$(grep -c from-the-api pages)
+          test "$asked" -ge 200
+          test "$asked" -lt 1000
+          at admin '/sitemap.xml?[1-1000]' -o /dev/null -w '%{http_code}\n' > answers
+          grep -qx 429 answers
+          test "$(grep -cx 500 answers)" = 0
   web:
     needs: test
     runs-on: ubuntu-24.04

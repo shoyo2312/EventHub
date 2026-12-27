@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from datetime import datetime
 
 import pytest
 
@@ -10,6 +11,7 @@ from app import site
 from app.config import settings
 from tests.test_booking import seat_map
 from tests.test_catalog import make_event, make_venue, publish
+from tests.test_payments import start_show
 
 
 async def test_the_website_reads_its_settings_from_the_api(client, monkeypatch):
@@ -61,6 +63,30 @@ async def test_a_shared_event_link_is_previewed_with_its_title_date_and_poster(c
     prices = [c["price"] for c in detail["categories"]]
     assert (show["offers"]["price"], show["offers"]["priceCurrency"]) == (min(prices), "VND")
     assert show["offers"]["availability"] == "https://schema.org/InStock"
+
+
+async def test_a_shared_link_names_the_next_night_not_one_that_is_over(client, make_user):
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, shows = await make_event(client, org_h, venue["id"], days=(30, 31, 32))
+    await publish(client, event_id, org_h, admin_h)
+
+    async def named() -> list[bool]:
+        head = (await client.get(f"http://test/_head/events/{event_id}")).text
+        about = head.partition('og:description" content="')[2].partition('"')[0]
+        nights = (await client.get(f"/events/{event_id}")).json()["shows"]
+        days = [datetime.fromisoformat(s["starts_at"]) for s in nights]
+        return [f"{day:%H:%M %d/%m/%Y}" in about for day in days]
+
+    assert await named() == [True, False, False]
+    await start_show(shows[0]["id"])
+    assert await named() == [False, True, False]
+    r = await client.post(
+        f"/admin/shows/{shows[1]['id']}/cancel", json={"reason": "x"}, headers=admin_h
+    )
+    assert r.status_code == 200, r.text
+    assert await named() == [False, False, True]
 
 
 async def test_search_engines_hear_that_a_show_is_sold_out(client, published, monkeypatch):

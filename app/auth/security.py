@@ -69,12 +69,14 @@ def token_seconds(role: str) -> int:
     )
 
 
-def create_access_token(user_id: uuid.UUID, role: str) -> str:
-    now = datetime.now(UTC)
-    expires = now + timedelta(seconds=token_seconds(role))
+def create_access_token(user_id: uuid.UUID, role: str, asked: datetime | None = None) -> str:
+    """`asked`: when the password was given. Checking it takes a while, and a sign-out everywhere
+    meanwhile must end this token too."""
+    issued = asked or datetime.now(UTC)
+    expires = issued + timedelta(seconds=token_seconds(role))
     # iat to the microsecond, not PyJWT's whole seconds: signing out everywhere must also end
     # a token issued earlier in that same second.
-    claims = {"sub": str(user_id), "iat": now.timestamp(), "exp": expires}
+    claims = {"sub": str(user_id), "iat": issued.timestamp(), "exp": expires}
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
