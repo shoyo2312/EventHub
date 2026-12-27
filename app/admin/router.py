@@ -21,6 +21,7 @@ from app.catalog.router import (
     ShowOut,
     VenueOut,
     _future,
+    _no_such_show,
     _sale_before_show,
     _shows_out,
     save_category,
@@ -360,6 +361,9 @@ async def reschedule_show(
 ) -> ShowOut:
     """Moves a show that has sold tickets, which its organizer cannot (#49). Everyone with a
     ticket gets an email."""
+    # The event first, as in update_show: of two shows moved to one time at once, one is refused.
+    its_event = select(Show.event_id).where(Show.id == show_id).scalar_subquery()
+    await session.execute(select(Event.id).where(Event.id == its_event).with_for_update())
     show = await session.get(Show, show_id, with_for_update=True)
     if show is None:
         raise not_found("Show")
@@ -369,6 +373,7 @@ async def reschedule_show(
         [out] = await _shows_out(session, Show.id == show_id)
         return out
     _future(body.starts_at)
+    await _no_such_show(session, show.event_id, show.venue_id, body.starts_at)
     before = show.starts_at.isoformat()
     show.starts_at = body.starts_at
     _sale_before_show(show)

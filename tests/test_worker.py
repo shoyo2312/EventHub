@@ -20,7 +20,7 @@ from sqlalchemy import func, literal, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
-from app.models import Hold, Outbox, PasswordResetToken, PaymentEvent, Ticket
+from app.models import Hold, Order, Outbox, PasswordResetToken, PaymentEvent, Ticket
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -313,6 +313,9 @@ async def test_what_runs_out_is_reported_once_it_has_lasted_ten_minutes(monkeypa
     assert await measure(1) == [full]
     free["of"] = 5
     assert await measure(10) == [full, full]
+    monkeypatch.setattr(worker, "A_DAY", 15)
+    assert await measure(14) == [full, full]
+    assert await measure(1) == [full, full, full]  # still full a day later
 
 
 async def test_a_backup_that_fails_and_a_redis_that_fills_up_are_seen(client, monkeypatch):
@@ -411,6 +414,46 @@ async def test_messages_of_sepay_that_do_not_arrive_are_noticed(client, monkeypa
         await session.execute(update(PaymentEvent).values(received_at=earlier))
         await session.commit()
     assert not await noticed()  # a day without a sale says nothing
+
+
+async def test_money_and_emails_that_wait_too_long_are_noticed(client, make_user, show):
+    """Only the dashboards counted them, and there are no dashboards yet."""
+
+    async def noticed() -> list[bool]:
+        async with SessionLocal() as session:
+            problems = await worker._running_out(session)
+        return [
+            problems["Money has waited for an admin for over a day: roadmap 5.5"],
+            problems["A ticket or an email has waited for over an hour: roadmap D.4"],
+        ]
+
+    async def change(table, **values) -> None:
+        async with SessionLocal() as session:
+            await session.execute(update(table).values(**values))
+            await session.commit()
+
+    now = datetime.now(UTC)
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    await pay(client, order)
+    assert (await webhook(client, 1_000, "tien nha")).status_code == 200  # UNMATCHED
+    await change(Order, status="NEEDS_REFUND")
+    await change(Outbox, processed_at=None, created_at=now - timedelta(minutes=50))
+    assert await noticed() == [False, False]  # all of it is recent
+
+    await change(PaymentEvent, received_at=now - timedelta(hours=25))
+    assert await noticed() == [True, False]
+    await change(PaymentEvent, resolved_at=now)
+    assert await noticed() == [False, False]
+    await change(Order, updated_at=now - timedelta(hours=25))
+    assert await noticed() == [True, False]
+    await change(Order, status="REFUNDED", updated_at=now - timedelta(hours=25))
+    assert await noticed() == [False, False]
+
+    await change(Outbox, created_at=now - timedelta(minutes=70))
+    assert await noticed() == [False, True]
+    await change(Outbox, processed_at=now)
+    assert await noticed() == [False, False]
 
 
 async def test_seats_waiting_for_their_tickets_raise_no_alarm(

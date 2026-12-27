@@ -85,7 +85,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 54 | Xem doanh thu show của mình, hoặc admin xem doanh thu bất kỳ | ✅ Chỉ tính đơn `PAID`, theo giá đã chốt lúc bán | — |
 | 55 | Xem doanh thu show của người khác | ✅ 404 | — |
 | 164 | Organizer tắt phòng chờ khi khách đang xếp hàng | ✅ (đã sửa 25/12/2026) Đã mở bán thì ai đang chờ được vào chọn ghế ngay ở lượt hỏi kế tiếp. Trước đó họ vẫn chờ tới lượt, còn người mới tới thì vào thẳng | — |
-| 166 | Organizer thêm suất diễn, mất mạng nên không thấy câu trả lời, bấm lại | ✅ (đã sửa 25/12/2026) 409 `SHOW_EXISTS`: một sự kiện không có hai suất cùng địa điểm, cùng giờ. Trước đó ra hai suất giống nhau | — |
+| 166 | Organizer thêm suất diễn, mất mạng nên không thấy câu trả lời, bấm lại | ✅ (đã sửa 25/12/2026) 409 `SHOW_EXISTS`: một sự kiện không có hai suất cùng địa điểm, cùng giờ. Trước đó ra hai suất giống nhau. (đã sửa 27/12/2026) Organizer hoặc admin đổi giờ cho trùng một suất khác cũng vậy, trừ khi suất kia đã huỷ | — |
 
 ## 5. Admin: venue, duyệt sự kiện, role
 
