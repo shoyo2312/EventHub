@@ -89,6 +89,20 @@ export function WaitingRoom(props: {
       </div>
     )
 
+  if (status?.status === 'SOLD_OUT')
+    return (
+      <div className="card max-w-xl">
+        <title>{`Đã hết vé: ${title} | EventHub`}</title>
+        <h2 className="text-xl font-bold">Suất diễn này đã hết vé</h2>
+        <p className="mt-2 leading-7">
+          Bạn không cần chờ nữa. Nếu sau này có ghế được bán lại, bạn vẫn giữ nguyên chỗ trong hàng.
+        </p>
+        <button className="btn btn-primary mt-6" disabled={poll.isFetching} onClick={() => poll.refetch()}>
+          Kiểm tra lại
+        </button>
+      </div>
+    )
+
   const position = status?.position
   // The server asks for the next poll at about half the expected wait, up to a minute.
   const pollMs = status?.poll_after_ms ?? 0
@@ -123,6 +137,12 @@ export function WaitingRoom(props: {
         </dl>
       ) : (
         <p className="mt-3 text-muted">Đang lấy số thứ tự…</p>
+      )}
+      {status?.only_held_left && (
+        <p className="mt-5 leading-7">
+          Các ghế còn lại đều đang có người giữ. Ai không thanh toán kịp thì ghế được bán lại, nên bạn
+          vẫn có thể có vé.
+        </p>
       )}
       <p className="mt-6 text-sm leading-6 text-muted">
         Hãy giữ trang này mở, tới lượt trang sẽ tự chuyển. Tải lại trang không làm mất chỗ.

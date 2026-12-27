@@ -630,9 +630,15 @@ Before on-sale time `position` is left out, since numbers are not drawn yet, and
 
 Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. Polls need no database: while PostgreSQL is too busy to answer, they go on with the show as last read. Admission moves when someone polls; after a gap with no polls, such as an outage, at most 15 seconds' worth of customers come in at once. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back. Once the organizer turns the waiting room off and the show is on sale, everyone still waiting is `ADMITTED` at their next poll: newcomers go straight to the seats then.
 
+```json
+{ "status": "SOLD_OUT" }
+```
+
+Once the show is on sale and has no seat that is free or held, every poll says this, for those already admitted too. There is no `poll_after_ms`: stop polling. Nobody loses their place. If seats come back, because an order is cancelled or the organizer opens blocked ones, a new poll answers `WAITING` or `ADMITTED` again. While the only seats left are held by customers who have not paid, `WAITING` has `"only_held_left": true`: some of them may come back.
+
 `404` if the token is not the caller's, or the queue was lost (join again).
 
-Polling reads nothing from PostgreSQL. It checks the access token's signature only, so a signed-out customer can keep polling until the token expires; `POST /holds` refuses them at once. A cancelled show keeps answering polls for up to `CACHE_TTL_SECONDS`, then returns `409 SHOW_CANCELLED`.
+Polling reads nothing from PostgreSQL, except that each API process reads the show, and whether seats are left, once every `CACHE_TTL_SECONDS`. It checks the access token's signature only, so a signed-out customer can keep polling until the token expires; `POST /holds` refuses them at once. A cancelled show keeps answering polls for up to `CACHE_TTL_SECONDS`, then returns `409 SHOW_CANCELLED`.
 
 ---
 
