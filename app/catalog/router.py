@@ -294,6 +294,16 @@ async def _owned_show(
     return show
 
 
+async def _no_such_show(
+    session: AsyncSession, event_id: uuid.UUID, venue_id: uuid.UUID, starts_at: datetime
+) -> None:
+    """Two shows of one event at the same venue and time would sell each seat twice. The caller
+    holds the event row, or another request could add the same show meanwhile."""
+    same = (Show.event_id == event_id, Show.venue_id == venue_id, Show.starts_at == starts_at)
+    if await session.scalar(select(exists().where(*same, Show.cancelled_at.is_(None)))):
+        raise AppError(409, "SHOW_EXISTS", "This event has a show at this venue and time already.")
+
+
 async def _has_ticket_holders(session: AsyncSession, show_id: uuid.UUID) -> bool:
     """Buyers, whose tickets may not be issued yet, customers whose money may be on its way or
     came short, or invited guests, who have no order."""
@@ -878,11 +888,8 @@ async def create_show(
         raise validation_error(
             "Venue not found.", [{"loc": ["body", "venue_id"], "message": "not found"}]
         )
-    # Most likely this request once more, because its answer was lost. The two would sell each seat
-    # of the venue twice.
-    same = (Show.event_id == event.id, Show.venue_id == body.venue_id)
-    if await session.scalar(select(exists().where(*same, Show.starts_at == body.starts_at))):
-        raise AppError(409, "SHOW_EXISTS", "This event has a show at this venue and time already.")
+    # Most likely this request once more, because its answer was lost.
+    await _no_such_show(session, event.id, body.venue_id, body.starts_at)
     names = [c.name for c in body.categories]
     if len(set(names)) != len(names):
         raise validation_error("Category names must be unique.")
@@ -947,6 +954,7 @@ async def update_show(
                 "People have tickets for this show or are paying for them: ask an admin to move it."
             )
         _future(body.starts_at)
+        await _no_such_show(session, show.event_id, show.venue_id, body.starts_at)
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:
         show.queue_enabled = body.queue_enabled

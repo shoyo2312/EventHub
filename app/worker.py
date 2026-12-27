@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 from prometheus_client import start_http_server
 from sentry_sdk.crons import monitor
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import observability
@@ -102,9 +102,11 @@ _reported: dict[str, int] = {}
 
 
 # What fills up or stops without a sound, until sales stop too: how many measurements in a row each
-# has been true. One may be a blip, so the tenth is reported, once.
+# has been true. One may be a blip, so the tenth is reported. Then one a day, for as long as it is
+# true: a refund that was forgotten must not hide those that come after it.
 _lasting: Counter[str] = Counter()
 LASTING = 10
+A_DAY = 24 * 60  # measurements, one a minute
 
 # The last try to send a file to the backup, against the last one that worked.
 _BACKUP_FAILS = text(
@@ -130,6 +132,32 @@ _NO_MESSAGES = text("""
         ORDER BY received_at DESC LIMIT 3
     ) AS latest
 """)
+
+
+# Only an admin can close these, and the customer waits for the money.
+_MONEY_WAITS = select(
+    or_(
+        exists().where(
+            Order.status.in_(FLAGGED_ORDERS), Order.updated_at < func.now() - timedelta(days=1)
+        ),
+        exists().where(
+            PaymentEvent.outcome.in_(FLAGGED_PAYMENTS),
+            PaymentEvent.resolved_at.is_(None),
+            PaymentEvent.received_at < func.now() - timedelta(days=1),
+        ),
+    )
+)
+
+
+# How long, not how many: thousands wait for some minutes in every large sale. The worker gives up
+# on one after four hours, so this has told of it by then.
+_OUTBOX_WAITS = select(
+    exists().where(
+        Outbox.processed_at.is_(None),
+        Outbox.failed_at.is_(None),
+        Outbox.created_at < func.now() - timedelta(hours=1),
+    )
+)
 
 
 async def _website_is_down() -> bool:
@@ -159,6 +187,12 @@ async def _running_out(session: AsyncSession) -> dict[str, bool]:
         "The messages of SePay do not arrive: roadmap D.7": bool(
             await session.scalar(_NO_MESSAGES)
         ),
+        "Money has waited for an admin for over a day: roadmap 5.5": await session.scalar(
+            _MONEY_WAITS
+        ),
+        "A ticket or an email has waited for over an hour: roadmap D.4": await session.scalar(
+            _OUTBOX_WAITS
+        ),
         "Redis is over 70% full: roadmap D.8": 0 < 0.7 * limit < memory["used_memory"],
     }
 
@@ -183,7 +217,7 @@ async def measure() -> int:
         running_out = await _running_out(session)
     for problem, lasts in running_out.items():
         _lasting[problem] = _lasting[problem] + 1 if lasts else 0
-        if _lasting[problem] == LASTING:
+        if _lasting[problem] % A_DAY == LASTING:
             observability.alert(log, problem)
     return 0
 
