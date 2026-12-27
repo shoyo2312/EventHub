@@ -90,7 +90,8 @@ async def event_head(
     event = json.loads((await get_event(event_id, None, session)).body)
     url = f"{settings.frontend_url}/events/{event['id']}"
     about = " ".join(event["description"].split())
-    if show := next((s for s in event["shows"] if not s["cancelled_at"]), None):
+    if shows := [s for s in event["shows"] if not s["cancelled_at"]]:  # earliest first
+        show = next(filter(_to_come, shows), shows[-1])  # once all are over, the last
         when = datetime.fromisoformat(show["starts_at"])
         about = f"{when:%H:%M %d/%m/%Y}, {show['venue']['name']}, {show['venue']['city']}. {about}"
     tags = {
@@ -119,9 +120,12 @@ async def event_head(
     )
 
 
+def _to_come(show: dict) -> bool:
+    return datetime.fromisoformat(show["starts_at"]) > datetime.now(UTC)
+
+
 def _shows_for_search(event: dict, url: str) -> str:
     """The date, place and price that Google shows with a result (schema.org/Event)."""
-    now = datetime.now(UTC)
     shows = [
         {
             "@context": "https://schema.org",
@@ -148,7 +152,7 @@ def _shows_for_search(event: dict, url: str) -> str:
             },
         }
         for show in event["shows"]
-        if not show["cancelled_at"] and datetime.fromisoformat(show["starts_at"]) > now
+        if not show["cancelled_at"] and _to_come(show)
     ]
     # An organizer's "</script>" would end it: "<" never appears.
     data = json.dumps(shows[:10], ensure_ascii=False).replace("<", "\\u003c")

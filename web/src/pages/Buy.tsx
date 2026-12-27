@@ -26,6 +26,9 @@ export function Buy() {
   const event = useEvent(eventId, 'no-cache')
   const me = useMe()
   const [admission, setAdmission] = useState<Admission | null>(null)
+  // It may also end while the seats are held: whoever loses them then needs another one.
+  const turnOver = useIsPast(admission?.until)
+  const turn = turnOver ? null : admission
   const [notice, setNotice] = useState('')
   // Also kept on the device: someone who leaves and comes back would otherwise find their own
   // seats marked as taken.
@@ -53,7 +56,10 @@ export function Buy() {
   const opened = useIsPast(show?.sale_starts_at)
   // Already while waiting for the sale or for a turn: a stadium's map takes seconds on a slow phone.
   useQuery({ ...seatMap(showId), enabled: !!show && !show.cancelled_at && !begun && !holdId })
-  const step = holdId ? 'checkout' : show?.queue_enabled && !admission ? 'queue' : 'seats'
+  const step = holdId ? 'checkout' : show?.queue_enabled && !turn ? 'queue' : 'seats'
+  const reason =
+    notice ||
+    (step === 'queue' && turnOver && 'Đã hết 10 phút chọn ghế, nên bạn được xếp lại vào cuối hàng.')
   const steps = useLanding<HTMLElement>(show && me.data && step)
 
   if (event.error instanceof ApiError && [404, 422].includes(event.error.status)) return <NotFound />
@@ -73,7 +79,7 @@ export function Buy() {
   return (
     <div className="page pt-8">
       {/* People wait for their turn in another tab. The waiting room has a title of its own. */}
-      <title>{`${admission && !holdId ? 'Tới lượt bạn' : 'Mua vé'}: ${event.data.title} | EventHub`}</title>
+      <title>{`${turn && !holdId ? 'Tới lượt bạn' : 'Mua vé'}: ${event.data.title} | EventHub`}</title>
       <Link to={`/events/${eventId}?show=${showId}`} className="link">
         ← Về trang sự kiện
       </Link>
@@ -81,9 +87,9 @@ export function Buy() {
       <p className="mt-1 text-muted">
         {dateTime(show.starts_at)}, {show.venue.name}
       </p>
-      {notice && !show.cancelled_at && !begun && (
+      {reason && !show.cancelled_at && !begun && (
         <div className="mt-6">
-          <Notice tone="warn">{notice}</Notice>
+          <Notice tone="warn">{reason}</Notice>
         </div>
       )}
       <section ref={steps} aria-label="Mua vé" className="mt-8">
@@ -104,7 +110,7 @@ export function Buy() {
           />
         ) : begun ? (
           <Notice tone="warn">Suất diễn này đã bắt đầu, nên không bán vé nữa.</Notice>
-        ) : show.queue_enabled && !admission ? (
+        ) : step === 'queue' ? (
           <div aria-live="polite">
             <WaitingRoom
               title={event.data.title}
@@ -127,7 +133,7 @@ export function Buy() {
           <SeatPicker
             event={event.data}
             show={show}
-            admission={admission}
+            admission={turn}
             onHeld={openHold}
             onExpelled={(why) => {
               setNotice(why)

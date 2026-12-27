@@ -83,6 +83,42 @@ for (const [what, answer, heading] of [
     await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
   })
 
+for (const [what, held, why] of [
+  ['ran out', { status: 'EXPIRED' }, 'Đã hết thời gian giữ ghế. Vui lòng chọn lại.'],
+  [
+    'was given back',
+    { expires_at: new Date(Date.now() + 36e5).toISOString() },
+    'Đã hết 10 phút chọn ghế, nên bạn được xếp lại vào cuối hàng.',
+  ],
+] as const)
+  test(`a hold that ${what} after the turn did leads to the waiting room`, async ({ page }) => {
+    const [event, { token }] = await Promise.all([
+      newEvent({ title: 'Hết lượt trong lúc giữ ghế', queue: true }),
+      newCustomer(),
+    ])
+    await page.clock.install()
+    let late = false
+    await page.route('**/api/v1/holds/*', async (r) => {
+      if (r.request().method() !== 'GET') return r.continue()
+      const json = await (await r.fetch()).json()
+      await r.fulfill({ json: { ...json, ...(late && held) } })
+    })
+    await signIn(page, buyPath(event), token)
+    await openSection(page, 'A')
+    await seat(page, 'A-1-1').click()
+    await page.getByRole('button', { name: 'Giữ ghế' }).click()
+    await expect(page.getByRole('heading', { name: 'Ghế đang giữ cho bạn' })).toBeVisible()
+    late = true
+    await page.route('**/api/v1/queue/*', (r) =>
+      r.fulfill({ json: { status: 'WAITING', position: 500, poll_after_ms: 60_000 } }),
+    )
+    await page.clock.fastForward('11:00')
+    if (what === 'was given back')
+      await page.getByRole('button', { name: 'Bỏ giữ và chọn ghế khác' }).click()
+    await expect(page.getByText('Số người trước bạn')).toBeVisible()
+    await expect(page.getByText(why)).toBeVisible()
+  })
+
 test('unlocking the phone in the waiting room asks at once whose turn it is', async ({ page }) => {
   const [event, { token }] = await Promise.all([
     newEvent({ title: 'Khoá máy', queue: true }),

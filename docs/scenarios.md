@@ -26,7 +26,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 14 | Có nhiều link reset rồi dùng một link | ✅ Các link còn lại cũng bị vô hiệu | — |
 | 15 | Gửi email reset thất bại (SMTP lỗi) | ✅ (đã sửa) Yêu cầu chỉ ghi sự kiện `PasswordResetRequested` `{user_id}` vào outbox. Worker tạo token, gửi email, và thử lại theo outbox nếu SMTP lỗi; mỗi lần thử một token mới, nên outbox không bao giờ chứa token | — |
 | 16 | Link reset trỏ tới trang nào | ✅ (đã sửa) `{FRONTEND_URL}/reset-password#token=...`. Production không khởi động nếu `FRONTEND_URL` không bắt đầu bằng `https://` | Frontend phải có trang `/reset-password` (roadmap 3.10) |
-| 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay. (đã sửa) Link đặt lại mật khẩu gửi trước thời điểm đó cũng bị từ chối, kể cả khi đang được dùng đúng lúc chủ tài khoản đổi mật khẩu | Nếu kẻ gian còn đọc được hộp thư thì vẫn xin được link mới: phải bảo vệ hộp thư trước |
+| 17 | Đổi mật khẩu vì bị lộ, nhưng kẻ gian đang giữ JWT cũ | ✅ Đổi mật khẩu, đặt lại mật khẩu và `POST /auth/logout-all` ghi `users.tokens_valid_after`; token có `iat` cũ hơn bị 401 ngay. (đã sửa) Link đặt lại mật khẩu gửi trước thời điểm đó cũng bị từ chối, kể cả khi đang được dùng đúng lúc chủ tài khoản đổi mật khẩu. Đăng nhập và đổi mật khẩu bằng mật khẩu cũ cũng vậy | Nếu kẻ gian còn đọc được hộp thư thì vẫn xin được link mới: phải bảo vệ hộp thư trước |
 | 162 | Kẻ lạ đăng ký bằng email của người khác, tên là một đoạn quảng cáo kèm link | ✅ (đã sửa) Email xác minh, email đổi địa chỉ và email đặt lại mật khẩu không in tên nữa. Tên chỉ có một dòng, không nhận link và ký tự điều khiển. Trước khi sửa, người lạ nhận được nguyên đoạn đó từ tên miền của EventHub | — |
 | 163 | Kẻ gian đổi được mật khẩu của khách | ✅ (đã sửa) Email của tài khoản được báo ngay, dù đổi bằng mật khẩu cũ hay bằng link đặt lại; địa chỉ gửi được chốt lúc đổi, nên đổi email ngay sau đó cũng không giấu được. Địa chỉ chưa xác minh hoặc bị trả thư thì không gửi | — |
 
@@ -62,7 +62,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 33 | Tạo sự kiện | ✅ Trạng thái `DRAFT` | — |
-| 34 | Sửa sự kiện `DRAFT` hoặc `REJECTED` | ✅ Sửa sự kiện `REJECTED` sẽ đưa nó về `DRAFT` | — |
+| 34 | Sửa sự kiện `DRAFT` hoặc `REJECTED` | ✅ Sửa sự kiện `REJECTED` sẽ đưa nó về `DRAFT`. (đã sửa) Chỉ sửa suất diễn hay hạng vé cũng vậy | — |
 | 35 | Sửa sự kiện `PENDING_REVIEW` hoặc `PUBLISHED` | ✅ 409 `INVALID_STATE` | — |
 | 36 | Sự kiện đã publish bị gõ sai tiêu đề | ✅ Admin sửa tiêu đề và mô tả bằng `PATCH /admin/events/{id}`, nhật ký giữ cả bản cũ và mới. Không phải duyệt lại | — |
 | 37 | Sửa hoặc xem sự kiện của organizer khác | ✅ 404 nếu sự kiện chưa publish, 403 nếu đã publish | — |
@@ -85,6 +85,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 54 | Xem doanh thu show của mình, hoặc admin xem doanh thu bất kỳ | ✅ Chỉ tính đơn `PAID`, theo giá đã chốt lúc bán | — |
 | 55 | Xem doanh thu show của người khác | ✅ 404 | — |
 | 164 | Organizer tắt phòng chờ khi khách đang xếp hàng | ✅ (đã sửa 25/12/2026) Đã mở bán thì ai đang chờ được vào chọn ghế ngay ở lượt hỏi kế tiếp. Trước đó họ vẫn chờ tới lượt, còn người mới tới thì vào thẳng | — |
+| 166 | Organizer thêm suất diễn, mất mạng nên không thấy câu trả lời, bấm lại | ✅ (đã sửa 25/12/2026) 409 `SHOW_EXISTS`: một sự kiện không có hai suất cùng địa điểm, cùng giờ. Trước đó ra hai suất giống nhau | — |
 
 ## 5. Admin: venue, duyệt sự kiện, role
 
@@ -182,7 +183,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 122 | Webhook bị mất nhưng SePay có giao dịch | ✅ Đối soát tìm thấy và xác nhận đơn (cần token) | — |
-| 123 | Ngân hàng báo chậm | ✅ Gia hạn 3 lần × 2 phút | — |
+| 123 | Ngân hàng báo chậm | ✅ Gia hạn 3 lần × 2 phút. (đã sửa) Hạn trả tiền mà khách thấy thì không đổi, nên tải lại trang cũng không hiện lại mã QR | — |
 | 124 | Sau 3 lần gia hạn vẫn chưa có tiền | ✅ Đơn `EXPIRED`, nhả ghế | — |
 | 125 | Không có `SEPAY_API_TOKEN` (môi trường dev) | ✅ Chỉ gia hạn rồi cho hết hạn, ghi cảnh báo vào log | — |
 | 126 | Đối soát tìm thấy nhiều giao dịch cho cùng một mã | ✅ Ghi nhận tất cả: giao dịch đầu thanh toán đơn, các giao dịch sau được gắn cờ | — |

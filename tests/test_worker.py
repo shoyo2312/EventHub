@@ -14,7 +14,9 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import func, select, text, update
+import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy import func, literal, select, text, update
 
 from app import worker
 from app.db import SessionLocal, engine
@@ -436,3 +438,19 @@ async def test_seats_waiting_for_their_tickets_raise_no_alarm(
     assert [r.getMessage() for r in caplog.records if r.name == "eventhub.worker"] == [
         "check.sql: 2 sold seats without a ticket. Stop the sale: roadmap D.5"
     ]
+
+
+async def test_wrong_sales_data_is_reported_while_redis_is_down(client, monkeypatch, caplog):
+    """Redis holds none of it, and a sale goes on without Redis."""
+
+    async def down(_):
+        raise RedisConnectionError("Redis is down")
+
+    monkeypatch.setattr(worker.redis_client, "info", down)
+    monkeypatch.setattr(worker, "_reported", {})
+    wrong = select(literal("seats sold twice"), literal(3))
+    monkeypatch.setattr(worker, "CHECKS", wrong)
+    with pytest.raises(RedisConnectionError):  # reported as well, by run_every
+        await worker.measure()
+    assert metric("sales_invariant_violations", check="seats sold twice") == 3
+    assert "check.sql: 3 seats sold twice. Stop the sale: roadmap D.5" in caplog.messages

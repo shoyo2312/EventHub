@@ -127,6 +127,7 @@ const MESSAGES: Record<string, string> = {
   HOLD_NOT_ACTIVE: 'Lượt giữ ghế này không còn hiệu lực.',
   HOLD_EXPIRED: 'Đã hết thời gian giữ ghế. Vui lòng chọn lại.',
   ORDER_ALREADY_EXISTS: 'Lượt giữ ghế này đã có đơn hàng.',
+  SHOW_EXISTS: 'Sự kiện đã có suất diễn này: cùng địa điểm, cùng giờ.',
   SHOW_HAS_SALES: 'Suất diễn này đã có người mua hoặc khách mời, nên không xoá được.',
   SEAT_NOT_BLOCKED: 'Ghế này chưa được khoá, hoặc đã có khách mời.',
   FILE_TOO_LARGE: 'Ảnh phải nhỏ hơn 5 MB.',
