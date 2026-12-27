@@ -227,8 +227,9 @@ async def test_a_new_show_has_a_waiting_room_unless_its_organizer_turns_it_off(c
     _, org_h = await make_user("organizer")
     venue = await make_venue(client, admin_h)
     event_id = (await client.post("/events", json={"title": "X"}, headers=org_h)).json()["id"]
-    body = {"venue_id": venue["id"], "starts_at": in_days(5), "categories": CATEGORIES}
-    for extra, queue in (({}, True), ({"queue_enabled": False}, False)):
+    body = {"venue_id": venue["id"], "categories": CATEGORIES}
+    for day, extra, queue in ((5, {}, True), (6, {"queue_enabled": False}, False)):
+        body["starts_at"] = in_days(day)
         r = await client.post(f"/events/{event_id}/shows", json=body | extra, headers=org_h)
         assert (r.status_code, r.json()["queue_enabled"]) == (201, queue)
 
@@ -303,6 +304,24 @@ async def test_reject_then_edit_goes_back_to_draft(client, make_user):
     # A stale token on a public endpoint is treated as anonymous, not 401.
     r = await client.get(f"/events/{event_id}", headers={"Authorization": "Bearer expired"})
     assert r.status_code == 200
+async def test_the_same_show_is_not_added_twice(client, make_user):
+    """Its answer was lost, so the organizer pressed again. Each seat would be sold twice."""
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, _ = await make_event(client, org_h, venue["id"])
+    show = {"venue_id": venue["id"], "starts_at": in_days(5), "categories": CATEGORIES}
+
+    async def add(**other):
+        return await client.post(f"/events/{event_id}/shows", json=show | other, headers=org_h)
+
+    answers = await asyncio.gather(add(), add())
+    assert sorted(r.status_code for r in answers) == [201, 409]
+    r = await add()
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_EXISTS")
+    elsewhere = await make_venue(client, admin_h, name="Hanoi Opera House")
+    assert (await add(venue_id=elsewhere["id"])).status_code == 201
+    assert (await add(starts_at=in_days(6))).status_code == 201
 
 
 async def test_list_shows_filters_and_paginates(client, make_user, monkeypatch):

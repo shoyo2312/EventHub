@@ -878,6 +878,11 @@ async def create_show(
         raise validation_error(
             "Venue not found.", [{"loc": ["body", "venue_id"], "message": "not found"}]
         )
+    # Most likely this request once more, because its answer was lost. The two would sell each seat
+    # of the venue twice.
+    same = (Show.event_id == event.id, Show.venue_id == body.venue_id)
+    if await session.scalar(select(exists().where(*same, Show.starts_at == body.starts_at))):
+        raise AppError(409, "SHOW_EXISTS", "This event has a show at this venue and time already.")
     names = [c.name for c in body.categories]
     if len(set(names)) != len(names):
         raise validation_error("Category names must be unique.")

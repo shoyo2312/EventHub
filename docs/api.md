@@ -56,6 +56,7 @@ Every error uses the same body:
 | 409 | `ACTIVE_HOLD_EXISTS` | Customer already has a `HELD` or `PAYING` hold for this show |
 | 409 | `HOLD_NOT_ACTIVE` | Hold is not in a state that allows this action, for example cancelling a `PAYING` hold or checking out a `RELEASED` one |
 | 409 | `ORDER_ALREADY_EXISTS` | Hold already has an order created with a different idempotency key |
+| 409 | `SHOW_EXISTS` | Adding a show at the venue and time of another show of the same event |
 | 409 | `SHOW_HAS_SALES` | Show has `PAID`, `PENDING` or `NEEDS_REVIEW` orders, or invited guests, and cannot be deleted |
 | 409 | `SHOW_CANCELLED` | Joining the waiting room, holding seats, checking out, inviting a guest or editing a show an admin cancelled |
 | 409 | `INVALID_STATE` | Transition not allowed by the state machine, for example approving a `DRAFT` event |
@@ -456,7 +457,7 @@ A picture of the stage and its sections, which customers look at before picking 
 
 ### `POST /events/{event_id}/shows` (US-03)
 
-Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category. `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`; a `REJECTED` event goes back to `DRAFT`.
+Creates a show, its ticket categories and one `show_seats` row per seat of the venue. Each section is assigned to one category. `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`; a `REJECTED` event goes back to `DRAFT`. `409 SHOW_EXISTS` if the event has a show at this venue and time already, for example because the same request was sent again after its answer was lost.
 
 ```json
 {
