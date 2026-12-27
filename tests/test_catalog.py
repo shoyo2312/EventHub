@@ -352,6 +352,34 @@ async def test_the_same_show_is_not_added_twice(client, make_user):
     assert (await add(starts_at=in_days(6))).status_code == 201
 
 
+@pytest.mark.parametrize("mover", ["organizer", "admin"])
+async def test_a_show_is_not_moved_onto_another_of_its_event(client, make_user, mover):
+    """The two would sell each seat of that night twice."""
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, shows = await make_event(client, org_h, venue["id"], days=(30, 31, 32))
+    await make_event(client, org_h, venue["id"], days=(33,))  # another event's night
+    await publish(client, event_id, org_h, admin_h)
+    first, second, third = (s["id"] for s in shows)
+    prefix, headers = ("/admin", admin_h) if mover == "admin" else ("", org_h)
+
+    async def move(show_id, starts_at):
+        body = {"starts_at": starts_at}
+        return await client.patch(f"{prefix}/shows/{show_id}", json=body, headers=headers)
+
+    r = await move(second, shows[0]["starts_at"])
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "SHOW_EXISTS")
+    assert (await move(first, shows[0]["starts_at"])).status_code == 200  # where it is already
+    free = in_days(40)
+    answers = await asyncio.gather(move(first, free), move(second, free))
+    assert sorted(r.status_code for r in answers) == [200, 409]
+
+    r = await client.post(f"/admin/shows/{third}/cancel", json={"reason": "x"}, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert (await move(first, shows[2]["starts_at"])).status_code == 200  # it sells nothing now
+
+
 async def test_list_shows_filters_and_paginates(client, make_user, monkeypatch):
     monkeypatch.setattr(settings, "cache_ttl_seconds", 60)  # no page may pass for another
     _, admin_h = await make_user("admin")
