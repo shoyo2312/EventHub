@@ -83,6 +83,28 @@ for (const [what, answer, heading] of [
     await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
   })
 
+test('whoever waits hears that only held seats are left, then that the show is sold out', async ({ page }) => {
+  const [event, { token }] = await Promise.all([
+    newEvent({ title: 'Hết vé khi đang chờ', queue: true }),
+    newCustomer(),
+  ])
+  let polls = 0
+  await page.route('**/api/v1/queue/*', (r) => {
+    polls++
+    const waiting = { status: 'WAITING', position: 9, only_held_left: true, poll_after_ms: 1000 }
+    return r.fulfill({ json: polls < 3 ? waiting : { status: 'SOLD_OUT' } })
+  })
+  await signIn(page, buyPath(event), token)
+  await expect(page.getByText('đều đang có người giữ')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Suất diễn này đã hết vé' })).toBeVisible()
+  await expect(page).toHaveTitle(/^Đã hết vé: /)
+  await page.waitForTimeout(2500)
+  expect(polls).toBe(3) // nothing to wait for, so the page stops asking
+  await page.unroute('**/api/v1/queue/*')
+  await page.getByRole('button', { name: 'Kiểm tra lại' }).click()
+  await expect(page.getByText('Thời gian chọn ghế còn')).toBeVisible()
+})
+
 for (const [what, held, why] of [
   ['ran out', { status: 'EXPIRED' }, 'Đã hết thời gian giữ ghế. Vui lòng chọn lại.'],
   [

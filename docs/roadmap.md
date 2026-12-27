@@ -215,7 +215,7 @@ Số ngày là ước lượng thô cho một người làm toàn thời gian, c
 - [ ] [8.2](#82-nhiều-máy-chạy-app) Nhiều máy chạy app ⚪
 - [ ] [8.3](#83-pgbouncer-và-postgres-riêng) PgBouncer và Postgres riêng ⚪ 🧪
 - [ ] [8.4](#84-redis-dự-phòng) Redis dự phòng ⚪
-- [ ] [8.5](#85-hàng-chờ-chỉnh-được-trong-lúc-bán) Hàng chờ chỉnh được trong lúc bán ⚪
+- [ ] [8.5](#85-hàng-chờ-chỉnh-được-trong-lúc-bán) Hàng chờ chỉnh được trong lúc bán ⚪ · báo hết vé đã xong; còn đổi tốc độ theo từng show và CAPTCHA ở cửa hàng chờ
 - [ ] [8.6](#86-đo-10000-rồi-30000) Đo 10.000 rồi 30.000 ⚪
 
 **Đường ngắn nhất tới lúc bán được vé thật:** 0 → 1 → 2 → các bước 🔴 của 3 → 4 → 5.1, 5.2, 5.3, 5.5 → 6.1, 6.2 → 7. Khoảng 30 ngày làm việc, cộng thời gian chờ. Trong lúc đó, việc ở [7.2](#72-pháp-lý-và-kế-toán) phải chạy song song từ ngày đầu.
@@ -2896,17 +2896,21 @@ Kết luận từ số đo: phần khó không phải là Postgres, vì hàng ch
 
 ### 8.5 Hàng chờ chỉnh được trong lúc bán
 
-**Vì sao (S4).** Tốc độ cho vào nằm trong biến môi trường, đổi là phải khởi động lại. Hết vé thì 20.000 người vẫn ngồi chờ vô ích.
+**Vì sao (S4).** Tốc độ cho vào nằm trong biến môi trường, đổi là phải khởi động lại. Hết vé thì 20.000 người vẫn ngồi chờ vô ích (phần này đã sửa, xem mục 2).
 
 **Cách làm.**
 1. **Tốc độ theo từng show.** `PUT /admin/shows/{id}/queue` `{admit_per_second, paused}` ghi vào khoá Redis `queue:{show}:rate`. Script Lua đọc khoá này, không có thì dùng `QUEUE_ADMIT_PER_SECOND`. Đặt `paused` là tạm dừng cho vào.
-2. **Báo hết vé.** Worker kiểm tra mỗi 5 giây. Mọi ghế đều đã `SOLD` hoặc `BLOCKED` thì đặt `queue:{show}:sold_out`, poll trả `{"status": "SOLD_OUT"}` và frontend ngừng poll. Hết ghế trống nhưng còn ghế đang giữ thì vẫn là `WAITING`, kèm `"only_held_left": true`, vì ghế đó có thể quay lại.
+2. **Báo hết vé. Đã làm ngày 27/12/2026.** Không còn ghế trống và ghế đang giữ thì poll trả `{"status": "SOLD_OUT"}` và trang web ngừng poll. Hết ghế trống nhưng còn ghế đang giữ thì vẫn là `WAITING`, kèm `"only_held_left": true`, vì ghế đó có thể quay lại.
+   - Không cần worker hay khoá Redis như dự tính ban đầu: mỗi process API vốn đọc lại show 2 giây một lần cho mọi lượt poll, nay câu đọc đó hỏi thêm còn ghế không.
+   - Hàng chờ giữ nguyên. Ghế quay lại (admin huỷ đơn, organizer mở ghế đã khoá) thì ai bấm "Kiểm tra lại" vẫn còn chỗ cũ.
+   - Trước giờ mở bán thì không báo, vì organizer có thể khoá hết ghế trong lúc chuẩn bị.
+   - Test: `test_the_waiting_room_says_when_the_show_is_sold_out`, `test_a_show_is_not_sold_out_before_its_sale_opens`.
 3. **CAPTCHA ở cửa hàng chờ** cho show lớn: cột `shows.captcha_required`. `POST /shows/{id}/queue` gọi `verify_captcha(..., action="queue")`. Khác với lúc đăng ký, ở đây Cloudflare không trả lời thì **cho qua** và ghi log: chặn lại sẽ làm đứng cả đợt bán, trong khi email đã xác minh vẫn còn là một lớp chặn.
 4. **Thử tải `open()`:** 30.000 người vào hàng trước giờ mở bán sẽ được trộn trong một lệnh Lua. Đo thời gian Redis đứng.
 
 **Kiểm tra.**
 - [ ] Đổi tốc độ từ 20 lên 50 giữa bài k6: số người được vào mỗi giây đổi theo trong 5 giây, không khởi động lại gì.
-- [ ] Bán hết một show nhỏ: mọi người đang chờ nhận `SOLD_OUT` trong 15 giây.
+- [x] Bán hết một show nhỏ: mọi người đang chờ nhận `SOLD_OUT` ở lượt poll kế tiếp, chậm nhất khoảng 1 phút với người ở xa. Mốc cũ là 15 giây, từ lúc ai cũng poll ít nhất 10 giây một lần; poll dày trở lại chỉ để báo sớm hơn thì tốn gấp bốn lần tải.
 - [ ] `open()` với 30.000 người dưới 200 ms.
 
 **Đạt khi** bạn điều khiển được cả đợt bán từ trang admin, không cần vào máy chủ.

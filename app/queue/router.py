@@ -12,11 +12,12 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import jwt
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import ARRAY, Select, Uuid, any_, literal, select
+from sqlalchemy import ARRAY, Row, Select, Uuid, any_, exists, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +25,7 @@ from app.auth.security import check_verified_customer, token_claims, token_user_
 from app.config import settings
 from app.db import SessionLocal, redis_client
 from app.errors import AppError, invalid_state, not_found, show_cancelled
-from app.models import Event, Show, User
+from app.models import Event, Show, ShowSeat, User
 from app.schemas import LocalDatetime
 
 ADMISSION_MINUTES = 10
@@ -140,8 +141,10 @@ class JoinOut(BaseModel):
 
 
 class StatusOut(BaseModel):
-    status: str  # WAITING, ADMITTED or EXPIRED
+    status: str  # WAITING, ADMITTED, EXPIRED or SOLD_OUT
     position: int | None = None
+    # Every seat left is held by someone who has not paid: some may come back.
+    only_held_left: Literal[True] | None = None
     poll_after_ms: int | None = None
     admission_token: str | None = None
     admission_expires_at: LocalDatetime | None = None
@@ -201,8 +204,14 @@ async def _by_id(session: AsyncSession, query: Select, column, ids: set[uuid.UUI
 _PUBLISHED = select(Show).join(Event).where(Event.status == "PUBLISHED")
 
 
-async def _find_published(session: AsyncSession, show_id: uuid.UUID) -> Show | None:
-    return await session.scalar(_PUBLISHED.where(Show.id == show_id))
+async def _find_published(session: AsyncSession, show_id: uuid.UUID) -> Row | None:
+    """The show, whether any of its seats is free, and whether any is held."""
+    free, held = (
+        exists().where(ShowSeat.show_id == Show.id, ShowSeat.status == status)
+        for status in ("AVAILABLE", "HELD")
+    )
+    result = await session.execute(_PUBLISHED.add_columns(free, held).where(Show.id == show_id))
+    return result.one_or_none()
 
 
 # A join must know the customer and the show as they are now. In a rush each join used to take
@@ -250,14 +259,16 @@ async def _user_and_show(user_id: uuid.UUID, show_id: uuid.UUID) -> tuple[User |
 # none. A show cancelled or unpublished meanwhile keeps answering polls that long;
 # POST /holds reads PostgreSQL and refuses it. If PostgreSQL is too busy to answer, polls
 # keep the old copy: the queue lives in Redis, and only holds need the database.
-_polled: dict[uuid.UUID, tuple[float, Show | None]] = {}
+_polled: dict[uuid.UUID, tuple[float, Row | None]] = {}
 _polled_lock = asyncio.Lock()
 
 
-async def _polled_show(show_id: uuid.UUID) -> Show:
-    if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
-        if hit is not None and _polled_lock.locked():
-            return _open(hit[1])  # being read by another request
+async def _polled_show(show_id: uuid.UUID) -> tuple[Show, bool, bool]:
+    """The show, and whether it has free seats and held ones."""
+    # Not while another request reads it: the old copy will do.
+    if (hit := _polled.get(show_id)) is None or (
+        hit[0] <= time.monotonic() and not _polled_lock.locked()
+    ):
         async with _polled_lock:
             if (hit := _polled.get(show_id)) is None or hit[0] <= time.monotonic():
                 try:
@@ -269,7 +280,8 @@ async def _polled_show(show_id: uuid.UUID) -> Show:
                     log.warning("Show %s could not be read; polls go on with the old copy", show_id)
                     show = hit[1]
                 hit = _polled[show_id] = (time.monotonic() + settings.cache_ttl_seconds, show)
-    return _open(hit[1])
+    show, free, held = hit[1] or (None, False, False)
+    return _open(show), free, held
 
 
 def _open(show: Show | None) -> Show:
@@ -307,7 +319,11 @@ async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user
     claims = _verify(queue_token, "queue")
     if claims is None or claims.get("sub") != str(user_id):
         raise not_found("Queue entry")
-    show = await _polled_show(uuid.UUID(claims["show"]))
+    show, free, held = await _polled_show(uuid.UUID(claims["show"]))
+    on_sale = show.sale_starts_at is None or show.sale_starts_at <= datetime.now(UTC)
+    if on_sale and not free and not held:
+        # The queue is left as it is: if seats come back, everyone still has their place.
+        return StatusOut(status="SOLD_OUT")
     result = await _STATUS(keys=_keys(show.id), args=_args(show, user_id))
     if not result:  # Redis lost the queue, or it expired with the show: join again.
         raise not_found("Queue entry")
@@ -326,7 +342,12 @@ async def queue_status(queue_token: str, user_id: uuid.UUID = Depends(token_user
         position = int(result[0]) - int(result[1])
         # About half the expected wait: often enough to notice the turn, no more.
         wait_ms = position * 500 / settings.queue_admit_per_second
-        return StatusOut(status="WAITING", position=position, poll_after_ms=_clamp_ms(wait_ms))
+        return StatusOut(
+            status="WAITING",
+            position=position,
+            only_held_left=None if free else True,
+            poll_after_ms=_clamp_ms(wait_ms),
+        )
     else:
         admitted = datetime.fromtimestamp(float(result[2]), UTC)
     expires = admitted + timedelta(minutes=ADMISSION_MINUTES)
