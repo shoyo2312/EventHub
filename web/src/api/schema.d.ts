@@ -2550,6 +2550,8 @@ export interface components {
             status: string;
             /** Position */
             position?: number | null;
+            /** Only Held Left */
+            only_held_left?: true | null;
             /** Poll After Ms */
             poll_after_ms?: number | null;
             /** Admission Token */

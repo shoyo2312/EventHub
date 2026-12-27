@@ -186,6 +186,7 @@ As a customer, I want to join a queue when a popular show goes on sale so that I
 - Joining returns a queue number. Joining again returns the same number.
 - Customers who join before on-sale time are put in random order at on-sale time. Later customers are queued in arrival order.
 - Checking queue status returns the position and a `poll_after_ms` value that controls how often the client polls.
+- Once no seat is free or held, everyone waiting is told that the show is sold out, and stops polling. While the only seats left are held by others, they are told that too.
 
 **US-31: Get admitted to buy**
 As a customer, I want to be let in when it is my turn so that I can hold seats.

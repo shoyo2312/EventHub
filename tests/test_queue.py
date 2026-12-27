@@ -18,11 +18,12 @@ from app.catalog import router as catalog_router
 from app.config import settings
 from app.db import SessionLocal, engine, rate_limit, redis_client
 from app.errors import AppError
-from app.models import Show, User
+from app.models import Show, ShowSeat, User
 from app.queue import router as queue_router
 from app.queue.router import _sign, check_admission
 from tests.test_booking import hold, seat_map
 from tests.test_catalog import CATEGORIES, in_days, make_event, make_venue
+from tests.test_payments import checkout, pay
 
 
 async def _set_show(show_id, **values) -> None:
@@ -219,6 +220,60 @@ async def test_used_up_admission_sends_you_to_the_back(client, make_user, queued
     await redis_client.hset(key, str(a_user.id), str(at - 601))
     assert await _status(client, a, ta) == {"status": "EXPIRED"}
     assert (await _join(client, a, queued))["number"] == 3
+
+
+async def test_the_waiting_room_says_when_the_show_is_sold_out(
+    client, make_user, queued, monkeypatch
+):
+    """Thousands went on waiting for a show that had nothing left to sell."""
+
+    async def mark(status, seat_ids) -> None:
+        async with SessionLocal() as session:
+            await session.execute(
+                update(ShowSeat).where(ShowSeat.seat_id.in_(seat_ids)).values(status=status)
+            )
+            await session.commit()
+
+    monkeypatch.setattr(settings, "queue_admit_per_second", 1)
+    (_, a), (_, b) = await make_user(), await make_user()
+    first, second = [(await _join(client, h, queued))["queue_token"] for h in (a, b)]
+    seats = [s["seat_id"] for s in await seat_map(client, queued)]
+    await _rewind_queue(queued, 1)
+    turn = await _status(client, a, first)
+    waiting = await _status(client, b, second)
+    assert (waiting["status"], waiting["position"]) == ("WAITING", 1)
+    assert "only_held_left" not in waiting
+
+    await mark("BLOCKED", seats[1:])
+    buyer = a | {"Admission-Token": turn["admission_token"]}
+    order = await checkout(client, buyer, queued, seats[:1])
+    await _rewind_queue(queued, 0)
+    held = await _status(client, b, second)  # not paid yet, so the seat may come back
+    assert (held["status"], held["only_held_left"]) == ("WAITING", True)
+
+    await pay(client, order)
+    assert await _status(client, b, second) == {"status": "SOLD_OUT"}
+    assert await _status(client, a, first) == {"status": "SOLD_OUT"}
+
+    await mark("AVAILABLE", seats[1:])  # the organizer had kept some back
+    await _rewind_queue(queued, 0)
+    again = await _status(client, b, second)
+    assert (again["status"], again["position"]) == ("WAITING", 1)  # their place is still theirs
+
+
+async def test_a_show_is_not_sold_out_before_its_sale_opens(client, make_user, queued, published):
+    """Organizers block the seats while they prepare, and open them in time for the sale."""
+    async with SessionLocal() as session:
+        await session.execute(update(ShowSeat).values(status="BLOCKED"))
+        await session.commit()
+    venue = await make_venue(client, published["admin"], name="Another venue")
+    await make_event(client, published["organizer"], venue["id"])  # its free seats do not count
+    await _set_show(queued, sale_starts_at=datetime.now(UTC) + timedelta(hours=1))
+    _, h = await make_user()
+    token = (await _join(client, h, queued))["queue_token"]
+    assert (await _status(client, h, token))["status"] == "WAITING"
+    await _set_show(queued, sale_starts_at=datetime.now(UTC))
+    assert (await _status(client, h, token))["status"] == "SOLD_OUT"
 
 
 async def test_hold_requests_are_rate_limited_per_user(client, make_user):
