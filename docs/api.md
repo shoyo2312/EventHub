@@ -476,11 +476,11 @@ Every section of the venue must be assigned to exactly one category, and `starts
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has a `PAID`, `PENDING` or `NEEDS_REVIEW` order or an invited guest, or `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`. Deleting a show of a `REJECTED` event moves the event back to `DRAFT`.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). Changing `starts_at` of a show with a `PAID`, `PENDING` or `NEEDS_REVIEW` order, or an invited guest, is `409 INVALID_STATE`: only an admin moves it, so they are told (#49). Changing `sale_starts_at` once the show is on sale (its event is `PUBLISHED` and the time is past or `null`) is `409 INVALID_STATE`: the waiting room has opened, and would keep letting customers in to holds refused until the new time. `409 SHOW_CANCELLED` for any change to a cancelled show. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has a `PAID`, `PENDING` or `NEEDS_REVIEW` order or an invited guest, or `409 INVALID_STATE` unless the event is `DRAFT` or `REJECTED`. Changing or deleting a show of a `REJECTED` event moves the event back to `DRAFT`.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
-Updates `name` or `price`. The price can change only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`: after that an admin changes it. Tickets already sold keep the price they were bought at.
+Updates `name` or `price`. The price can change only while the event is `DRAFT` or `REJECTED`, otherwise `409 INVALID_STATE`: after that an admin changes it. Tickets already sold keep the price they were bought at. Changing a category of a `REJECTED` event moves the event back to `DRAFT`.
 
 ### `GET /shows/{show_id}/revenue` (US-08)
 

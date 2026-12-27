@@ -166,7 +166,7 @@ stateDiagram-v2
 | `DRAFT` | `PENDING_REVIEW` | Organizer submits | US-04 |
 | `PENDING_REVIEW` | `PUBLISHED` | Admin approves | US-04 |
 | `PENDING_REVIEW` | `REJECTED` | Admin rejects with a reason | US-04 |
-| `REJECTED` | `DRAFT` | Organizer edits the event | US-04 |
+| `REJECTED` | `DRAFT` | Organizer edits the event or its shows | US-04 |
 
 Only `PUBLISHED` events are visible to customers. A show with any `PAID` order or invited guest cannot be deleted (409 `SHOW_HAS_SALES`). Only an admin can cancel it (3.12).
 

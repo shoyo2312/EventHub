@@ -62,7 +62,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 33 | Tạo sự kiện | ✅ Trạng thái `DRAFT` | — |
-| 34 | Sửa sự kiện `DRAFT` hoặc `REJECTED` | ✅ Sửa sự kiện `REJECTED` sẽ đưa nó về `DRAFT` | — |
+| 34 | Sửa sự kiện `DRAFT` hoặc `REJECTED` | ✅ Sửa sự kiện `REJECTED` sẽ đưa nó về `DRAFT`. (đã sửa) Chỉ sửa suất diễn hay hạng vé cũng vậy | — |
 | 35 | Sửa sự kiện `PENDING_REVIEW` hoặc `PUBLISHED` | ✅ 409 `INVALID_STATE` | — |
 | 36 | Sự kiện đã publish bị gõ sai tiêu đề | ✅ Admin sửa tiêu đề và mô tả bằng `PATCH /admin/events/{id}`, nhật ký giữ cả bản cũ và mới. Không phải duyệt lại | — |
 | 37 | Sửa hoặc xem sự kiện của organizer khác | ✅ 404 nếu sự kiện chưa publish, 403 nếu đã publish | — |

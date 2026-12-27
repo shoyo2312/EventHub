@@ -936,6 +936,7 @@ async def update_show(
     session: AsyncSession = Depends(get_session),
 ) -> ShowOut:
     show = await _owned_show(session, show_id, user, lock=True)
+    event = await session.get(Event, show.event_id)
     # Waits for a payment or a cancellation being recorded, and then sees it.
     await session.refresh(show, with_for_update=True)
     if show.cancelled_at is not None:
@@ -953,10 +954,12 @@ async def update_show(
         # Once on sale, the waiting room has opened: moving the time on would keep letting
         # customers in, to holds refused until then.
         opened = show.sale_starts_at is None or show.sale_starts_at <= datetime.now(UTC)
-        if opened and (await session.get(Event, show.event_id)).status == "PUBLISHED":
+        if opened and event.status == "PUBLISHED":
             raise invalid_state("This show is already on sale: its sale start can no longer move.")
         show.sale_starts_at = body.sale_starts_at
     _sale_before_show(show)
+    if event.status == "REJECTED":
+        event.status = "DRAFT"  # changing a show of a REJECTED event is an edit (US-04)
     await session.commit()
     await session.refresh(show)
     [out] = await _shows_out(session, Show.id == show.id)
@@ -1001,6 +1004,8 @@ async def update_category(
     event = await session.get(Event, show.event_id)
     if body.price not in (None, category.price) and event.status not in EDITABLE:  # #50
         raise invalid_state("Only an admin can change a price once the event is submitted.")
+    if event.status == "REJECTED":
+        event.status = "DRAFT"  # an edit, as in update_show
     return await save_category(session, category, body)
 
 

@@ -124,8 +124,9 @@ test('a rejected event says why, is corrected, and goes back for review', async 
   await page.getByLabel('Giá (đồng)').first().fill('3000000')
   await page.getByRole('button', { name: 'Lưu', exact: true }).first().click()
   await expect(page.getByRole('button', { name: 'Đã lưu' })).toBeVisible()
-  await page.goto(`/organizer/events/${event.id}`)
+  await page.getByRole('link', { name: `← ${event.title}` }).click()
   await expect(page.getByText('VIP 3.000.000')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Gửi duyệt' })).toBeEnabled() // that was a correction
 
   await page.getByLabel('Mô tả').fill('Một đêm diễn dài hai giờ, có khách mời.')
   await page.getByRole('button', { name: 'Lưu nội dung' }).click()
@@ -159,6 +160,7 @@ test('a show is deleted only after a second click', async ({ page, context }) =>
   await expect(page.getByRole('link', { name: 'Quản lý' })).toHaveCount(1)
   expect(await shows()).toBe(1)
   await expect(page.locator('[data-lost]')).toHaveCount(0) // not even for a moment
+  await expect(page.getByRole('button', { name: 'Gửi duyệt' })).toBeEnabled()
 })
 
 test('a show whose answer was lost is not added twice', async ({ page }) => {
