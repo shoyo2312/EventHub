@@ -21,7 +21,7 @@ from typing import NamedTuple
 import httpx
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text, tuple_, update
+from sqlalchemy import exists, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -170,7 +170,11 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
         await session.refresh(order)
     payment = None
     if order.status == "PENDING":
-        expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
+        # Without the extensions: they are for money on its way, not a new chance to pay.
+        extended = Hold.extensions * timedelta(minutes=EXTEND_MINUTES)
+        expires_at = await session.scalar(
+            select(Hold.expires_at - extended).where(Hold.id == order.hold_id)
+        )
         account = settings.bank_account_number
         due = order.total - received  # after a partial transfer, only the rest is asked for
         payment = PaymentOut(
@@ -771,10 +775,12 @@ async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
 async def _extend_or_release(session: AsyncSession, order_id: uuid.UUID, hold_id: uuid.UUID):
     """An overdue order still unpaid once its transfers are recorded gets two more minutes, up
     to MAX_EXTENSIONS times; then its seats go back on sale. A paid order is left alone: its
-    hold is no longer PAYING and the order no longer PENDING."""
+    hold is no longer PAYING and the order no longer PENDING. So is one that another worker has
+    given more time meanwhile."""
+    overdue = (Hold.id == hold_id, Hold.expires_at <= func.now())
     extended = await session.scalar(
         update(Hold)
-        .where(Hold.id == hold_id, Hold.status == "PAYING", Hold.extensions < MAX_EXTENSIONS)
+        .where(*overdue, Hold.status == "PAYING", Hold.extensions < MAX_EXTENSIONS)
         .values(
             expires_at=Hold.expires_at + timedelta(minutes=EXTEND_MINUTES),
             extensions=Hold.extensions + 1,
@@ -785,7 +791,7 @@ async def _extend_or_release(session: AsyncSession, order_id: uuid.UUID, hold_id
         return
     order = await session.scalar(
         select(Order)
-        .where(Order.id == order_id, Order.status == "PENDING")
+        .where(Order.id == order_id, Order.status == "PENDING", exists().where(*overdue))
         .with_for_update(key_share=True)
     )
     if order is not None:

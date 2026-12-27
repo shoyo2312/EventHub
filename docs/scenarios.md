@@ -183,7 +183,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 122 | Webhook bị mất nhưng SePay có giao dịch | ✅ Đối soát tìm thấy và xác nhận đơn (cần token) | — |
-| 123 | Ngân hàng báo chậm | ✅ Gia hạn 3 lần × 2 phút | — |
+| 123 | Ngân hàng báo chậm | ✅ Gia hạn 3 lần × 2 phút. (đã sửa) Hạn trả tiền mà khách thấy thì không đổi, nên tải lại trang cũng không hiện lại mã QR | — |
 | 124 | Sau 3 lần gia hạn vẫn chưa có tiền | ✅ Đơn `EXPIRED`, nhả ghế | — |
 | 125 | Không có `SEPAY_API_TOKEN` (môi trường dev) | ✅ Chỉ gia hạn rồi cho hết hạn, ghi cảnh báo vào log | — |
 | 126 | Đối soát tìm thấy nhiều giao dịch cho cùng một mã | ✅ Ghi nhận tất cả: giao dịch đầu thanh toán đơn, các giao dịch sau được gắn cờ | — |

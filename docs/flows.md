@@ -272,7 +272,7 @@ sequenceDiagram
             alt Paid by a transfer above
                 J->>DB: Nothing: the hold is no longer PAYING
             else Unpaid, fewer than 3 extensions
-                J->>DB: Deadline plus 2 minutes WHERE status = PAYING AND extensions < 3
+                J->>DB: Deadline plus 2 minutes WHERE status = PAYING AND deadline passed AND extensions < 3
             else Unpaid after 3 extensions
                 J->>DB: Hold EXPIRED, order EXPIRED (NEEDS_REVIEW if part was paid), seats AVAILABLE
             end
@@ -280,7 +280,7 @@ sequenceDiagram
     end
 ```
 
-The job never keeps a transaction or a row lock open while it waits for SePay. Holding a lock during an external call would block the webhook for the same order until SePay answered. Instead, every write in the `alt` block is a conditional `UPDATE ... WHERE status = 'PAYING'`. If the webhook confirmed the order in the meantime, the update changes 0 rows and the job moves on.
+The job never keeps a transaction or a row lock open while it waits for SePay. Holding a lock during an external call would block the webhook for the same order until SePay answered. Instead, every write in the `alt` block is a conditional `UPDATE ... WHERE status = 'PAYING'`. If the webhook confirmed the order in the meantime, the update changes 0 rows and the job moves on. The same goes for an order that a second worker has just given more time: its deadline is no longer past.
 
 The job reads SePay's v2 transactions API (`GET {SEPAY_API_URL}/transactions`), 100 transfers a page, until `meta.pagination.has_more` is `false`, pausing 0.4 seconds after each because v2 allows 3 requests a second. It applies only incoming money into `BANK_ACCOUNT_NUMBER`, either as `account_number` or as the virtual account `va`, the same rule as the webhook. Money into another account is stored for an admin if it names an order, and ignored otherwise. A row it cannot read is logged and skipped. Each page is recorded before the next one is asked for, so a failure on the way does not lose what came before it. Transfers already applied to an order are skipped with one query a page. Each remaining transfer, and then each order, is handled in its own transaction, so one that fails is logged and the others carry on.
 

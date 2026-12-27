@@ -157,10 +157,7 @@ function Payment(props: {
 }) {
   const { payment: p, received, cancel } = props
   const canvas = useRef<HTMLCanvasElement>(null)
-  // The first deadline this page saw. The server moves its own a few times, two minutes each, in
-  // case money is on its way: that is for people who have paid, not a new chance to pay.
-  const [deadline] = useState(p.expires_at)
-  if (Date.parse(deadline) <= useNow())
+  if (Date.parse(p.expires_at) <= useNow())
     return (
       <section className="space-y-4" aria-label="Thanh toán">
         <Notice tone="warn">
@@ -182,7 +179,7 @@ function Payment(props: {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">Chuyển khoản để nhận vé</h2>
         <p>
-          Còn <Countdown until={deadline} />
+          Còn <Countdown until={p.expires_at} />
         </p>
       </div>
       {received > 0 && (
