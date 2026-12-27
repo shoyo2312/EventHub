@@ -78,6 +78,7 @@ test('a show is repriced, moved, then cancelled, and its money goes back', async
   await expect(page.getByRole('heading', { name: /^19:30/ })).toBeVisible()
   await expect(page.getByText('Giá sau: 3.000.000 ₫')).toBeVisible()
   await expect(page.getByText('Giờ diễn sau: 19:30, Thứ Bảy, 20/11/2027')).toBeVisible()
+  await expect(page.getByText('Lượt quét đã xoá: 0')).toBeVisible()
 
   await page.getByRole('button', { name: 'Huỷ suất diễn' }).click()
   await write(page, 'Lý do huỷ', 'Ca sĩ ốm')

@@ -122,6 +122,7 @@ const WORDS: Record<string, string> = {
   short: 'Còn thiếu',
   orders_to_refund: 'Đơn phải hoàn tiền',
   orders_expired: 'Đơn hết hạn',
+  scans_cleared: 'Lượt quét đã xoá',
   order_id: 'Đơn',
 }
 const NAMES: Record<string, string> = { ...ROLES, ...GENRES }
