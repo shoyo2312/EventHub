@@ -2200,16 +2200,16 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 | 🔴 | Dữ liệu bán vé sai | `sales_invariant_violations > 0`, trừ dòng `outbox events given up on` (đã có cảnh báo email tồn đọng). Không cần Grafana: worker ghi `log.error` khi một dòng tăng lên, và Sentry báo như một lỗi mới | [D.5](#d5-dữ-liệu-bán-vé-sai). **Dừng bán** |
 | 🟡 | Nhiều lỗi 5xx | Trên 1% trong 5 phút | [D.1](#d1-api-không-trả-lời) |
 | 🟡 | Chậm | p95 của `POST /holds` trên 1 giây trong 5 phút | [D.3](#d3-hệ-thống-chậm-trong-lúc-bán) |
-| 🟡 | Email tồn đọng | `outbox_pending > 200` trong 10 phút, hoặc `outbox_failed` tăng | [D.4](#d4-khách-không-nhận-được-email) |
+| 🟡 | Email tồn đọng | Có vé chưa phát hoặc email chưa gửi quá 1 giờ, trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.4](#d4-khách-không-nhận-được-email) |
 | 🟡 | Webhook của SePay không tới | Ba giao dịch gần nhất trong 24 giờ đều do đối soát tìm thấy, không cái nào do webhook báo (#99), trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.7](#d7-webhook-sepay-bị-từ-chối) |
-| 🟡 | Đơn chờ xử lý | `orders_flagged + payments_flagged > 0` quá 24 giờ | Mở trang admin |
+| 🟡 | Đơn chờ xử lý | Có đơn hoặc giao dịch chờ admin quá 24 giờ. Worker báo qua Sentry, không cần Grafana | Mở trang admin |
 | 🟡 | Sắp hết đĩa | Còn dưới 20% trong 10 phút. Worker báo qua Sentry, không cần Grafana | Dọn image cũ, tăng đĩa. Hết đĩa thì Postgres dừng |
 | 🟡 | Redis sắp đầy | Trên 70% `maxmemory` trong 10 phút. Worker báo qua Sentry, không cần Grafana | [D.8](#d8-redis-hỏng-hoặc-đầy) |
 | 🟡 | WAL không tới được kho sao lưu | Trong 10 phút. Worker báo qua Sentry, không cần Grafana | Chạy `pgbackrest check`, xem lại token R2. WAL nằm lại trên đĩa của máy chủ cho tới khi đầy |
 | 🟡 | Trang web không mở được | Trong 10 phút. Kiểm tra từ ngoài chỉ hỏi API, nên worker hỏi trang chủ qua nginx và báo qua Sentry | [D.11](#d11-trang-web-không-mở-được) |
 | 🟡 | Sao lưu cũ | Bản gần nhất quá 26 giờ, hoặc chưa có bản nào. Worker báo qua Sentry, không cần Grafana | Chạy lại lệnh sao lưu ở [4.8](#48-sao-lưu-và-khôi-phục) và đọc lỗi |
 
-**Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, và chỉ báo một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
+**Đã làm ngày 24/12/2026: ba thứ đầy lên hoặc ngừng lại mà không ai thấy** (đĩa, Redis, WAL tới kho sao lưu). `measure()` trong worker đo mỗi phút, từ trong container và bằng quyền sẵn có của app. Đúng mười lần liền thì mới báo, rồi mỗi ngày báo lại một lần cho tới khi hết. Mỗi cảnh báo của worker là một issue riêng trên Sentry, nên cảnh báo cũ chưa đóng không làm mất email của cảnh báo mới.
 
 **Đã làm ngày 25/12/2026: trang web không mở được.** Lượt deploy đầu tiên có trang web chạy bằng `deploy.sh` của bản trước, nên không bật `web_a` và `web_b`: mọi trang trả 503 trong khoảng một phút, API vẫn chạy và không cảnh báo nào kêu. Nay worker hỏi `http://nginx/` mỗi phút.
 
@@ -2220,6 +2220,12 @@ Khi thử, để worker dừng ít nhất 12 phút. Sentry gom email vài phút 
 - Phân biệt được nhờ `payload` đã lưu: webhook có `transferAmount`, danh sách có `amount_in`. Không cần migration.
 - Giới hạn: ngày nào có dưới ba giao dịch thì không báo. Test: `test_messages_of_sepay_that_do_not_arrive_are_noticed`.
 - Trên staging cùng ngày: worker khởi động lúc 09:24:46, log báo đúng một lần lúc 09:33:50, và cảnh báo tắt ngay khi có một webhook mới. Email Sentry của nó chưa xem.
+
+**Đã làm ngày 27/12/2026: tiền chờ xử lý và email tồn đọng.** Trước đó hai việc này chỉ là số liệu cho Grafana, mà Grafana chưa có.
+- Tiền: có đơn `NEEDS_REVIEW` hoặc `NEEDS_REFUND`, hoặc giao dịch `UNMATCHED`, `DUPLICATE_PAYMENT` hoặc `OVERPAID` chưa đóng, chờ quá 24 giờ.
+- Email và vé: tính theo thời gian chờ, không theo số lượng. Điều kiện cũ, hơn 200 email chờ trong 10 phút, sẽ kêu ở mọi đợt bán lớn: Resend nhận 10 email mỗi giây, nên 10.000 đơn cần khoảng 17 phút. Worker bỏ cuộc sau khoảng 4 giờ, nên mọi email bị bỏ đều đã được báo trước đó.
+- Mọi cảnh báo loại này nay nhắc lại mỗi ngày cho tới khi hết. Nếu chỉ báo một lần thì một khoản hoàn tiền bị quên sẽ che mọi khoản tới sau.
+- Test: `test_money_and_emails_that_wait_too_long_are_noticed`.
 
 **Đã làm ngày 21/12/2026: cảnh báo dữ liệu bán vé sai.**
 - `measure()` trong worker chạy `check.sql` mỗi phút. Khi một dòng lớn hơn lần đo trước, nó ghi `check.sql: <số> <vấn đề>. Stop the sale: roadmap D.5`. Vấn đề còn đó thì không ghi lại mỗi phút: 1.440 lần một ngày sẽ dùng hết hạn mức 5.000 lỗi mỗi tháng của Sentry trong vài ngày, và các lỗi khác không tới được nữa. Worker khởi động lại thì ghi lại một lần. Phần đọc Redis chạy sau cùng, nên Redis sập vẫn có cảnh báo này.
