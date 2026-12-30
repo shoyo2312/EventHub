@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-slim-trixie AS build
+FROM python:3.15-slim-trixie AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /srv
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 # The app never runs pip, and the old urllib3, msgpack and setuptools it vendors fail image scans.
 RUN python -m pip uninstall -y -q --root-user-action=ignore pip && useradd --system --uid 10001 app
 WORKDIR /srv
