@@ -34,7 +34,7 @@ services:
   # Posters (S3 API). Production uses Cloudflare R2 instead. The official minio/minio image is
   # no longer published; Chainguard still builds one.
   minio:
-    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    image: cgr.dev/chainguard/minio@sha256:b0fc52c15a40ea904b64ee10dbc6a4c2031c7244b3b73c9c4147f05ae712e6f5
     command: [server, /data, --console-address, ":9001"]
     environment:
       MINIO_ROOT_USER: eventhub
