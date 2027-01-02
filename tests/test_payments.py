@@ -20,7 +20,7 @@ from sqlalchemy import func, select, update
 from app import worker
 from app.db import SessionLocal, redis_client
 from app.mailer import when
-from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket
+from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -1578,13 +1578,10 @@ async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
     assert action["action"] == "reschedule_show"
 
 
-@pytest.mark.parametrize("cancelled", ["show", "order"])
-async def test_a_late_email_does_not_say_that_a_cancelled_ticket_still_works(
-    client, make_user, published, monkeypatch, cancelled
-):
-    """An admin moves a show while emails wait, then cancels it, or one order for it."""
-    sent = capture_emails(monkeypatch)
-    show, org_h, admin_h = published["show_id"], published["organizer"], published["admin"]
+async def buyer_and_guest(client, make_user, published) -> tuple[User, dict, str]:
+    """Two people with a ticket, and the emails about it sent: one bought it (the user and their
+    order), one is invited (their address)."""
+    show, org_h = published["show_id"], published["organizer"]
     seats = [s["seat_id"] for s in (await seat_map(client, show))[:2]]
     buyer, h = await make_user()
     order = await checkout(client, h, show, seats[:1])
@@ -1593,6 +1590,17 @@ async def test_a_late_email_does_not_say_that_a_cancelled_ticket_still_works(
     guest = {"seat_id": seats[1], "email": "guest@example.com", "full_name": "Khách"}
     assert (await client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)).is_success
     await ticketing.process_outbox()
+    return buyer, order, guest["email"]
+
+
+@pytest.mark.parametrize("cancelled", ["show", "order"])
+async def test_a_late_email_does_not_say_that_a_cancelled_ticket_still_works(
+    client, make_user, published, monkeypatch, cancelled
+):
+    """An admin moves a show while emails wait, then cancels it, or one order for it."""
+    sent = capture_emails(monkeypatch)
+    buyer, order, guest = await buyer_and_guest(client, make_user, published)
+    show, admin_h = published["show_id"], published["admin"]
     sent.clear()
 
     later = {"starts_at": in_days(45)}
@@ -1603,7 +1611,7 @@ async def test_a_late_email_does_not_say_that_a_cancelled_ticket_still_works(
     await ticketing.process_outbox()
 
     still_works = [to for to, mail, *_ in sent if "vẫn dùng được" in mail.text]
-    assert still_works == ([] if cancelled == "show" else [guest["email"]])
+    assert still_works == ([] if cancelled == "show" else [guest])
     subjects = [mail.subject for to, mail, *_ in sent if to == buyer.email]
     assert [s.split(":")[0] for s in subjects] == ["Tiền cần hoàn lại"]
 
@@ -1613,11 +1621,8 @@ async def test_each_email_about_a_show_moved_twice_has_its_own_time(
 ):
     """Both wait, and both used to say the time the show had once they were sent."""
     sent = capture_emails(monkeypatch)
+    buyer, _, guest = await buyer_and_guest(client, make_user, published)
     show = published["show_id"]
-    _, h = await make_user()
-    seat = (await seat_map(client, show))[0]["seat_id"]
-    await pay(client, await checkout(client, h, show, [seat]))
-    await ticketing.process_outbox()
     sent.clear()
 
     times = [in_days(45), in_days(46)]
@@ -1627,10 +1632,11 @@ async def test_each_email_about_a_show_moved_twice_has_its_own_time(
         assert r.status_code == 200, r.text
     await ticketing.process_outbox()
     first, second = [when(datetime.fromisoformat(t)) for t in times]
-    told = [mail.text for _, mail, *_ in sent]
-    assert len(told) == 2
-    assert f" sang {first}." in told[0], told[0]
-    assert f" từ {first} sang {second}." in told[1], told[1]
+    for email in (buyer.email, guest):
+        told = [mail.text for to, mail, *_ in sent if to == email]
+        assert len(told) == 2
+        assert f" sang {first}." in told[0], told[0]
+        assert f" từ {first} sang {second}." in told[1], told[1]
 
 
 @pytest.mark.parametrize("status", ["PENDING", "NEEDS_REVIEW"])  # the second came short
