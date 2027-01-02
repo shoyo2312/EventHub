@@ -586,6 +586,45 @@ async def test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_
     assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PAID"
 
 
+async def test_transfers_that_name_no_order_are_told_apart_by_their_text(
+    client, make_user, published, monkeypatch, caplog
+):
+    """A bank gave them one reference, as above, and no customer wrote an order's code. The second
+    one was taken for a repeat of the first: not stored, not logged, its money seen by nobody."""
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    amount, texts = order["total"], ["Hà mua vé", "Hồ mua vé", "Lan mua vé"]
+
+    async def flagged() -> list[dict]:
+        return (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+
+    for transaction_id, sent in [(9_001, texts[0]), (9_002, texts[1])] * 2:  # each delivered twice
+        await webhook(client, amount, sent, transaction_id, reference_code="FT77")
+    kept = await flagged()
+    assert [(p["transfer_content"], p["outcome"]) for p in kept] == [
+        (texts[0], "UNMATCHED"),
+        (texts[1], "UNMATCHED"),
+    ]
+    body = {"order_id": order["id"], "note": "the customer sent a receipt"}
+    r = await client.post(f"/admin/payments/{kept[0]['id']}/apply", json=body, headers=admin_h)
+    assert r.json()["outcome"] == "CONFIRMED"
+
+    # The API has all three, under other IDs and spaced otherwise. The third one's webhook is lost.
+    in_api = [sepay(f"api-{s}", amount, s.replace(" ", "  "), "FT77") for s in texts]
+
+    async def found(since):
+        yield in_api
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert [p["transfer_content"].split() for p in await flagged()] == [
+        s.split() for s in texts[1:]
+    ]
+    assert ["Same amount and bank reference" in e for e in errors(caplog)] == [True, True]
+
+
 async def test_a_transfer_an_admin_applied_is_not_kept_again_when_it_is_seen_again(
     client, make_user, published, monkeypatch, caplog
 ):

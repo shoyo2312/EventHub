@@ -238,7 +238,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `id` | `uuid` | PK | |
 | `provider` | `text` | NOT NULL, default `'sepay'` | |
 | `provider_transaction_id` | `text` | NOT NULL | SePay's transaction ID |
-| `bank_reference` | `text` | NULL | The bank's code for the transfer (`referenceCode` in the webhook, `reference_number` in the API). A bank that sends none gets the transfer's time and content instead. If a transfer for another order has the same code and amount, the payment reference is added in brackets. NULL only on rows stored before the column existed |
+| `bank_reference` | `text` | NULL | The bank's code for the transfer (`referenceCode` in the webhook, `reference_number` in the API). A bank that sends none gets the transfer's time and content instead. If a transfer for another order or with other text has the same code and amount, the payment reference is added in brackets, or the text's letters and digits when it names no order. NULL only on rows stored before the column existed |
 | `order_id` | `uuid` | NULL, FK → `orders` | NULL while the payment is `UNMATCHED` (US-22) |
 | `amount` | `bigint` | NOT NULL | VND actually transferred |
 | `transfer_content` | `text` | NOT NULL | Raw transfer content, used to find the payment reference |
@@ -246,11 +246,11 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `outcome` | `text` | NULL, CHECK in (`CONFIRMED`, `LATE_CONFIRMED`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `UNMATCHED`, `DUPLICATE_PAYMENT`, `UNDERPAID`, `OVERPAID`) | Set in the same transaction that processes it |
 | `received_at` | `timestamptz` | NOT NULL | |
 | `resolved_at` | `timestamptz` | NULL | Set by an admin when a flagged payment is refunded or closed |
-| `resolution_note` | `text` | NULL | Why a payment that names an order is `UNMATCHED`, until an admin applies it and leaves a note instead. The closing note is added on a new line |
+| `resolution_note` | `text` | NULL | Why a payment that names an order, or has another one's bank reference, is `UNMATCHED`, until an admin applies it and leaves a note instead. The closing note is added on a new line |
 
 UNIQUE (`provider`, `provider_transaction_id`), and a partial unique index `uq_payment_events_bank_reference` on (`provider`, `bank_reference`, `amount`) WHERE `bank_reference IS NOT NULL`. A duplicate webhook for the same transaction fails the first (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21). The second catches one transfer that reached us through both the webhook and the transactions API, because SePay is not documented to give it the same ID in both.
 
-`UNMATCHED` marks a payment for an admin to look at, because its reference matches no order, because it went into another account than `BANK_ACCOUNT_NUMBER`, or because it has the bank reference and amount of a transfer for another order. The last two name an order and are logged as errors. A payment kept because of its account is applied after all if it is later reported for `BANK_ACCOUNT_NUMBER`, which happens once a wrong setting is corrected.
+`UNMATCHED` marks a payment for an admin to look at, because its reference matches no order, because it went into another account than `BANK_ACCOUNT_NUMBER`, or because it has the bank reference and amount of a transfer for another order or with other text. The last two are logged as errors. Money into another account that names no order is not stored. A payment kept because of its account is applied after all if it is later reported for `BANK_ACCOUNT_NUMBER`, which happens once a wrong setting is corrected.
 
 `DUPLICATE_PAYMENT` is a different case: a separate transfer for an order that is neither `PENDING` nor `EXPIRED`: already paid, for example by a customer who pays twice, or already flagged, refunded or closed. The order keeps its status, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` put no order in `NEEDS_REFUND`, so admins resolve them on this table. An admin who identifies the order of an `UNMATCHED` payment applies it instead: `order_id` is set and the payment goes through `confirm_payment`, which replaces its `outcome`.
 

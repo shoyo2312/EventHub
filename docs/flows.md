@@ -143,7 +143,7 @@ The hold and the order always change together, in the same transaction:
 
 Two kinds of transfer change no order and are flagged in `payment_events` for an admin instead:
 
-- **Unmatched:** the payment reference matches no order, the money went into another account than `BANK_ACCOUNT_NUMBER`, or the transfer has the bank reference and amount of one for another order.
+- **Unmatched:** the payment reference matches no order, the money went into another account than `BANK_ACCOUNT_NUMBER`, or the transfer has the bank reference and amount of one for another order or with other text.
 - **Duplicate payment:** a separate transfer for an order that is neither `PENDING` nor `EXPIRED`: already paid, for example by a customer who pays twice, or already flagged, refunded or closed. The order keeps its status. The extra money is refunded manually.
 
 ---

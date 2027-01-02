@@ -381,7 +381,7 @@ async def test_one_transfer_seen_by_webhook_and_api_counts_once(client, make_use
 
 Ở chế độ Test, trên staging (21/12/2026): webhook và API v2 cho cùng một lần chuyển hai mã giao dịch khác nhau, một số và một UUID, nhưng cùng mã tham chiếu. Staging chỉ ghi một dòng cho lần chuyển đó. Chế độ Test không qua ngân hàng thật, nên bước 7.1 vẫn cần.
 
-**21/12/2026, sửa lại 23/12/2026:** nếu ngân hàng dùng lại một mã tham chiếu cho hai lần chuyển cùng số tiền, lần sau trông như bản lặp. Chưa biết có ngân hàng nào làm vậy không ([7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) sẽ cho biết). Trước đó lần sau bị bỏ. Nay nếu nó mang mã của một đơn khác thì nó được lưu thành `UNMATCHED`, dù đến qua webhook hay chỉ qua đối soát, kèm một log mức `ERROR`, tức có trên Sentry, và admin gắn vào đơn được (`test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_an_admin`). Cùng một lần chuyển, thấy qua webhook rồi qua API với ID khác, thì cùng đơn nên vẫn chỉ tính một lần. Còn một trường hợp chưa phát hiện được: hai lần chuyển cùng không có mã đơn nào.
+**21/12/2026, sửa lại 23/12/2026:** nếu ngân hàng dùng lại một mã tham chiếu cho hai lần chuyển cùng số tiền, lần sau trông như bản lặp. Chưa biết có ngân hàng nào làm vậy không ([7.1](#71-kiểm-chứng-sepay-bằng-tiền-thật) sẽ cho biết). Trước đó lần sau bị bỏ. Nay nếu nó mang mã của một đơn khác thì nó được lưu thành `UNMATCHED`, dù đến qua webhook hay chỉ qua đối soát, kèm một log mức `ERROR`, tức có trên Sentry, và admin gắn vào đơn được (`test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_an_admin`). Cùng một lần chuyển, thấy qua webhook rồi qua API với ID khác, thì cùng đơn nên vẫn chỉ tính một lần. (đã sửa 02/01/2027) Hai lần chuyển cùng không có mã đơn nào thì so nội dung: khác nội dung thì lần sau cũng được lưu như vậy (`test_transfers_that_name_no_order_are_told_apart_by_their_text`). Còn một trường hợp chưa phát hiện được: nội dung cũng giống hệt nhau.
 
 ### 1.2 Đối soát qua API v2, không bỏ sót, không kẹt
 
@@ -2661,6 +2661,7 @@ curl -s -H "Authorization: Bearer $SEPAY_API_TOKEN" \
 | --- | --- |
 | `bank_reference` trùng `reference_number` ở mọi giao dịch | Giả định đúng. Ghi vào `scenarios.md` #129 |
 | Có giao dịch không có mã tham chiếu, nhưng thời gian và nội dung giống nhau | Phương án dự phòng trong `_bank_reference` đang hoạt động. Ghi lại ngân hàng nào |
+| Mã giống nhau nhưng nội dung khác nhau, không kể khoảng trắng và dấu câu | Giao dịch không có mã đơn sẽ hiện hai lần cho admin, vì `_identity` so nội dung. Ghi lại ngân hàng nào và sửa `_identity` trước khi mở bán |
 | Cùng một giao dịch mà mã **khác** nhau | **Dừng ra mắt.** Đổi luật: đối soát không tự cộng giao dịch vào đơn đã có sẵn một giao dịch cùng số tiền, mà gắn cờ cho admin |
 
 **Đạt khi** cả tám dòng đúng, với tiền từ ít nhất hai ngân hàng, và đã hoàn lại hết tiền thử.

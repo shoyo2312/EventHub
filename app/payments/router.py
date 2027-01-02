@@ -148,6 +148,13 @@ def _find_reference(content: str) -> str | None:
     return match and match.group()
 
 
+def _identity(content: str) -> str:
+    """What tells two transfers of one amount and bank reference apart: the order each names or,
+    if it names none, its text. Letters and digits only, in case the webhook and the API space it
+    differently; accented ones too, or "Hà" and "Hồ" would be one customer."""
+    return _find_reference(content) or re.sub(r"[\W_]", "", content.upper())
+
+
 async def _show_started(session: AsyncSession, show_id: uuid.UUID) -> bool:
     starts_at = await session.scalar(select(Show.starts_at).where(Show.id == show_id))
     return starts_at <= datetime.now(UTC)
@@ -568,12 +575,15 @@ async def record_payment(session: AsyncSession, transfer: Transfer) -> str | Non
         )
         if earlier is None:
             return None
-        if _find_reference(earlier.transfer_content) != reference:
+        identity = _identity(transfer.content)
+        if _identity(earlier.transfer_content) != identity:
             # A bank gave two transfers of one amount the same reference. This one is money too:
             # kept under a reference of its own, which a repeat of it hits.
-            problem = "Same amount and bank reference as a transfer for another order"
+            problem = (
+                "Same amount and bank reference as a transfer for another order or with other text"
+            )
             order_id = None
-            bank_reference = f"{transfer.bank_reference} ({reference})"
+            bank_reference = f"{transfer.bank_reference} ({identity})"
             event_id = await _store(session, transfer, bank_reference, order_id)
             if event_id is None:
                 return None
@@ -752,10 +762,10 @@ async def _record_new(transfers: list[Transfer]) -> tuple[int, bool]:
                 ),
             )
         )
-        known = {(ref, amount, _find_reference(content)) for ref, amount, content in stored}
+        known = {(ref, amount, _identity(content)) for ref, amount, content in stored}
     recorded, done = 0, True
     for t in transfers:
-        if (t.bank_reference, t.amount, _find_reference(t.content)) in known:
+        if (t.bank_reference, t.amount, _identity(t.content)) in known:
             continue
         try:
             async with SessionLocal() as session:
