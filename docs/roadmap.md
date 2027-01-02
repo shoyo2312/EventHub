@@ -3050,7 +3050,7 @@ Giá trị có ký tự `$` phải bọc trong nháy đơn, ví dụ `SMTP_PASSW
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT` | ✅ | 5.2 | `staging` hoặc `production` |
 | `SENTRY_TRACES_SAMPLE_RATE` | | 5.2 | `0.05`; giảm còn `0.005` trong đợt bán lớn |
 
-Thiếu một biến ✅ thì app không khởi động, trừ sáu biến có sẵn giá trị mặc định cho máy dev: `DATABASE_URL`, `REDIS_URL`, `SMTP_PORT` (`1025`), `BANK_CODE` (`MBBank`), `BANK_ACCOUNT_NAME` (`EVENTHUB`) và `SENTRY_ENVIRONMENT` (`development`). Quên chúng thì app vẫn chạy với giá trị sai, nên phải tự kiểm tra.
+Thiếu một biến ✅ thì app không khởi động, trừ bốn biến có sẵn giá trị mặc định cho máy dev: `DATABASE_URL`, `REDIS_URL`, `BANK_ACCOUNT_NAME` (`EVENTHUB`) và `SENTRY_ENVIRONMENT` (`development`). Quên chúng thì app vẫn chạy với giá trị sai, nên phải tự kiểm tra.
 
 `APP_ENV` và `FORWARDED_ALLOW_IPS` nằm sẵn trong `compose.prod.yml`. `RELEASE` nằm trong image.
 

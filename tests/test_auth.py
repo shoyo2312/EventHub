@@ -439,6 +439,7 @@ PRODUCTION_REQUIRED = {
     "sepay_api_token": "t",
     "bank_account_number": "1",
     "bank_bin": "970422",
+    "bank_code": "MBBank",
     "smtp_host": "smtp.example.com",
     "smtp_user": "resend",
     "smtp_password": "re_x",
@@ -458,6 +459,7 @@ PRODUCTION_REQUIRED = {
 PRODUCTION = {
     "jwt_secret": "x" * 32,
     "app_env": "production",
+    "smtp_port": 587,
     "_env_file": None,
 } | PRODUCTION_REQUIRED
 
@@ -479,6 +481,10 @@ def test_production_requires_real_settings():
         Settings(**without_sender)
     with pytest.raises(ValidationError, match="TERMS_VERSION"):
         Settings(**{k: v for k, v in PRODUCTION.items() if k != "terms_version"})
+    # Their defaults are for a developer's machine: another bank's name, a port nothing listens on.
+    for name in ("bank_code", "smtp_port"):
+        with pytest.raises(ValidationError, match=name.upper()):
+            Settings(**{k: v for k, v in PRODUCTION.items() if k != name})
 
 
 def _from_ip(ip: str) -> AsyncClient:
