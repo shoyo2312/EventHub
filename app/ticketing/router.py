@@ -319,29 +319,34 @@ async def _show_brief(session: AsyncSession, show_id: uuid.UUID):
 
 
 async def _email_show_changed(session: AsyncSession, event: Outbox) -> partial | None:
-    """To a buyer (`order_id`) or an invited guest (`ticket_id`) of a show an admin moved."""
+    """To a buyer (`order_id`) or an invited guest (`ticket_id`) of a show an admin moved. Not once
+    the show or the order is cancelled: another email says so."""
     payload = event.payload
+    show_id = uuid.UUID(payload["show_id"])
+    # This and the times are as when the show moved: a retry must send the same text (see _key).
+    unpaid = payload.get("unpaid", False)
     if "order_id" in payload:
         who = select(User.email, User.full_name).join(Order, Order.user_id == User.id)
         who = who.where(Order.id == uuid.UUID(payload["order_id"]))
+        if not unpaid:
+            who = who.where(Order.status == "PAID")
     else:
         who = select(Ticket.guest_email, Ticket.guest_name)
         who = who.where(Ticket.id == uuid.UUID(payload["ticket_id"]))
+    who = who.where(exists().where(Show.id == show_id, Show.cancelled_at.is_(None)))
     person = (await session.execute(who)).first()
-    if person is None:  # an invitation withdrawn meanwhile
+    if person is None:  # cancelled, or an invitation withdrawn, meanwhile
         return None
     email, name = person
-    title, starts_at, venue = await _show_brief(session, uuid.UUID(payload["show_id"]))
-    before = datetime.fromisoformat(payload["before"])
-    # As it was when the show moved: a retry must send the same text (see _key).
-    unpaid = payload.get("unpaid", False)
+    title, starts_at, venue = await _show_brief(session, show_id)
+    after = payload.get("after", starts_at.isoformat())  # an older release stored none
     mail = render(
         "show_changed",
         name=name,
         title=title,
         venue=venue,
-        before=before,
-        after=starts_at,
+        before=datetime.fromisoformat(payload["before"]),
+        after=datetime.fromisoformat(after),
         unpaid=unpaid,
     )
     return partial(send_email, email, mail, idempotency_key=_key(event))
