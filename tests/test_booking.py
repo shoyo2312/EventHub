@@ -228,6 +228,24 @@ async def test_overdue_seats_sell_while_the_worker_is_down(client, make_user, sh
         assert await session.scalar(first) == "AVAILABLE"
 
 
+async def test_an_organizer_blocks_overdue_seats_while_the_worker_is_down(
+    client, make_user, published
+):
+    """The seat map shows them as free, so blocking them must not say they are taken."""
+    show = published["show_id"]
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in (await seat_map(client, show))[:2]]
+    old = (await hold(client, h, show, seats)).json()["id"]
+    url, block = f"/shows/{show}/seats/block", {"seat_ids": seats[:1]}
+    r = await client.post(url, json=block, headers=published["organizer"])
+    assert r.status_code == 409  # not overdue yet
+    await _set_hold(old, expires_at=_past())
+
+    r = await client.post(url, json=block, headers=published["organizer"])
+    assert r.status_code == 204, r.text
+    assert (await statuses(client, show))[:2] == ["BLOCKED", "AVAILABLE"]
+
+
 async def test_a_request_takes_over_only_overdue_seats_it_can_have(client, make_user, show):
     (_, a_h), (_, b_h), (_, c_h) = [await make_user() for _ in range(3)]
     seats = [s["seat_id"] for s in await seat_map(client, show)]

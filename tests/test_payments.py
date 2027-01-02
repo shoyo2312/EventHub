@@ -687,6 +687,29 @@ async def test_late_transfer_sells_seats_only_if_still_free(client, make_user, s
     assert sorted(outcomes) == ["LATE_CONFIRMED", "NEEDS_REFUND"]
 
 
+@pytest.mark.parametrize("own", [False, True], ids=["of_another_customer", "of_their_own"])
+async def test_an_overdue_hold_does_not_stop_a_late_transfer(
+    client, make_user, show, monkeypatch, own
+):
+    """The worker has not released it yet, or is down. Its seats show as free, and anyone could
+    hold them (#31), but the money went back."""
+    no_transfers(monkeypatch)
+    (_, h), (_, other_h) = await make_user(), await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    late = await checkout(client, h, show, seats[:4])
+    await overdue(late["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    # On the order's own seats, or on the 5 others: with these 4, more than the limit of 8.
+    r = await hold(client, *((h, show, seats[4:]) if own else (other_h, show, seats[:4])))
+    assert r.status_code == 201, r.text
+    await overdue(r.json()["id"])
+    assert await statuses(client, show) == ["AVAILABLE"] * 9
+
+    await pay(client, late)
+    assert (await client.get(f"/orders/{late['id']}", headers=h)).json()["status"] == "PAID"
+    assert await statuses(client, show) == ["SOLD"] * 4 + ["AVAILABLE"] * 5
+
+
 async def test_a_show_that_has_started_sells_nothing(client, make_user, show, monkeypatch):
     no_transfers(monkeypatch)
     _, a_h = await make_user()

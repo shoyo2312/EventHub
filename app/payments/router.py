@@ -27,7 +27,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
-from app.booking.router import TICKET_LIMIT, lock_customer_show, tickets_taken
+from app.booking.router import TICKET_LIMIT, expire_holds, lock_customer_show, tickets_taken
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
 from app.errors import (
@@ -482,14 +482,18 @@ async def accept_short_order(session: AsyncSession, order_id: uuid.UUID) -> Orde
 async def _sell_released_seats(session: AsyncSession, order: Order) -> bool:
     """For an order whose hold expired and released its seats: sells it those same seats if
     the show has not started, they are all still free and the customer stays within the limit.
-    Otherwise changes nothing."""
+    Otherwise sells nothing."""
     if await _show_started(session, order.show_id) or await _show_cancelled(session, order.show_id):
         return False
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
+    in_hold = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
+    seats = (await session.scalars(in_hold)).all()
+    # As in POST /holds: an overdue hold keeps no seats and counts toward no limit, whether the
+    # worker has released it yet or not.
+    await expire_holds(session, order.user_id, order.show_id, seats)
     if await tickets_taken(session, order.user_id, order.show_id) + hold.qty > TICKET_LIMIT:
         return False
-    seats = select(HoldSeat.seat_id).where(HoldSeat.hold_id == hold.id)
     free = (
         select(ShowSeat.seat_id)
         .where(

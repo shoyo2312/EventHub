@@ -52,7 +52,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 28 | Gõ `city=hanoi` trong khi dữ liệu là `Hanoi` | ✅ So `lower(city)` qua index `ix_venues_city`; `GET /cities` cho frontend danh sách chọn | — |
 | 29 | Xem sự kiện chưa duyệt | ✅ 404 với người lạ. Chủ sự kiện và admin thì xem được | — |
 | 30 | Sơ đồ ghế của show chưa publish | ✅ 404. Riêng organizer của sự kiện và admin xem được | — |
-| 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ (đã sửa) Ghế hiện `AVAILABLE` và người khác giữ được ngay khi quá hạn, kể cả lúc worker dừng. Worker dọn lại sau tối đa khoảng 10 giây (`test_overdue_seats_sell_while_the_worker_is_down`) | — |
+| 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ (đã sửa) Ghế hiện `AVAILABLE` và người khác giữ được ngay khi quá hạn, kể cả lúc worker dừng. Worker dọn lại sau tối đa khoảng 10 giây (`test_overdue_seats_sell_while_the_worker_is_down`). (đã sửa 02/01/2027) Organizer cũng chặn được ghế đó ngay | — |
 | 32 | Nhiều người cùng mở sơ đồ ghế khi mở bán | ✅ Sơ đồ ghế, danh sách show và trang sự kiện đã publish được cache 2 giây trong Redis. Lúc cache hết hạn, những người mở cùng lúc dùng chung một lượt đọc DB ở mỗi process. Giữ ghế luôn kiểm tra lại trong DB | — |
 | 160 | Một máy gọi dồn `GET /shows`, mỗi lần một `from` khác để né cache | ✅ (đã sửa) Số ghế trống được đếm riêng, mỗi show một lần mỗi 2 giây ở mỗi process, nên trang không có trong cache cũng rẻ. `from` và `to` làm tròn về phút. nginx cho mỗi địa chỉ 50 trang công khai mỗi giây, quá thì 429. Trước khi sửa, 100 kết nối gọi dồn làm p95 của giữ ghế và webhook lên hơn 2 giây | Nhiều IP cùng gọi thì cần Cloudflare chặn |
 | 161 | Người lạ gửi dồn file 6 MB vào `POST /events/{id}/poster` mà không đăng nhập | ✅ (đã sửa) Quyền của người gửi được kiểm tra trước khi đọc file, và nginx chỉ nhận 4 file cùng lúc từ một địa chỉ. Trước khi sửa, FastAPI chép cả file vào bộ nhớ rồi mới trả 401: 40 file cùng lúc làm một API giới hạn 256 MB bị giết | — |
@@ -170,7 +170,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 112 | Chuyển dư, ví dụ gõ 100.000 thay vì 10.000 | ✅ (đã sửa) Đơn `PAID`, vé được phát. Giao dịch bị gắn cờ `OVERPAID`, `refund_amount` chỉ là phần dư. Nếu sau đó show bị huỷ, đơn chỉ còn hoàn đúng tổng đơn, vì phần dư đã trả theo giao dịch | — |
 | 113 | Chuyển thiếu rồi chuyển thêm phần còn lại | ✅ (đã sửa) Tiền cộng dồn theo đơn, đủ thì `PAID`. Dư thì lần chuyển vượt mức bị gắn cờ `OVERPAID` | — |
 | 114 | Chuyển hai lần cho đơn đã `PAID` | ✅ Lần 2 bị `DUPLICATE_PAYMENT` và gắn cờ (đã test thật) | — |
-| 115 | Chuyển muộn: đơn đã hết hạn, ghế còn trống và chưa vượt giới hạn | ✅ Bán lại đúng các ghế đó, đơn thành `PAID` (`LATE_CONFIRMED`) | — |
+| 115 | Chuyển muộn: đơn đã hết hạn, ghế còn trống và chưa vượt giới hạn | ✅ Bán lại đúng các ghế đó, đơn thành `PAID` (`LATE_CONFIRMED`). (đã sửa 02/01/2027) Lượt giữ đã quá hạn không chặn ghế và không tính vào giới hạn, kể cả khi worker chưa dọn hoặc đang dừng | — |
 | 116 | Chuyển muộn nhưng ghế đã có người mua | ✅ `NEEDS_REFUND`, gắn cờ | — |
 | 117 | Chuyển muộn khi khách đã mua thêm vé, vượt giới hạn 8 | ✅ `NEEDS_REFUND` | — |
 | 118 | Chuyển muộn trong lúc khách đang giữ ghế mới cho cùng show | ✅ Dùng chung khoá theo cặp (khách, show) nên không vượt giới hạn | — |
