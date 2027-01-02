@@ -1890,7 +1890,7 @@ export interface components {
              */
             show_id: string;
             /** Queue Joined */
-            queue_joined: number;
+            queue_joined: number | null;
             /** Customers */
             customers: number;
             /** Holds */

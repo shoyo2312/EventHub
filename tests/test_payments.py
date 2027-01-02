@@ -14,10 +14,11 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import func, select, update
 
 from app import worker
-from app.db import SessionLocal
+from app.db import SessionLocal, redis_client
 from app.mailer import when
 from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket
 from app.payments import router as payments
@@ -1724,3 +1725,15 @@ async def test_funnel_counts_each_step_of_a_sale(client, make_user, published):
     _, stranger = await make_user("organizer")
     assert (await client.get(f"/shows/{show}/funnel", headers=stranger)).status_code == 404
     assert (await client.get(f"/shows/{show}/funnel", headers=buyers[0])).status_code == 403
+
+
+async def test_the_funnel_answers_without_redis(client, published, monkeypatch):
+    """Only the waiting room stops without Redis: every other number comes from PostgreSQL."""
+
+    async def down(*_, **__):
+        raise RedisConnectionError("down")
+
+    monkeypatch.setattr(redis_client, "execute_command", down)
+    r = await client.get(f"/shows/{published['show_id']}/funnel", headers=published["organizer"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["queue_joined"], r.json()["holds"]) == (None, 0)  # unknown, not nobody

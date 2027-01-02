@@ -44,7 +44,11 @@ export function Sales({ show, gate: atGate = true }: { show: Show; gate?: boolea
     pct == null ? '' : `${pct.toLocaleString('vi-VN')}% ${of}`
   const wait = (s: number | null) => (s == null ? 'Chưa có' : duration(s))
   const steps: [string, string, string][] = [
-    ['Khách vào phòng chờ', f.queue_joined.toLocaleString('vi-VN'), 'Bị xoá một ngày sau suất diễn'],
+    [
+      'Khách vào phòng chờ',
+      f.queue_joined?.toLocaleString('vi-VN') ?? 'Chưa rõ',
+      'Bị xoá một ngày sau suất diễn',
+    ],
     ['Khách đã giữ ghế', f.customers.toLocaleString('vi-VN'), ''],
     ['Lượt giữ ghế', f.holds.toLocaleString('vi-VN'), 'Một khách có thể giữ nhiều lượt'],
     ['Đơn hàng', f.checkouts.toLocaleString('vi-VN'), share(f.hold_to_checkout_pct, 'lượt giữ ghế')],

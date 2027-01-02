@@ -17,6 +17,7 @@ from typing import Literal
 import jwt
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import ARRAY, Row, Select, Uuid, any_, exists, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -155,10 +156,14 @@ def _keys(show_id: uuid.UUID) -> list[str]:
     return [f"queue:{show_id}:{name}" for name in names]
 
 
-async def queue_joined(show_id: uuid.UUID) -> int:
-    """Customers who joined the show's waiting room, until its keys expire a day after the show."""
+async def queue_joined(show_id: uuid.UUID) -> int | None:
+    """Customers who joined the show's waiting room, until its keys expire a day after the show.
+    None while Redis is down: the funnel has every other number without it."""
     num, early = _keys(show_id)[:2]  # numbered, and waiting for on-sale time to be numbered
-    return await redis_client.hlen(num) + await redis_client.hlen(early)
+    try:
+        return await redis_client.hlen(num) + await redis_client.hlen(early)
+    except RedisError:
+        return None
 
 
 def _args(show: Show, user_id: uuid.UUID) -> list:

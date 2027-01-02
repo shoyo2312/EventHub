@@ -500,7 +500,7 @@ Counts only `PAID` orders. Uses the price stored on each ticket. Invitations are
 
 ### `GET /shows/{show_id}/funnel` (5.6)
 
-How the show sells, from what the sale itself recorded (no tracking of what customers click). `queue_joined` comes from the waiting room and includes customers who joined before on-sale time; it is 0 without a waiting room, and a day after the show its count is gone. Percentages and medians are `null` until there is something to divide or measure.
+How the show sells, from what the sale itself recorded (no tracking of what customers click). `queue_joined` comes from the waiting room and includes customers who joined before on-sale time; it is 0 without a waiting room, its count is gone a day after the show, and it is `null` while Redis is down. Percentages and medians are `null` until there is something to divide or measure.
 
 ```json
 {

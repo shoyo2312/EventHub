@@ -227,7 +227,7 @@ class RevenueOut(BaseModel):
 
 class FunnelOut(BaseModel):
     show_id: uuid.UUID
-    queue_joined: int  # 0 when the show has no waiting room
+    queue_joined: int | None  # 0 when the show has no waiting room, null while Redis is down
     customers: int  # who held seats
     holds: int
     checkouts: int  # holds that became an order
