@@ -500,7 +500,7 @@ Counts only `PAID` orders. Uses the price stored on each ticket. Invitations are
 
 ### `GET /shows/{show_id}/funnel` (5.6)
 
-How the show sells, from what the sale itself recorded (no tracking of what customers click). `queue_joined` comes from the waiting room and includes customers who joined before on-sale time; it is 0 without a waiting room, and a day after the show its count is gone. Percentages and medians are `null` until there is something to divide or measure.
+How the show sells, from what the sale itself recorded (no tracking of what customers click). `queue_joined` comes from the waiting room and includes customers who joined before on-sale time; it is 0 without a waiting room, its count is gone a day after the show, and it is `null` while Redis is down. Percentages and medians are `null` until there is something to divide or measure.
 
 ```json
 {
@@ -796,7 +796,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 
 **Processing**, in one transaction:
 
-1. Insert into `payment_events`. A transfer already stored, by transaction ID or by bank reference and amount, does nothing. If the stored one names another order, a bank has given two transfers the same reference: this one is stored too, as `UNMATCHED`, and logged as an error.
+1. Insert into `payment_events`. A transfer already stored, by transaction ID or by bank reference and amount, does nothing. If the stored one names another order, or neither names one and their texts differ, a bank has given two transfers the same reference: this one is stored too, as `UNMATCHED`, and logged as an error.
 2. Find the order by the payment reference in the transfer content.
 3. Apply the rules from US-21 and US-22 through `confirm_payment`, and record the `outcome`: `CONFIRMED`, `LATE_CONFIRMED` (paid after the order expired, its seats still free), `UNDERPAID`, `OVERPAID`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `DUPLICATE_PAYMENT` or `UNMATCHED`. The [data model](data-model.md#312-payment_events) explains the flagged ones.
 
@@ -830,7 +830,7 @@ Called by Resend about emails already sent. Not called by clients.
 | `POST /admin/orders/{order_id}/cancel` | `PAID → NEEDS_REFUND`, for one order: bought twice, or for the wrong day. Body `{ "note": "..." }`. Its tickets are deleted, so their codes are `404` at the gate; its seats go back on sale and no longer count towards the customer's 8 tickets; the customer is emailed how much comes back. Send the money, then call `/refund`. `409 INVALID_STATE` for an order that is not `PAID`, or once one of its tickets was scanned: if that was a mistake, the organizer undoes the scan first |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }`. The customer is emailed the amount sent back (`OrderRefunded`) |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
-| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. An `UNMATCHED` payment that does name an order says in `resolution_note` why it was not applied. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
+| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total. An `UNMATCHED` payment that does name an order, or has another one's bank reference, says in `resolution_note` why it was not applied. `?flagged=false` lists every payment; there `refund_amount` is `null` for a payment that is not flagged |
 | `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }`, appended on a new line to the note an `apply` left |
 | `POST /admin/payments/{payment_id}/apply` | Applies an unresolved `UNMATCHED` payment to the order the admin identified, for a customer who mistyped the reference. Body `{ "order_id": "...", "note": "..." }`. Processed exactly like a webhook for that order, and the new `outcome` is returned. `409 INVALID_STATE` if the payment is not an unresolved `UNMATCHED` one |
 | `POST /admin/venues` | Creates a venue and its seat map. At most 100,000 seats in total, otherwise `422` |

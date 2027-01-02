@@ -14,11 +14,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import func, select, update
 
 from app import worker
-from app.db import SessionLocal
-from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket
+from app.db import SessionLocal, redis_client
+from app.mailer import when
+from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket, User
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -586,6 +588,45 @@ async def test_a_transfer_with_the_bank_reference_of_another_orders_is_kept_for_
     assert (await client.get(f"/orders/{orders[1]['id']}", headers=b)).json()["status"] == "PAID"
 
 
+async def test_transfers_that_name_no_order_are_told_apart_by_their_text(
+    client, make_user, published, monkeypatch, caplog
+):
+    """A bank gave them one reference, as above, and no customer wrote an order's code. The second
+    one was taken for a repeat of the first: not stored, not logged, its money seen by nobody."""
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    order = await checkout(client, h, show, [(await seat_map(client, show))[0]["seat_id"]])
+    amount, texts = order["total"], ["Hà mua vé", "Hồ mua vé", "Lan mua vé"]
+
+    async def flagged() -> list[dict]:
+        return (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+
+    for transaction_id, sent in [(9_001, texts[0]), (9_002, texts[1])] * 2:  # each delivered twice
+        await webhook(client, amount, sent, transaction_id, reference_code="FT77")
+    kept = await flagged()
+    assert [(p["transfer_content"], p["outcome"]) for p in kept] == [
+        (texts[0], "UNMATCHED"),
+        (texts[1], "UNMATCHED"),
+    ]
+    body = {"order_id": order["id"], "note": "the customer sent a receipt"}
+    r = await client.post(f"/admin/payments/{kept[0]['id']}/apply", json=body, headers=admin_h)
+    assert r.json()["outcome"] == "CONFIRMED"
+
+    # The API has all three, under other IDs and spaced otherwise. The third one's webhook is lost.
+    in_api = [sepay(f"api-{s}", amount, s.replace(" ", "  "), "FT77") for s in texts]
+
+    async def found(since):
+        yield in_api
+
+    monkeypatch.setattr(payments, "find_transfers", found)
+    assert await payments.sweep_transfers() == 1
+    assert await payments.sweep_transfers() == 0
+    assert [p["transfer_content"].split() for p in await flagged()] == [
+        s.split() for s in texts[1:]
+    ]
+    assert ["Same amount and bank reference" in e for e in errors(caplog)] == [True, True]
+
+
 async def test_a_transfer_an_admin_applied_is_not_kept_again_when_it_is_seen_again(
     client, make_user, published, monkeypatch, caplog
 ):
@@ -645,6 +686,29 @@ async def test_late_transfer_sells_seats_only_if_still_free(client, make_user, s
     assert (await statuses(client, show))[:2] == ["SOLD", "HELD"]
     outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
     assert sorted(outcomes) == ["LATE_CONFIRMED", "NEEDS_REFUND"]
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["of_another_customer", "of_their_own"])
+async def test_an_overdue_hold_does_not_stop_a_late_transfer(
+    client, make_user, show, monkeypatch, own
+):
+    """The worker has not released it yet, or is down. Its seats show as free, and anyone could
+    hold them (#31), but the money went back."""
+    no_transfers(monkeypatch)
+    (_, h), (_, other_h) = await make_user(), await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    late = await checkout(client, h, show, seats[:4])
+    await overdue(late["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    # On the order's own seats, or on the 5 others: with these 4, more than the limit of 8.
+    r = await hold(client, *((h, show, seats[4:]) if own else (other_h, show, seats[:4])))
+    assert r.status_code == 201, r.text
+    await overdue(r.json()["id"])
+    assert await statuses(client, show) == ["AVAILABLE"] * 9
+
+    await pay(client, late)
+    assert (await client.get(f"/orders/{late['id']}", headers=h)).json()["status"] == "PAID"
+    assert await statuses(client, show) == ["SOLD"] * 4 + ["AVAILABLE"] * 5
 
 
 async def test_a_show_that_has_started_sells_nothing(client, make_user, show, monkeypatch):
@@ -1514,6 +1578,67 @@ async def test_only_an_admin_moves_a_sold_show_and_every_ticket_holder_hears(
     assert action["action"] == "reschedule_show"
 
 
+async def buyer_and_guest(client, make_user, published) -> tuple[User, dict, str]:
+    """Two people with a ticket, and the emails about it sent: one bought it (the user and their
+    order), one is invited (their address)."""
+    show, org_h = published["show_id"], published["organizer"]
+    seats = [s["seat_id"] for s in (await seat_map(client, show))[:2]]
+    buyer, h = await make_user()
+    order = await checkout(client, h, show, seats[:1])
+    await pay(client, order)
+    await client.post(f"/shows/{show}/seats/block", json={"seat_ids": seats[1:]}, headers=org_h)
+    guest = {"seat_id": seats[1], "email": "guest@example.com", "full_name": "Khách"}
+    assert (await client.post(f"/shows/{show}/invitations", json=guest, headers=org_h)).is_success
+    await ticketing.process_outbox()
+    return buyer, order, guest["email"]
+
+
+@pytest.mark.parametrize("cancelled", ["show", "order"])
+async def test_a_late_email_does_not_say_that_a_cancelled_ticket_still_works(
+    client, make_user, published, monkeypatch, cancelled
+):
+    """An admin moves a show while emails wait, then cancels it, or one order for it."""
+    sent = capture_emails(monkeypatch)
+    buyer, order, guest = await buyer_and_guest(client, make_user, published)
+    show, admin_h = published["show_id"], published["admin"]
+    sent.clear()
+
+    later = {"starts_at": in_days(45)}
+    assert (await client.patch(f"/admin/shows/{show}", json=later, headers=admin_h)).is_success
+    url = f"/admin/shows/{show}" if cancelled == "show" else f"/admin/orders/{order['id']}"
+    body = {"reason": "Ca sĩ ốm", "note": "mua nhầm ngày"}
+    assert (await client.post(f"{url}/cancel", json=body, headers=admin_h)).is_success
+    await ticketing.process_outbox()
+
+    still_works = [to for to, mail, *_ in sent if "vẫn dùng được" in mail.text]
+    assert still_works == ([] if cancelled == "show" else [guest])
+    subjects = [mail.subject for to, mail, *_ in sent if to == buyer.email]
+    assert [s.split(":")[0] for s in subjects] == ["Tiền cần hoàn lại"]
+
+
+async def test_each_email_about_a_show_moved_twice_has_its_own_time(
+    client, make_user, published, monkeypatch
+):
+    """Both wait, and both used to say the time the show had once they were sent."""
+    sent = capture_emails(monkeypatch)
+    buyer, _, guest = await buyer_and_guest(client, make_user, published)
+    show = published["show_id"]
+    sent.clear()
+
+    times = [in_days(45), in_days(46)]
+    for starts_at in times:
+        body = {"starts_at": starts_at}
+        r = await client.patch(f"/admin/shows/{show}", json=body, headers=published["admin"])
+        assert r.status_code == 200, r.text
+    await ticketing.process_outbox()
+    first, second = [when(datetime.fromisoformat(t)) for t in times]
+    for email in (buyer.email, guest):
+        told = [mail.text for to, mail, *_ in sent if to == email]
+        assert len(told) == 2
+        assert f" sang {first}." in told[0], told[0]
+        assert f" từ {first} sang {second}." in told[1], told[1]
+
+
 @pytest.mark.parametrize("status", ["PENDING", "NEEDS_REVIEW"])  # the second came short
 async def test_customers_still_paying_hear_that_their_show_moves(
     client, make_user, published, monkeypatch, status
@@ -1606,3 +1731,15 @@ async def test_funnel_counts_each_step_of_a_sale(client, make_user, published):
     _, stranger = await make_user("organizer")
     assert (await client.get(f"/shows/{show}/funnel", headers=stranger)).status_code == 404
     assert (await client.get(f"/shows/{show}/funnel", headers=buyers[0])).status_code == 403
+
+
+async def test_the_funnel_answers_without_redis(client, published, monkeypatch):
+    """Only the waiting room stops without Redis: every other number comes from PostgreSQL."""
+
+    async def down(*_, **__):
+        raise RedisConnectionError("down")
+
+    monkeypatch.setattr(redis_client, "execute_command", down)
+    r = await client.get(f"/shows/{published['show_id']}/funnel", headers=published["organizer"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["queue_joined"], r.json()["holds"]) == (None, 0)  # unknown, not nobody

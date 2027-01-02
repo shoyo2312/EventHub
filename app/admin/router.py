@@ -277,11 +277,12 @@ _TELL_SHOW_CHANGED = text("""
     INSERT INTO outbox (event_type, aggregate_id, payload)
     SELECT 'ShowChanged', id, jsonb_build_object(
         'order_id', id, 'show_id', show_id, 'before', CAST(:before AS text),
-        'unpaid', status <> 'PAID')
+        'after', CAST(:after AS text), 'unpaid', status <> 'PAID')
     FROM orders WHERE show_id = :show_id AND status IN ('PAID', 'PENDING', 'NEEDS_REVIEW')
     UNION ALL
     SELECT 'ShowChanged', id, jsonb_build_object(
-        'ticket_id', id, 'show_id', show_id, 'before', CAST(:before AS text))
+        'ticket_id', id, 'show_id', show_id, 'before', CAST(:before AS text),
+        'after', CAST(:after AS text))
     FROM tickets WHERE show_id = :show_id AND order_id IS NULL
 """)
 
@@ -387,7 +388,8 @@ async def reschedule_show(
     )
     after = body.starts_at.isoformat()
     audit("reschedule_show", show_id, before=before, after=after, scans_cleared=cleared.rowcount)
-    await session.execute(_TELL_SHOW_CHANGED, {"show_id": show_id, "before": before})
+    told = {"show_id": show_id, "before": before, "after": after}
+    await session.execute(_TELL_SHOW_CHANGED, told)
     await session.commit()
     [out] = await _shows_out(session, Show.id == show_id)
     return out

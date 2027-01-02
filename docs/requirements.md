@@ -139,7 +139,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - If a transfer arrives after the hold expired, and the seats are still available and the customer is still within the 8-ticket limit, the order is confirmed. The seats to sell are the ones the hold originally asked for.
 - If a transfer arrives after the hold expired, and the show has started, the seats were sold to someone else or confirming would exceed the 8-ticket limit, the order becomes `NEEDS_REFUND`.
 - If the payment reference matches no order, the payment is stored and flagged for review.
-- A transfer that names an order but went into another account, or that has the bank reference and amount of another order's transfer, is stored and flagged for review too, not applied.
+- A transfer that names an order but went into another account, or that has the bank reference and amount of a transfer for another order or with other text, is stored and flagged for review too, not applied.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
 - An admin can cancel one paid order, with a note, for a customer who bought twice or for the wrong day. Its tickets stop opening the gate, its seats go back on sale, and the order becomes `NEEDS_REFUND`. An order with a ticket already scanned cannot be cancelled.

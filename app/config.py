@@ -97,6 +97,7 @@ class Settings(BaseSettings):
             "sepay_api_token",
             "bank_account_number",
             "bank_bin",
+            "bank_code",
             "smtp_host",
             "smtp_user",
             "smtp_password",
@@ -112,6 +113,8 @@ class Settings(BaseSettings):
             "terms_version",
         )
         missing = [name.upper() for name in required if not getattr(self, name)]
+        # Their defaults are for development: another bank's name, and a port no email goes out by.
+        missing += [n.upper() for n in ("bank_code", "smtp_port") if n not in self.model_fields_set]
         if not self.frontend_url.startswith("https://"):  # email links must not go to localhost
             missing.append("FRONTEND_URL (https://...)")
         if self.mail_from == type(self).model_fields["mail_from"].default:  # dev's .local sender

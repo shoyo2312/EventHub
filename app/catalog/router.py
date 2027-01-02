@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from app.auth.security import get_optional_user, oauth2_scheme, require_role
+from app.booking.router import expire_holds
 from app.config import LOCAL_TZ, settings
 from app.db import cached, get_session, rate_limit
 from app.errors import (
@@ -226,7 +227,7 @@ class RevenueOut(BaseModel):
 
 class FunnelOut(BaseModel):
     show_id: uuid.UUID
-    queue_joined: int  # 0 when the show has no waiting room
+    queue_joined: int | None  # 0 when the show has no waiting room, null while Redis is down
     customers: int  # who held seats
     holds: int
     checkouts: int  # holds that became an order
@@ -1147,6 +1148,8 @@ async def block_seats(
     """Takes seats off sale: behind a pillar, for a camera, for a sponsor (3.15). Only seats
     nobody holds: a customer's hold is never broken."""
     await _owned_show(session, show_id, user)
+    # Seats of an overdue hold show as free. The worker may not have released them yet, or be down.
+    await expire_holds(session, user.id, show_id, body.seat_ids)
     return await _move_seats(session, show_id, body.seat_ids, "AVAILABLE", "BLOCKED")
 
 
